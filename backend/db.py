@@ -1,0 +1,307 @@
+"""SQLite 三源融合数据底座（对齐云药房 v1.8、审方中心 v1.5 与 AI 数智人药师 37 字段说明书）。"""
+
+from __future__ import annotations
+
+import sqlite3
+from contextlib import contextmanager
+from typing import Iterator
+
+from .config import DATA_DIR, DB_PATH, MONOGRAPH_FIELD_KEYS, REPORTS_DIR
+
+
+def _monograph_columns_sql() -> str:
+    return ",\n    ".join(f'"{k}" TEXT DEFAULT \'\'' for k in MONOGRAPH_FIELD_KEYS)
+
+
+SCHEMA_SQL = f"""
+-- 1. 机构映射与云药房 2.1 医共体成员信息 (ygt_org_info + 审方 licNo + AI药师医院ID)
+CREATE TABLE IF NOT EXISTS orgs (
+    std_org_id TEXT PRIMARY KEY,
+    dept_id TEXT NOT NULL UNIQUE,
+    ygt_id TEXT NOT NULL,
+    ygt_name TEXT NOT NULL,
+    dept_name TEXT NOT NULL,
+    hosp_level TEXT NOT NULL,
+    hospital_id TEXT NOT NULL,
+    uscc TEXT NOT NULL,
+    lead_id TEXT DEFAULT '',
+    is_ld_org TEXT NOT NULL,
+    area_code TEXT NOT NULL,
+    area_name TEXT NOT NULL,
+    lic_no TEXT NOT NULL UNIQUE,
+    qany_hospital_id TEXT DEFAULT '',
+    address TEXT DEFAULT '',
+    leader TEXT DEFAULT '',
+    phone TEXT DEFAULT '',
+    status TEXT DEFAULT '0'
+);
+
+-- 2. AI 数智人药师药品主数据与三源编码映射 (/medicines/base + /ins/category)
+CREATE TABLE IF NOT EXISTS drug_master (
+    std_drug_id TEXT PRIMARY KEY,
+    gw_drug_dir_id TEXT NOT NULL,
+    medicare_code TEXT NOT NULL,
+    license_info TEXT NOT NULL,
+    barcode_69 TEXT NOT NULL,
+    common_name TEXT NOT NULL,
+    trade_name TEXT DEFAULT '',
+    dose_form TEXT NOT NULL,
+    spec TEXT NOT NULL,
+    pkg_spec TEXT NOT NULL,
+    pkg_unit TEXT NOT NULL,
+    convrat INTEGER NOT NULL DEFAULT 1,
+    manufacturer TEXT NOT NULL,
+    drug_type TEXT NOT NULL,            -- 1西药 2中成药 3院内制剂
+    category_l1 TEXT NOT NULL,          -- 14类西药 / 11类中成药 / 院内制剂
+    category_l2 TEXT NOT NULL,
+    release_type TEXT NOT NULL,         -- 普通制剂 / 缓控释制剂 / 口服液体 / 吸入制剂 / 注射剂 / 院内制剂
+    storage_mode TEXT NOT NULL,         -- normal / cool / cold_chain / light_shield
+    storage_note TEXT NOT NULL,
+    pediatric_tag TEXT NOT NULL,        -- 适用 / 慎用 / 禁用 / 未明确
+    pregnancy_tag TEXT NOT NULL,
+    elderly_tag TEXT NOT NULL,
+    substitution_group TEXT NOT NULL,   -- 同成分/同治疗备选组
+    purchase_price REAL NOT NULL,
+    retail_price REAL NOT NULL,
+    audit_status TEXT NOT NULL DEFAULT '已审核',
+    reviewed_by TEXT NOT NULL DEFAULT '湖北省药学专家审核组',
+    amend_date TEXT NOT NULL
+);
+
+-- 3. AI 数智人药师完整 37 字段说明书表 (/medicines/quick-config)
+CREATE TABLE IF NOT EXISTS drug_monographs (
+    std_drug_id TEXT PRIMARY KEY REFERENCES drug_master(std_drug_id),
+    display_indication_label TEXT NOT NULL DEFAULT '适应症',
+    population_fallback_note TEXT DEFAULT '',
+    source_system TEXT NOT NULL DEFAULT 'AI数智人药师知识库 v3.1.26',
+    {_monograph_columns_sql()}
+);
+
+-- 4. AI 数智人药师用药相互作用表 (/interactionList)
+CREATE TABLE IF NOT EXISTS drug_interactions (
+    id TEXT PRIMARY KEY,
+    drug_a_common TEXT NOT NULL,
+    drug_b_common TEXT NOT NULL,
+    risk_level TEXT NOT NULL,           -- 禁用 / 重度 / 监测治疗 / 关注
+    detail TEXT NOT NULL,
+    monograph_basis TEXT NOT NULL,
+    source_hospital TEXT NOT NULL
+);
+
+-- 5. 云药房 2.2 & 2.3 医共体统一目录与成员单位院内目录
+CREATE TABLE IF NOT EXISTS ygt_drug_directory (
+    id TEXT PRIMARY KEY,
+    std_org_id TEXT NOT NULL REFERENCES orgs(std_org_id),
+    std_drug_id TEXT NOT NULL REFERENCES drug_master(std_drug_id),
+    gw_drug_dir_id TEXT NOT NULL,
+    province_id TEXT NOT NULL,
+    is_unified_using TEXT NOT NULL DEFAULT '1',
+    purchase_price REAL NOT NULL,
+    company_name_ps TEXT NOT NULL,
+    offline_flag TEXT NOT NULL DEFAULT '0'
+);
+
+-- 6. 云药房 2.6 HIS 院内库存 (his_hos_drug_inventory)
+CREATE TABLE IF NOT EXISTS his_hos_drug_inventory (
+    id TEXT PRIMARY KEY,
+    std_org_id TEXT NOT NULL REFERENCES orgs(std_org_id),
+    hosp_id TEXT NOT NULL,
+    hosp_name TEXT NOT NULL,
+    hosp_campus_area_name TEXT NOT NULL DEFAULT '总院区',
+    std_drug_id TEXT NOT NULL REFERENCES drug_master(std_drug_id),
+    procurecatalog_id TEXT NOT NULL,
+    center_code TEXT NOT NULL,
+    drug_code TEXT DEFAULT '',
+    his_code TEXT NOT NULL,
+    hosp_list_id TEXT NOT NULL,
+    inventory_num REAL NOT NULL,
+    threshold_num REAL NOT NULL,
+    expend_num REAL NOT NULL,           -- 核定口径：近30天发药净消耗（包装单位）
+    batch_no TEXT NOT NULL,
+    produce_date TEXT NOT NULL,
+    expire_date TEXT NOT NULL,
+    inventory_date TEXT NOT NULL,
+    remaining_days_raw INTEGER NOT NULL,
+    lead_time_days INTEGER NOT NULL DEFAULT 5,
+    review_cycle_days INTEGER NOT NULL DEFAULT 7,
+    company_name_ps TEXT NOT NULL
+);
+
+-- 7. 患者小程序缺药登记表（独立于机构余缺登记，防重复计量）
+CREATE TABLE IF NOT EXISTS patient_shortage_requests (
+    id TEXT PRIMARY KEY,
+    request_no TEXT NOT NULL UNIQUE,
+    std_org_id TEXT NOT NULL REFERENCES orgs(std_org_id),
+    std_drug_id TEXT NOT NULL REFERENCES drug_master(std_drug_id),
+    patient_alias TEXT NOT NULL,
+    age_group TEXT NOT NULL,            -- 儿童 / 成人 / 老年
+    source_channel TEXT NOT NULL,       -- 拍药盒OCR / 扫69码 / 搜索选药 / 处方码识别
+    requested_qty INTEGER NOT NULL DEFAULT 1,
+    requested_unit TEXT NOT NULL,
+    expected_date TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    verify_type TEXT NOT NULL DEFAULT '待核实', -- 待核实 / 临时断货 / 院内未配备 / 规格不符
+    status TEXT NOT NULL DEFAULT '待核实',      -- 待核实 / 处理中 / 已满足 / 未解决
+    resolution_note TEXT DEFAULT '',
+    linked_surplus_id TEXT DEFAULT '',
+    linked_dispatch_id TEXT DEFAULT '',
+    alternative_drug_id TEXT DEFAULT '',
+    pharmacist_reviewed INTEGER NOT NULL DEFAULT 0,
+    resolved_at TEXT DEFAULT ''
+);
+
+-- 8. 云药房 2.4 余缺药品登记表 (ygt_hos_drug_dir_surplus_detail)
+CREATE TABLE IF NOT EXISTS ygt_surplus_detail (
+    id TEXT PRIMARY KEY,
+    apply_no TEXT NOT NULL,
+    std_org_id TEXT NOT NULL REFERENCES orgs(std_org_id),
+    yljg_id TEXT NOT NULL,
+    yljg_name TEXT NOT NULL,
+    std_drug_id TEXT NOT NULL REFERENCES drug_master(std_drug_id),
+    gw_drug_dir_id TEXT NOT NULL,
+    document_type TEXT NOT NULL,        -- 1积压 2短缺
+    state TEXT NOT NULL,                -- 0待提交 1已提交 2已上报 3已撤单 4调拨中 5已完成
+    batch_no TEXT NOT NULL,
+    expire_date TEXT NOT NULL,
+    report_quantity INTEGER NOT NULL,
+    dbz_quantity INTEGER NOT NULL DEFAULT 0,
+    ydb_quantity INTEGER NOT NULL DEFAULT 0,
+    kdb_quantity INTEGER NOT NULL DEFAULT 0,
+    contact_person TEXT NOT NULL,
+    contact_phone TEXT NOT NULL,
+    r_add_time TEXT NOT NULL
+);
+
+-- 9. 云药房 2.5 余缺调度申请表 (ygt_hos_drug_dir_dispatch_apply)
+CREATE TABLE IF NOT EXISTS ygt_dispatch_apply (
+    id TEXT PRIMARY KEY,
+    apply_id TEXT NOT NULL REFERENCES ygt_surplus_detail(id),
+    dispatch_apply_no TEXT NOT NULL,
+    std_org_id TEXT NOT NULL REFERENCES orgs(std_org_id),
+    grant_org_id TEXT NOT NULL REFERENCES orgs(std_org_id),
+    std_drug_id TEXT NOT NULL REFERENCES drug_master(std_drug_id),
+    transfer_quantity INTEGER NOT NULL,
+    state TEXT NOT NULL,                -- 0待提交 1待审核 2审核通过 3审核不通过
+    response_state TEXT NOT NULL,       -- 0待响应 1出库响应 2入库响应
+    submit_time TEXT NOT NULL,
+    outbound_time TEXT DEFAULT '',
+    warehouse_time TEXT DEFAULT '',
+    out_quantity INTEGER NOT NULL DEFAULT 0,
+    in_quantity INTEGER NOT NULL DEFAULT 0,
+    out_batch_no TEXT DEFAULT '',
+    out_expire_date TEXT DEFAULT '',
+    ym_out_status TEXT NOT NULL DEFAULT '0',
+    ym_in_status TEXT NOT NULL DEFAULT '0',
+    his_call_status TEXT NOT NULL DEFAULT '0'
+);
+
+-- 10. 审方中心 2.1 脱敏门急诊处方明细 (outp_pres_detail，强制去标识化，不落真实身份证号)
+CREATE TABLE IF NOT EXISTS outp_pres_detail_clean (
+    id TEXT PRIMARY KEY,
+    std_org_id TEXT NOT NULL REFERENCES orgs(std_org_id),
+    lic_no TEXT NOT NULL,
+    pres_no TEXT NOT NULL,
+    pres_date TEXT NOT NULL,
+    visit_type TEXT NOT NULL,           -- 门诊 / 急诊
+    dept_name TEXT NOT NULL,
+    patient_hash TEXT NOT NULL,         -- SHA-256 脱敏哈希，严禁存真实身份证号
+    gender TEXT NOT NULL,
+    age_group TEXT NOT NULL,            -- 儿童 / 成人 / 老年
+    diag_name TEXT NOT NULL,
+    diag_code TEXT DEFAULT '',
+    std_drug_id TEXT NOT NULL REFERENCES drug_master(std_drug_id),
+    raw_drug_code TEXT NOT NULL,        -- 保留原始上报码（用于检出 23个1 占位脏数据）
+    disp_qty REAL NOT NULL,
+    disp_unit TEXT NOT NULL,
+    pres_warn_level TEXT NOT NULL,      -- 禁用 / 不推荐 / 慎用 / 关注 / 合理
+    drug_warn_level TEXT NOT NULL,
+    drug_prob_type TEXT DEFAULT '',
+    phar_status TEXT NOT NULL,
+    is_narcotic TEXT NOT NULL DEFAULT '0',
+    is_psychotropic TEXT NOT NULL DEFAULT '0'
+);
+
+-- 11. 审方中心 2.2 审方干预日报汇总 (audit_intervention_summary)
+CREATE TABLE IF NOT EXISTS audit_intervention_summary (
+    id TEXT PRIMARY KEY,                -- licNo-YYYY-MM-DD（原表无机构列，靠ID/审计映射）
+    std_org_id TEXT NOT NULL REFERENCES orgs(std_org_id),
+    stat_date TEXT NOT NULL,
+    total_cnt INTEGER NOT NULL,
+    sys_bad_cnt INTEGER NOT NULL,
+    sys_bad_rate_reported TEXT NOT NULL,
+    sys_stop_cnt INTEGER NOT NULL,
+    sys_stop_rate_reported TEXT NOT NULL,
+    phar_audit_cnt INTEGER NOT NULL,
+    phar_audit_rate_reported TEXT NOT NULL,
+    phar_fix_cnt INTEGER NOT NULL,
+    phar_fix_rate_reported TEXT NOT NULL,
+    phar_fix_ok_cnt INTEGER NOT NULL,
+    phar_fix_ok_rate_reported TEXT NOT NULL,
+    void_cnt INTEGER NOT NULL DEFAULT 0,
+    left_cnt INTEGER NOT NULL DEFAULT 0,
+    ok_cnt INTEGER NOT NULL,
+    ok_rate_reported TEXT NOT NULL
+);
+
+-- 12. 红头报告与专报任务表
+CREATE TABLE IF NOT EXISTS reports (
+    id TEXT PRIMARY KEY,
+    scope TEXT NOT NULL,
+    template_type TEXT NOT NULL,        -- provincial_monthly / hospital_monthly / topic_brief
+    month TEXT NOT NULL,
+    title TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    status TEXT NOT NULL,               -- queued / running / ready / failed
+    facts_json TEXT NOT NULL,
+    draft_json TEXT DEFAULT '',
+    docx_path TEXT DEFAULT '',
+    error TEXT DEFAULT '',
+    model TEXT DEFAULT '',
+    tools_used_json TEXT DEFAULT '[]',
+    verified_numbers INTEGER NOT NULL DEFAULT 0
+);
+
+-- 13. 药事智能体 DSH 对话与专题归档表
+CREATE TABLE IF NOT EXISTS agent_sessions (
+    id TEXT PRIMARY KEY,
+    scope TEXT NOT NULL,
+    title TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    messages_json TEXT NOT NULL DEFAULT '[]',
+    last_facts_json TEXT NOT NULL DEFAULT '{{}}'
+);
+
+CREATE INDEX IF NOT EXISTS idx_inv_org_drug ON his_hos_drug_inventory(std_org_id, std_drug_id);
+CREATE INDEX IF NOT EXISTS idx_req_org_created ON patient_shortage_requests(std_org_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_pres_org_date ON outp_pres_detail_clean(std_org_id, pres_date);
+CREATE INDEX IF NOT EXISTS idx_pres_drug_date ON outp_pres_detail_clean(std_drug_id, pres_date);
+CREATE INDEX IF NOT EXISTS idx_audit_org_date ON audit_intervention_summary(std_org_id, stat_date);
+"""
+
+
+@contextmanager
+def get_conn() -> Iterator[sqlite3.Connection]:
+    DATA_DIR.mkdir(parents=True, exist_ok=True, mode=0o700)
+    REPORTS_DIR.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(DB_PATH, timeout=15)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON")
+    try:
+        with conn:
+            yield conn
+    finally:
+        conn.close()
+
+
+def init_schema() -> None:
+    with get_conn() as conn:
+        conn.execute("PRAGMA journal_mode = WAL")
+        conn.executescript(SCHEMA_SQL)
+        conn.execute(
+            """
+            UPDATE reports
+            SET status = 'failed', error = '服务重启导致任务中断，可重新生成。'
+            WHERE status IN ('queued', 'running')
+            """
+        )

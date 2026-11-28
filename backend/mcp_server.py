@@ -1,0 +1,248 @@
+"""药事智能体 DSH 专属只读 MCP 工具服务器（5 个核心药学工具 + 锁定月报快照工具）。
+
+所有工具强制绑定启动参数指定的权限范围 scope，严禁越权跨院查询，严禁写库。
+每次工具调用均写入 trace 文件，供前端实时展示调用轨迹与数字溯源。
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+import time
+from pathlib import Path
+from typing import Any
+
+from mcp.server.fastmcp import FastMCP
+
+# 确保以子进程运行时能正确导入 backend 包
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from backend.analytics import (
+    build_monthly_facts,
+    get_inventory_and_forecast,
+    get_monograph_detail,
+    get_prescription_audit_summary,
+    get_shortage_substitution_check,
+    get_surplus_matching,
+    list_drugs,
+    list_patient_shortages,
+    run_data_quality_check,
+)
+from backend.config import DEFAULT_MONTH, MONTHS
+
+SCOPE = sys.argv[1] if len(sys.argv) > 1 else "hubei"
+TRACE_FILE = Path(sys.argv[2]) if len(sys.argv) > 2 else None
+LOCKED_FACTS_FILE = Path(sys.argv[3]) if len(sys.argv) > 3 and sys.argv[3] else None
+
+TOOL_LABELS = {
+    "get_locked_monthly_facts": "读取本期锁定月度事实快照",
+    "query_supply_shortage": "查询患者缺药登记与处置台账",
+    "query_inventory_forecast": "测算库存效期、14天需求与余缺撮合",
+    "query_prescription_audit": "核查脱敏门急诊处方与重算审方指标",
+    "lookup_drug_monograph": "检索 AI 数智人药师 37 字段说明书与 DDI",
+    "check_data_quality": "执行 8 表数据质量与口径体检",
+}
+
+server = FastMCP("pharmacy")
+
+
+def _record_trace(tool_name: str, args: dict[str, Any], summary: str, payload: Any) -> None:
+    if not TRACE_FILE:
+        return
+    entry = {
+        "ts": round(time.time(), 3),
+        "tool": tool_name,
+        "label": TOOL_LABELS.get(tool_name, tool_name),
+        "args": args,
+        "summary": summary,
+        "snapshot_excerpt": _compact_excerpt(payload),
+    }
+    TRACE_FILE.parent.mkdir(parents=True, exist_ok=True)
+    with TRACE_FILE.open("a", encoding="utf-8") as fh:
+        fh.write(json.dumps(entry, ensure_ascii=False) + "\n")
+
+
+def _compact_excerpt(payload: Any) -> Any:
+    raw = json.dumps(payload, ensure_ascii=False)
+    if len(raw) <= 12000:
+        return payload
+    return {"truncated": True, "size": len(raw)}
+
+
+@server.tool()
+def get_locked_monthly_facts() -> dict[str, Any]:
+    """读取本次定期红头月报任务锁定的全量脱敏统计快照（仅用于月报编制技能）。"""
+    if LOCKED_FACTS_FILE and LOCKED_FACTS_FILE.is_file():
+        facts = json.loads(LOCKED_FACTS_FILE.read_text(encoding="utf-8"))
+    else:
+        facts = build_monthly_facts(SCOPE, DEFAULT_MONTH)
+    _record_trace(
+        "get_locked_monthly_facts",
+        {"scope": SCOPE},
+        f"读取 {facts['scope_name']} {facts['month']} 月度快照（登记 {facts['shortage_kpi']['registered']} 笔，总处方 {facts['audit_kpis']['total_cnt']} 张）",
+        facts,
+    )
+    return facts
+
+
+@server.tool()
+def query_supply_shortage(month: str = DEFAULT_MONTH, status: str = "") -> dict[str, Any]:
+    """查询当前权限范围内的患者缺药登记、机构分布、核实原因与近三个月缺药趋势。"""
+    m = month if month in MONTHS else DEFAULT_MONTH
+    facts = build_monthly_facts(SCOPE, m)
+    rows = list_patient_shortages(SCOPE, month=m, status=status)
+    result = {
+        "scope_name": facts["scope_name"],
+        "month": m,
+        "as_of": facts["as_of"],
+        "shortage_kpi": facts["shortage_kpi"],
+        "coverage": facts["coverage"],
+        "shortage_items": facts["shortage_items"],
+        "shortage_categories": facts["shortage_categories"],
+        "monthly_shortage_trend": facts["monthly_shortage_trend"],
+        "recent_requests": [
+            {
+                "request_no": r["request_no"],
+                "hospital": r["dept_name"],
+                "drug": f"{r['common_name']}({r['spec']})",
+                "age_group": r["age_group"],
+                "source_channel": r["source_channel"],
+                "verify_type": r["verify_type"],
+                "status": r["status"],
+                "resolution_note": r["resolution_note"],
+                "created_at": r["created_at"],
+            }
+            for r in rows[:15]
+        ],
+    }
+    _record_trace(
+        "query_supply_shortage",
+        {"month": m, "status": status},
+        f"查得 {facts['scope_name']} {m} 缺药 {facts['shortage_kpi']['registered']} 笔（待处理 {facts['shortage_kpi']['pending']} 笔）",
+        result,
+    )
+    return result
+
+
+@server.tool()
+def query_inventory_forecast(query: str = "", risk_filter: str = "") -> dict[str, Any]:
+    """查询实时库存、近效期批次、预计可撑天数、未来 14 天需求预测、建议备药量及跨院余缺撮合清单。"""
+    fc = get_inventory_and_forecast(SCOPE, query=query, risk_filter=risk_filter)
+    matching = get_surplus_matching(SCOPE)
+    result = {
+        "scope_name": fc["scope_name"],
+        "as_of": fc["as_of"],
+        "inventory_summary": fc["summary"],
+        "top_risk_items": fc["items"][:12],
+        "matching_suggestions": matching["matches"][:8],
+        "spec_conversion_alerts": matching["spec_conversion_alerts"],
+        "active_dispatches": matching["active_dispatches"][:6],
+    }
+    _record_trace(
+        "query_inventory_forecast",
+        {"query": query, "risk_filter": risk_filter},
+        f"识别高危品规 {fc['summary']['high_risk_count']} 条、预警 {fc['summary']['medium_risk_count']} 条、可撮合调剂 {len(matching['matches'])} 对",
+        result,
+    )
+    return result
+
+
+@server.tool()
+def query_prescription_audit(month: str = DEFAULT_MONTH) -> dict[str, Any]:
+    """查询去标识化的门急诊诊断处方趋势、按治疗领域与人群结构分布、分子分母重算审方 KPI 及高风险警示证据。"""
+    m = month if month in MONTHS else DEFAULT_MONTH
+    audit = get_prescription_audit_summary(SCOPE, month=m)
+    _record_trace(
+        "query_prescription_audit",
+        {"month": m},
+        f"汇总 {audit['scope_name']} {m} 处方 {audit['audit_kpis']['total_cnt']} 张，重算合格率 {audit['audit_kpis']['ok_rate']}%，高风险警示 {len(audit['warning_evidence_cases'])} 组",
+        audit,
+    )
+    return audit
+
+
+@server.tool()
+def lookup_drug_monograph(
+    keyword: str = "",
+    std_drug_id: str = "",
+    check_substitution_for_org: str = "",
+) -> dict[str, Any]:
+    """检索 AI 数智人药师完整 37 字段说明书、DDI 用药相互作用，以及面向缺药医院的带合规红线临床备选参考卡。"""
+    target_id = std_drug_id.strip()
+    if not target_id and keyword.strip():
+        hits = list_drugs(query=keyword.strip())
+        if not hits:
+            return {"found": False, "message": f"未在说明书库中匹配到「{keyword}」。"}
+        target_id = hits[0]["std_drug_id"]
+    if not target_id:
+        return {
+            "found": True,
+            "catalog_overview": [
+                {
+                    "std_drug_id": d["std_drug_id"],
+                    "common_name": d["common_name"],
+                    "spec": d["spec"],
+                    "category_l1": d["category_l1"],
+                    "storage_mode": d["storage_mode"],
+                    "pediatric_tag": d["pediatric_tag"],
+                    "amend_date": d["amend_date"],
+                }
+                for d in list_drugs()
+            ],
+        }
+
+    detail = get_monograph_detail(target_id)
+    # 聚焦核心临床字段 + 标注完整 37 项已齐备
+    key_fields = {
+        f["key"]: {"label": f["label"], "value": f["value"]}
+        for f in detail["fields_37"]
+        if f["value"]
+    }
+    res: dict[str, Any] = {
+        "found": True,
+        "std_drug_id": target_id,
+        "common_name": detail["master"]["common_name"],
+        "trade_name": detail["master"]["trade_name"],
+        "spec": detail["master"]["spec"],
+        "category_l1": detail["master"]["category_l1"],
+        "display_indication_label": detail["display_indication_label"],
+        "population_fallback_note": detail["population_fallback_note"],
+        "amend_date": detail["master"]["amend_date"],
+        "fields_37_count": detail["fields_count"],
+        "monograph_fields": key_fields,
+        "ddi_rules": detail["ddi_rules"],
+        "hospital_stocks": detail["hospital_stocks"],
+    }
+    org_for_check = check_substitution_for_org.strip()
+    if not org_for_check and SCOPE != "hubei" and not SCOPE.startswith("YGT_"):
+        org_for_check = SCOPE
+    if org_for_check:
+        res["substitution_safety_card"] = get_shortage_substitution_check(target_id, org_for_check)
+
+    _record_trace(
+        "lookup_drug_monograph",
+        {"keyword": keyword, "std_drug_id": target_id, "org": org_for_check},
+        f"检索《{detail['master']['common_name']}》完整 {detail['fields_count']} 字段说明书（修订 {detail['master']['amend_date']}，DDI {len(detail['ddi_rules'])} 条）",
+        res,
+    )
+    return res
+
+
+@server.tool()
+def check_data_quality(month: str = DEFAULT_MONTH) -> dict[str, Any]:
+    """执行出稿前 8 表数据质量与口径体检（假医保码、审方日报率值勾稽偏差、映射覆盖与脱敏合规）。"""
+    m = month if month in MONTHS else DEFAULT_MONTH
+    dq = run_data_quality_check(SCOPE, month=m)
+    _record_trace(
+        "check_data_quality",
+        {"month": m},
+        f"数据体检完成：检出 {dq['issue_count']} 项待整改问题，通过 {len(dq['passed_checks'])} 项合规校验",
+        dq,
+    )
+    return dq
+
+
+if __name__ == "__main__":
+    server.run(transport="stdio")

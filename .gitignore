@@ -1,0 +1,10 @@
+.venv/
+.env
+.local/
+__pycache__/
+*.pyc
+.DS_Store
+.playwright-cli/
+frontend/node_modules/
+backend/static/
+.ruff_cache/

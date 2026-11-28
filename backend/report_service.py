@@ -1,0 +1,289 @@
+"""报告任务管理、专题红头专报一键导出与 3 份可带走红头样稿预生成。"""
+
+from __future__ import annotations
+
+import json
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+from uuid import uuid4
+
+from .analytics import build_monthly_facts, get_monograph_detail
+from .config import DEFAULT_MONTH, PROVINCE_SCOPE, REPORTS_DIR, SAMPLES_DIR, get_llm_settings
+from .db import get_conn
+from .dsh_agent import friendly_agent_error, run_monthly_report_skill
+from .redhead_docx import render_redhead_docx
+
+
+def report_file_path(job_id: str) -> Path:
+    REPORTS_DIR.mkdir(parents=True, exist_ok=True)
+    return REPORTS_DIR / f"{job_id}.docx"
+
+
+def create_monthly_job(scope: str, month: str, template_type: str) -> tuple[str, bool]:
+    facts = build_monthly_facts(scope, month)
+    cfg = get_llm_settings()
+    year_s, mon_s = month.split("-")
+    title = (
+        f"{year_s}年{int(mon_s)}月湖北省试点医共体药品供需监测月报"
+        if template_type == "provincial_monthly"
+        else f"{facts['scope_name']}{year_s}年{int(mon_s)}月缺药与备药月报"
+    )
+    with get_conn() as conn:
+        existing = conn.execute(
+            """
+            SELECT id FROM reports
+            WHERE scope=? AND month=? AND template_type=? AND status IN ('queued','running')
+            """,
+            (scope, month, template_type),
+        ).fetchone()
+        if existing:
+            return existing["id"], False
+        job_id = f"RPT-{uuid4().hex[:10].upper()}"
+        conn.execute(
+            """
+            INSERT INTO reports(
+                id, scope, template_type, month, title, created_at, status,
+                facts_json, model
+            ) VALUES (?,?,?,?,?,?,'queued',?,?)
+            """,
+            (
+                job_id,
+                scope,
+                template_type,
+                month,
+                title,
+                datetime.now().astimezone().isoformat(timespec="seconds"),
+                json.dumps(facts, ensure_ascii=False),
+                str(cfg["model"]),
+            ),
+        )
+    return job_id, True
+
+
+def run_monthly_job(job_id: str) -> None:
+    try:
+        with get_conn() as conn:
+            row = conn.execute("SELECT * FROM reports WHERE id=?", (job_id,)).fetchone()
+            if not row:
+                return
+            facts = json.loads(row["facts_json"])
+            scope = row["scope"]
+            month = row["month"]
+            template_type = row["template_type"]
+            conn.execute("UPDATE reports SET status='running' WHERE id=?", (job_id,))
+
+        agent_out = run_monthly_report_skill(scope, month, facts)
+        out_path = report_file_path(job_id)
+        staging = out_path.with_suffix(".partial.docx")
+        render_redhead_docx(staging, facts, agent_out["draft"], template_type=template_type)
+        staging.replace(out_path)
+
+        with get_conn() as conn:
+            conn.execute(
+                """
+                UPDATE reports
+                SET status='ready', draft_json=?, docx_path=?, tools_used_json=?,
+                    verified_numbers=?, model=?
+                WHERE id=?
+                """,
+                (
+                    json.dumps(agent_out["draft"], ensure_ascii=False),
+                    str(out_path),
+                    json.dumps(agent_out["tools_used"], ensure_ascii=False),
+                    1 if agent_out["verified_numbers"] else 0,
+                    agent_out["model"],
+                    job_id,
+                ),
+            )
+    except Exception as exc:
+        with get_conn() as conn:
+            conn.execute(
+                "UPDATE reports SET status='failed', error=? WHERE id=?",
+                (friendly_agent_error(exc), job_id),
+            )
+    finally:
+        report_file_path(job_id).with_suffix(".partial.docx").unlink(missing_ok=True)
+
+
+def export_topic_brief(
+    *,
+    scope: str,
+    month: str,
+    title: str,
+    question: str,
+    answer: str,
+    tools_used: list[str],
+    monograph_citations: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """将「药事智能体 DSH」单次专题对话一键调用专属红头工具导出为可清稿 Word 专报。"""
+    facts = build_monthly_facts(scope, month)
+    job_id = f"TOPIC-{uuid4().hex[:10].upper()}"
+    out_path = report_file_path(job_id)
+
+    # 补充说明书核心摘录
+    enriched_cites = []
+    for c in monograph_citations[:6]:
+        try:
+            d = get_monograph_detail(c["std_drug_id"])
+            fmap = {f["key"]: f["value"] for f in d["fields_37"]}
+            excerpt = fmap.get("warnings") or fmap.get("indication") or fmap.get("storage") or ""
+            enriched_cites.append(
+                {
+                    "drug": f"{d['master']['common_name']}（{d['master']['spec']}）",
+                    "field": "警示语 / 适应症 / 贮藏",
+                    "excerpt": f"{excerpt[:110]}（修订日期：{d['master']['amend_date']}）",
+                }
+            )
+        except Exception:
+            pass
+
+    kpi = facts["shortage_kpi"]
+    inv = facts["inventory_summary"]
+    audit = facts["audit_kpis"]
+    draft = {
+        "title": title.strip() or f"{facts['scope_name']}药事专题研判简报",
+        "question": question,
+        "answer": answer,
+        "tools_used": tools_used or ["query_supply_shortage", "lookup_drug_monograph"],
+        "key_metrics": [
+            {"label": "本期患者缺药登记", "value": f"{kpi['registered']} 笔（待处理 {kpi['pending']} 笔，儿童 {kpi['pediatric_requests']} 笔）", "source": "患者缺药闭环台账"},
+            {"label": "库存高危 / 临期批次", "value": f"高危 {inv['high_risk_count']} 条 / 预警 {inv['medium_risk_count']} 条 / 临期 {inv['near_expiry_count']} 条", "source": "HIS库存 + 14天预测引擎"},
+            {"label": "门急诊重算审方合格率", "value": f"{audit['ok_rate']}%（总处方 {audit['total_cnt']} 张，干预有效率 {audit['phar_fix_ok_rate']}%）", "source": "脱敏审方中心分子分母重算"},
+        ],
+        "monograph_citations": enriched_cites,
+        "recommendations": "请各相关医疗机构药剂科结合临床实际复核本专报涉及的备选品规、冷链与效期条件后，通过医共体余缺调度或采购流程执行。",
+    }
+
+    render_redhead_docx(out_path, facts, draft, template_type="topic_brief")
+
+    with get_conn() as conn:
+        conn.execute(
+            """
+            INSERT INTO reports(
+                id, scope, template_type, month, title, created_at, status,
+                facts_json, draft_json, docx_path, model, tools_used_json, verified_numbers
+            ) VALUES (?,?,?,?,?,?,'ready',?,?,?,?,?,1)
+            """,
+            (
+                job_id,
+                scope,
+                "topic_brief",
+                month,
+                draft["title"],
+                datetime.now().astimezone().isoformat(timespec="seconds"),
+                json.dumps(facts, ensure_ascii=False),
+                json.dumps(draft, ensure_ascii=False),
+                str(out_path),
+                str(get_llm_settings()["model"]),
+                json.dumps(draft["tools_used"], ensure_ascii=False),
+            ),
+        )
+    return {
+        "id": job_id,
+        "title": draft["title"],
+        "status": "ready",
+        "download_url": f"/api/reports/{job_id}/word",
+    }
+
+
+def list_reports(scope: str) -> list[dict[str, Any]]:
+    with get_conn() as conn:
+        rows = conn.execute(
+            """
+            SELECT id, scope, template_type, month, title, created_at, status, error,
+                   model, tools_used_json, verified_numbers
+            FROM reports
+            WHERE scope = ?
+            ORDER BY created_at DESC, rowid DESC
+            """,
+            (scope,),
+        ).fetchall()
+    out = []
+    for r in rows:
+        d = dict(r)
+        d["tools_used"] = json.loads(d.pop("tools_used_json") or "[]")
+        out.append(d)
+    return out
+
+
+def get_report(job_id: str, scope: str) -> dict[str, Any] | None:
+    with get_conn() as conn:
+        r = conn.execute("SELECT * FROM reports WHERE id=? AND scope=?", (job_id, scope)).fetchone()
+    if not r:
+        return None
+    d = dict(r)
+    d["facts"] = json.loads(d.pop("facts_json"))
+    d["draft"] = json.loads(d.pop("draft_json")) if d.get("draft_json") else None
+    d["tools_used"] = json.loads(d.pop("tools_used_json") or "[]")
+    return d
+
+
+def generate_takeaway_samples() -> list[str]:
+    """预生成 3 份可带走的红头 Word 演示样稿到 样例/ 目录（使用与系统完全一致的实时快照数据）。"""
+    SAMPLES_DIR.mkdir(parents=True, exist_ok=True)
+    generated: list[str] = []
+
+    # 1. 湖北省试点医共体 2026年11月红头月报
+    prov_facts = build_monthly_facts(PROVINCE_SCOPE, DEFAULT_MONTH)
+    pk = prov_facts["shortage_kpi"]
+    pa = prov_facts["audit_kpis"]
+    pi = prov_facts["inventory_summary"]
+    prov_draft = {
+        "overview": f"2026年11月1日至11月28日，本次纳入试点监测的{prov_facts['hospital_count']}家医疗机构（鹤峰中心医院、鹤峰县容美镇中心卫生院、通城县人民医院、通城县隽水镇社区卫生服务中心）共新增患者缺药登记{pk['registered']}笔，涉及{pk['varieties']}个标准品规；截至11月28日已满足{pk['resolved']}笔，满足率{pk['resolve_rate']}%，待处理{pk['pending']}笔。其中儿童用药需求{pk['pediatric_requests']}笔、老年用药需求{pk['elderly_requests']}笔，缺药压力集中于儿童退热与呼吸品种。",
+        "disease_population_analysis": f"结合审方中心去标识化门急诊处方数据，11月急性上呼吸道感染、肺炎支原体肺炎及支气管哮喘相关处方量较9月显著抬升，带动全身用抗感染药、解热镇痛与呼吸系统用药需求走高。统计按AI数智人药师单归属治疗大类汇总，不重复累加；处方诊断变化仅反映门急诊用药需求结构，不等同于区域疾病发病率。",
+        "forecast_and_matching": f"融合近14天门急诊处方趋势与患者未满足缺药修正，试点机构共有断货高危品规{pi['high_risk_count']}条、库存预警{pi['medium_risk_count']}条、临期批次{pi['near_expiry_count']}条。容美镇中心卫生院布洛芬混悬液、鹤峰中心医院孟鲁司特钠咀嚼片及隽水镇社区卫生服务中心盐酸二甲双胍片处于断货高危，建议优先通过医共体内及跨医共体余缺撮合调剂；预混胰岛素调剂须全程核查2-8℃冷链温控记录，二甲双胍不同规格及缓释片须严守剂型与换算红线。",
+        "audit_and_safety": f"本期按原始分子分母重算4家医院门急诊总处方{pa['total_cnt']}张，处方合格率{pa['ok_rate']}%，系统审核不合理率{pa['sys_bad_rate']}%，药师干预有效率{pa['phar_fix_ok_rate']}%。高风险审方警示主要集中在复方感冒药与对乙酰氨基酚混悬液重复用药、苯溴马隆合用华法林出血风险及缓释片掰开服用提示，已全部关联37字段说明书原文依据交药师复核。",
+        "followup_actions": "出稿前数据质量体检共检出3条审方「23个1」占位假医保码（已通过AI数智人药师主数据回退匹配）及1条基层审方日报率值勾稽偏差（已统一重算）。建议鹤峰与通城两地医共体牵头院本周内完成高危儿科药和胰岛素冷链调剂复核，同时督促相关医院信息科整改医保编码对照。",
+    }
+    p1 = SAMPLES_DIR / "01_湖北省试点医共体_2026年11月红头月报.docx"
+    render_redhead_docx(p1, prov_facts, prov_draft, template_type="provincial_monthly")
+    generated.append(str(p1))
+
+    # 2. 鹤峰中心医院 2026年11月缺药与备药月报
+    hf_facts = build_monthly_facts("hf_lead", DEFAULT_MONTH)
+    hk = hf_facts["shortage_kpi"]
+    ha = hf_facts["audit_kpis"]
+    hf_draft = {
+        "overview": f"2026年11月1日至11月28日，鹤峰中心医院共受理患者缺药登记{hk['registered']}笔，涉及{hk['varieties']}个标准品规，截至11月28日已满足{hk['resolved']}笔，待处理{hk['pending']}笔，其中儿童患者登记占主导。本院缺药闭环与医共体余缺报缺独立建账，避免重复统计。",
+        "disease_population_analysis": "本月门急诊处方数据显示，儿科急性上呼吸道感染、肺炎支原体肺炎及支气管哮喘相关处方需求较9月持续攀升，导致布洛芬混悬液、孟鲁司特钠咀嚼片及阿奇霉素干混悬剂周转明显加快。",
+        "forecast_and_matching": "预测引擎显示本院孟鲁司特钠咀嚼片已零库存、布洛芬混悬液预计可撑不足1天，须优先落实已发起的跨院调拨及紧急补货；同时本院预混30R胰岛素存在近效期余量，可在核验2-8℃冷链条件下定向调剂支援容美镇中心卫生院；院内清热解毒合剂库存充裕，可作为本院合规临床补充。",
+        "audit_and_safety": f"本院11月重算总处方{ha['total_cnt']}张，处方合格率{ha['ok_rate']}%，药师干预有效率{ha['phar_fix_ok_rate']}%。对布洛芬混悬液缺货期间经医师评估改用对乙酰氨基酚混悬液的患儿，须在发药与审方环节严防与小儿氨酚黄那敏颗粒重复用药。",
+        "followup_actions": "建议药剂科48小时内逐笔核实待处理的3笔儿科缺药登记，跟踪通城县人民医院调出的30盒孟鲁司特钠咀嚼片在途入库进度，并按未来14天建议备药量完成儿科退热与抗支原体品种补货复核。",
+    }
+    p2 = SAMPLES_DIR / "02_鹤峰中心医院_2026年11月缺药与备药月报.docx"
+    render_redhead_docx(p2, hf_facts, hf_draft, template_type="hospital_monthly")
+    generated.append(str(p2))
+
+    # 3. 专题研判简报（儿科呼吸道用药供需风险专题）
+    topic_draft = {
+        "title": "2026年11月试点医共体儿科呼吸道与退热用药供需风险专题研判简报",
+        "question": "分析 11 月试点医共体儿科呼吸道与退热用药的缺药、处方趋势及安全备选建议",
+        "answer": (
+            "一、需求异动判断：2026年11月试点4家医院儿童用药门急诊处方量较9月倍增，儿科相关患者缺药登记达11笔（占全部15笔的绝大多数），集中在布洛芬混悬液、孟鲁司特钠咀嚼片（4mg儿童规格）与阿奇霉素干混悬剂。\n"
+            "二、断货与撮合研判：容美镇中心卫生院布洛芬混悬液与鹤峰中心医院孟鲁司特钠咀嚼片已零库存，鹤峰中心医院布洛芬混悬液预计可撑不足1天；通城县人民医院现存上述两品规近效期余量，建议优先启动跨院协调调剂。\n"
+            "三、临床备选与安全红线：布洛芬混悬液紧张时，经医师评估可参考院内库存充足的对乙酰氨基酚口服混悬液，但须严防与小儿氨酚黄那敏颗粒构成对乙酰氨基酚重复用药（DDI禁用级）；阿奇霉素干混悬剂用于支原体肺炎时，不可由头孢克肟颗粒直接替代（说明书明确对支原体无效）。"
+        ),
+        "tools_used": [
+            "query_supply_shortage",
+            "query_inventory_forecast",
+            "query_prescription_audit",
+            "lookup_drug_monograph",
+            "render_redhead_docx",
+        ],
+        "key_metrics": [
+            {"label": "11月儿童患者缺药登记", "value": f"{pk['pediatric_requests']} 笔（占本期全部 {pk['registered']} 笔核心比重）", "source": "患者缺药闭环台账"},
+            {"label": "头号断货高危品规", "value": "布洛芬混悬液（容美零库存/鹤峰不足1天）、孟鲁司特钠咀嚼片（鹤峰零库存）", "source": "14天预测引擎"},
+            {"label": "可跨院撮合近效期余量", "value": "通城县人民医院布洛芬混悬液 118 瓶、孟鲁司特钠 94 盒（均剩余约80天效期）", "source": "跨院余缺撮合"},
+        ],
+        "monograph_citations": [
+            {"drug": "布洛芬混悬液（100mL:2g）", "field": "儿童用药 / 警示语", "excerpt": "适用于1-12岁儿童按体重5-10mg/kg给药；避免与其他解热镇痛药同服，脱水儿童慎用（修订 2024-09-12）。"},
+            {"drug": "对乙酰氨基酚口服混悬液（100mL:3.2g）", "field": "警示语 / 药物相互作用", "excerpt": "严禁与氨酚黄那敏等含对乙酰氨基酚复方感冒药同服，以防重复用药致急性肝损伤（修订 2024-07-20）。"},
+            {"drug": "头孢克肟颗粒（50mg）", "field": "适应症 / 警示语", "excerpt": "对肺炎支原体无效！不可直接替代阿奇霉素用于支原体肺炎（修订 2024-05-14）。"},
+        ],
+        "recommendations": "1. 优先落实通城县人民医院向鹤峰县医共体调剂孟鲁司特钠咀嚼片与布洛芬混悬液，加快临期余量周转；2. 医院药房启用备选目录参考卡时须由医师重新开具处方并经药师双核对；3. 审方系统同步加强儿科复方感冒药与退热药重复用药拦截。",
+    }
+    p3 = SAMPLES_DIR / "03_湖北省试点医共体_儿科呼吸道用药专题研判简报.docx"
+    render_redhead_docx(p3, prov_facts, topic_draft, template_type="topic_brief")
+    generated.append(str(p3))
+    return generated

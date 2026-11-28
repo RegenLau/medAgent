@@ -1,0 +1,10 @@
+deepseek-harness-sdk==0.2.2rc2
+fastapi==0.165.0
+uvicorn==0.54.0
+mcp==1.30.0
+python-docx==1.2.0
+python-dotenv==1.2.4
+matplotlib==3.11.2
+pillow==13.0.0
+httpx==0.29.0
+sse-starlette==3.7.1
