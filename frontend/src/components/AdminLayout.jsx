@@ -142,39 +142,31 @@ export default function AdminLayout({
     <div className={`wb-shell ${isDark ? "wb-dark" : ""}`}>
       {/* 左侧操作与对话一体侧栏 */}
       <aside className="wb-sidebar" style={{ width: collapsed ? 64 : 264 }}>
-        {/* 1. 顶部单行栏（高 52px，智能体图标、工作台标题与右侧搜索/主题/收起图标严格水平对齐） */}
+        {/* 1. 顶部单行栏（高 52px，工作台标题与右侧搜索/主题/收起图标严格水平对齐） */}
         <Flex
           align="center"
           justify={collapsed ? "center" : "space-between"}
           gap={6}
           style={{
             height: 52,
-            padding: collapsed ? "0 8px" : "0 10px 0 14px",
+            padding: collapsed ? "0 8px" : "0 10px 0 16px",
             flexShrink: 0,
           }}
         >
           {!collapsed && (
-            <Flex align="center" gap={8} style={{ minWidth: 0 }}>
-              <img
-                src="/icons/agent-icon.png"
-                alt="药事智能体"
-                width={24}
-                height={24}
-                style={{ display: "block", borderRadius: 6, flexShrink: 0 }}
-              />
-              <span
-                style={{
-                  fontWeight: 600,
-                  fontSize: 14,
-                  lineHeight: 1,
-                  overflow: "hidden",
-                  textOverflow: "ellipsis",
-                  whiteSpace: "nowrap",
-                }}
-              >
-                湖北省药事工作台
-              </span>
-            </Flex>
+            <span
+              style={{
+                fontWeight: 600,
+                fontSize: 14,
+                lineHeight: 1,
+                minWidth: 0,
+                overflow: "hidden",
+                textOverflow: "ellipsis",
+                whiteSpace: "nowrap",
+              }}
+            >
+              湖北省药事工作台
+            </span>
           )}
 
           <Space size={2} style={{ flexShrink: 0 }}>

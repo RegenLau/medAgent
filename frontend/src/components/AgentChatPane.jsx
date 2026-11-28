@@ -419,12 +419,7 @@ export default function AgentChatPane({
                 root: { justifyContent: "center", textAlign: "center", padding: 0 },
                 title: { fontSize: 28, fontWeight: 700, letterSpacing: -0.3 },
               }}
-              title={
-                <Flex align="center" justify="center" gap={12}>
-                  <AgentAvatarIcon size={36} />
-                  <span>药事智能体，我帮你</span>
-                </Flex>
-              }
+              title="药事智能体，我帮你"
             />
           </div>
 
