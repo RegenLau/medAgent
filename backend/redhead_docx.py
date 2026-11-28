@@ -334,14 +334,18 @@ def render_redhead_docx(
     as_of = facts.get("as_of", "2026-11-28")
     period_start = facts.get("period_start", f"{month}-01")
 
-    if template_type == "topic_brief":
+    if template_type == "plain_report":
+        doc_title = draft.get("title") or f"{year_s}年{int(mon_s)}月药事数据分析报告"
+        _render_plain_report(doc, doc_title, facts, draft)
+    elif template_type == "topic_brief":
         masthead = REDHEAD_TITLE
         doc_title = draft.get("title") or f"{year_s}年{int(mon_s)}月药事专题研判简报"
         issue_text = f"专报期号：鄂药监专〔{year_s}〕{int(mon_s):02d}号"
-        badge_text = "试点模拟数据 · 药事智能体 DSH 专报清稿版"
+        badge_text = "试点模拟数据 · 药事智能体专报清稿版"
         _render_topic_brief(doc, masthead, doc_title, issue_text, badge_text, facts, draft)
     else:
-        is_prov = template_type == "provincial_monthly" or facts.get("scope_type") == "province"
+        is_prov = template_type in ("provincial_monthly", "plain_provincial_monthly") or facts.get("scope_type") == "province"
+        use_redhead = not template_type.startswith("plain_")
         masthead = REDHEAD_TITLE if is_prov else f"{scope_name}药品供需监测简报"
         doc_title = (
             f"{year_s}年{int(mon_s)}月湖北省试点医共体药品供需监测与智能分析月报"
@@ -354,10 +358,22 @@ def render_redhead_docx(
             else f"院内简报：{year_s}年第 {int(mon_s)} 期"
         )
         badge_text = "试点模拟数据 · 药师复核清稿版"
-        _render_monthly_report(doc, masthead, doc_title, issue_text, badge_text, period_start, as_of, facts, draft, is_prov)
+        _render_monthly_report(
+            doc,
+            masthead,
+            doc_title,
+            issue_text,
+            badge_text,
+            period_start,
+            as_of,
+            facts,
+            draft,
+            is_prov,
+            use_redhead=use_redhead,
+        )
 
     doc.core_properties.title = doc_title
-    doc.core_properties.author = "药事智能体 DSH（AI数智人药师知识底座）"
+    doc.core_properties.author = "药事智能体（AI数智人药师知识底座）"
     doc.save(str(out))
     return out
 
@@ -373,8 +389,11 @@ def _render_monthly_report(
     facts: dict[str, Any],
     draft: dict[str, Any],
     is_prov: bool,
+    *,
+    use_redhead: bool = True,
 ) -> None:
-    _add_redhead_banner(doc, masthead, issue_text, f"统计截止：{as_of}", badge_text)
+    if use_redhead:
+        _add_redhead_banner(doc, masthead, issue_text, f"统计截止：{as_of}", badge_text)
     hospitals_list = "、".join(c["hospital"] for c in facts.get("coverage", []))
     subtitle = f"统计期间：{period_start} 至 {as_of}　｜　监测范围：{facts.get('hospital_count', 1)}家机构（{hospitals_list}）"
     _add_doc_title(doc, doc_title, subtitle)
@@ -548,7 +567,7 @@ def _render_monthly_report(
     _add_body(
         doc,
         f"1. 数据来源：{facts.get('source_note', '')}。\n"
-        f"2. 隐私与本地合规：审方明细 idCardNo 已全部执行不可逆去标识化，仅保留年龄段与性别；所有分析与正文数字均通过药事智能体 DSH 快照白名单一致性核验。\n"
+        f"2. 隐私与本地合规：审方明细 idCardNo 已全部执行不可逆去标识化，仅保留年龄段与性别；所有分析与正文数字均通过药事智能体快照白名单一致性核验。\n"
         f"3. 临床边界：预测备药量为近90日样本基线测算，临床备选与跨院调剂建议须经医疗机构医师及药师评估复核后执行。",
         indent=False,
         color=MUTED_RGB,
@@ -620,7 +639,7 @@ def _render_topic_brief(
         _add_h1(doc, "二、核心核查数据")
         rows = [["指标项", "核查结果", "来源说明"]]
         for m in key_metrics:
-            rows.append([m.get("label", ""), m.get("value", ""), m.get("source", "药事智能体 DSH 实时工具计算")])
+            rows.append([m.get("label", ""), m.get("value", ""), m.get("source", "药事智能体实时工具计算")])
         _add_data_table(doc, rows, [4.6, 5.4, 5.6], center_from=1)
 
     with TemporaryDirectory(prefix="dsh-topic-charts-") as tmp:
@@ -645,5 +664,72 @@ def _render_topic_brief(
     _add_callout_box(
         doc,
         "智能体调用与合规留痕",
-        f"本专报由「药事智能体 DSH」在只读沙箱中调用工具（{'、'.join(tools_used) if tools_used else '药事数据与说明书工具'}）生成，处方身份证已去标识化；所有备选及调剂建议须由医师/药师复核确认。",
+        f"本专报由「药事智能体」在只读沙箱中调用工具（{'、'.join(tools_used) if tools_used else '药事数据与说明书工具'}）生成，处方身份证已去标识化；所有备选及调剂建议须由医师/药师复核确认。",
+    )
+
+
+def _render_plain_report(
+    doc: Document,
+    doc_title: str,
+    facts: dict[str, Any],
+    draft: dict[str, Any],
+) -> None:
+    """渲染无红头版式的普通专业 Word 分析报告（黑灰商务排版，供智能体对话内容直接下载）。"""
+    as_of = facts.get("as_of", "2026-11-28")
+    scope_name = facts.get("scope_name", "")
+    question = draft.get("question") or "药事供需与合理用药分析"
+
+    _add_doc_title(doc, doc_title, f"统计范围：{scope_name}　｜　数据截止：{as_of}")
+
+    # 细灰分隔线（非红头双线）
+    p_div = doc.add_paragraph()
+    p_div.paragraph_format.space_before = Pt(0)
+    p_div.paragraph_format.space_after = Pt(12)
+    ppr = p_div._p.get_or_add_pPr()
+    pbdr = OxmlElement("w:pBdr")
+    bottom = OxmlElement("w:bottom")
+    bottom.set(qn("w:val"), "single")
+    bottom.set(qn("w:sz"), "6")
+    bottom.set(qn("w:space"), "2")
+    bottom.set(qn("w:color"), "CBD5E1")
+    pbdr.append(bottom)
+    ppr.append(pbdr)
+
+    _add_body(doc, f"分析问题：{question}", indent=False, color=MUTED_RGB, size=10.5)
+
+    _add_h1(doc, "一、分析结论")
+    _add_markdown_content(doc, draft.get("answer", draft.get("overview", "")))
+
+    key_metrics = draft.get("key_metrics", [])
+    if key_metrics:
+        _add_h1(doc, "二、关联核查指标")
+        rows = [["指标项", "核查数值", "数据来源"]]
+        for m in key_metrics:
+            rows.append([m.get("label", ""), m.get("value", ""), m.get("source", "只读药学工具计算")])
+        _add_data_table(doc, rows, [4.6, 5.4, 5.6], center_from=1)
+
+    with TemporaryDirectory(prefix="dsh-plain-charts-") as tmp:
+        tmp_dir = Path(tmp)
+        c1 = render_monthly_trend_chart(facts, tmp_dir / "trend.png")
+        c3 = render_risk_restock_chart(facts, tmp_dir / "restock.png")
+        _add_figure(doc, c1, "图 1　近三月门急诊用药与缺药登记趋势对照")
+        _add_figure(doc, c3, "图 2　高危及预警品规可撑天数与未来 14 天建议备药量")
+
+    citations = draft.get("monograph_citations", [])
+    if citations:
+        _add_h1(doc, "三、37 字段药品说明书参考依据")
+        c_rows = [["涉及药品", "说明书栏目", "摘录与修订日期"]]
+        for c in citations:
+            c_rows.append([c.get("drug", ""), c.get("field", ""), c.get("excerpt", "")])
+        _add_data_table(doc, c_rows, [3.2, 3.0, 9.4], center_from=1)
+
+    tools_used = draft.get("tools_used", [])
+    _add_h2(doc, "附注：数据口径与安全说明")
+    _add_body(
+        doc,
+        f"本报告由药事智能体基于只读工具（{'、'.join(tools_used) if tools_used else '药事统计与说明书工具'}）生成；"
+        "审方明细身份证号已脱敏；临床备选与跨院调剂建议须经医疗机构医师与药师评估确认。",
+        indent=False,
+        color=MUTED_RGB,
+        size=10.0,
     )

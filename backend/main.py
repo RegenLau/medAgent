@@ -44,19 +44,20 @@ SIGNING_KEY = secrets.token_bytes(32)
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     DATA_DIR.mkdir(parents=True, exist_ok=True, mode=0o700)
-    with (DATA_DIR / "server_v2.lock").open("a") as lock:
+    # 仅在启动初始化阶段加短时互斥锁，初始化完成后立即释放，避免跨端口或遗留实例阻塞新服务启动
+    with (DATA_DIR / "startup_init.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
         try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            raise RuntimeError("已有药事工作台实例正在运行，请勿重复启动。") from None
-        seed_all(force_reset=False)
-        report_service.generate_takeaway_samples()
-        with ThreadPoolExecutor(max_workers=2, thread_name_prefix="dsh-worker") as pool:
-            app.state.pool = pool
-            yield
+            seed_all(force_reset=False)
+            report_service.generate_takeaway_samples(force=False)
+        finally:
+            fcntl.flock(lock, fcntl.LOCK_UN)
+    with ThreadPoolExecutor(max_workers=2, thread_name_prefix="dsh-worker") as pool:
+        app.state.pool = pool
+        yield
 
 
-app = FastAPI(title="湖北省药事智能体 DSH 工作台", docs_url=None, redoc_url=None, lifespan=lifespan)
+app = FastAPI(title="湖北省药事智能体工作台", docs_url=None, redoc_url=None, lifespan=lifespan)
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost", "[::1]", "testserver"])
 
 

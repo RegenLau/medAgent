@@ -212,6 +212,29 @@ class PharmacyWorkbenchTests(unittest.TestCase):
         self.assertIn("event: done\n", body)
         self.assertIn("布洛芬混悬液数据体检完成", body)
 
+    def test_09_agent_exported_word_is_plain_report_without_redhead(self) -> None:
+        with TestClient(main.app) as client:
+            exp = client.post(
+                "/api/reports/topic-brief",
+                json={
+                    "scope": "hubei",
+                    "month": "2026-11",
+                    "title": "",
+                    "question": "儿科缺药趋势分析",
+                    "answer": "### 一、供需情况\n11月儿科退热药需求上升，建议调拨。",
+                    "tools_used": ["query_supply_shortage"],
+                    "monograph_citations": [{"std_drug_id": "YP-1001"}],
+                },
+            )
+            self.assertEqual(exp.status_code, 201)
+            dl = client.get(exp.json()["download_url"] + "?scope=hubei")
+            self.assertEqual(dl.status_code, 200)
+            with zipfile.ZipFile(Path(_TMP_DIR.name) / "reports" / f"{exp.json()['id']}.docx") as z:
+                xml = z.read("word/document.xml").decode("utf-8")
+            self.assertIn("药事数据分析报告", xml)
+            self.assertNotIn("thickThinSmallGap", xml)
+            self.assertNotIn("鄂药监专", xml)
+
 
 if __name__ == "__main__":
     unittest.main()

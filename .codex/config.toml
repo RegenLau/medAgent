@@ -1,4 +1,0 @@
-[mcp_servers.boardui]
-command = "npx"
-args = ["-y", "boardui@0.5.9", "mcp"]
-startup_timeout_sec = 120

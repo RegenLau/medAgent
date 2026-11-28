@@ -1,71 +1,94 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
-  RiAlertFill,
-  RiBox3Line,
-  RiCalculatorLine,
-  RiCheckboxCircleFill,
-  RiCheckboxCircleLine,
-  RiFileList3Fill,
-  RiFileList3Line,
-  RiFileTextLine,
-  RiHospitalLine,
-  RiShieldCheckFill,
-  RiShieldFlashLine,
-  RiSnowflakeLine,
-  RiTruckLine,
-} from "@remixicon/react";
-import { StatCards } from "@/components/application/dashboard/stat-cards";
-import { Chip } from "@/components/base/badges/chip";
-import { StatusDot } from "@/components/base/badges/status-dot";
-import { Button } from "@/components/base/buttons/button";
-import { SearchField } from "@/components/base/search-field/search-field";
-import { Select, SelectItem } from "@/components/base/select/select";
+  Alert,
+  App as AntdApp,
+  Button,
+  Card,
+  Col,
+  Empty,
+  Flex,
+  Form,
+  Input,
+  Row,
+  Segmented,
+  Select,
+  Space,
+  Spin,
+  Table,
+  Tag,
+  Tooltip,
+  Typography,
+  theme,
+} from "antd";
+import {
+  CalculatorOutlined,
+  CheckCircleOutlined,
+  DatabaseOutlined,
+  EditOutlined,
+  FileTextOutlined,
+  ReadOutlined,
+  SearchOutlined,
+  UndoOutlined,
+  UnorderedListOutlined,
+} from "@ant-design/icons";
+import { Bar } from "@ant-design/plots";
 import { api } from "../api";
 import AdminLayout from "./AdminLayout";
-import RedheadReportPanel from "./RedheadReportPanel";
+import AgentChatPane from "./AgentChatPane";
+import DrugCatalogPanel from "./DrugCatalogPanel";
+import ApprovalCard from "./governance/ApprovalCard";
+import DecisionInbox from "./governance/DecisionInbox";
 
-const STATUS_CHIP = {
-  待核实: "rose",
-  处理中: "blue",
-  已满足: "lime",
-  未解决: "neutral",
-};
-
-const RISK_CHIP = {
-  high: "rose",
-  medium: "orange",
-  safe: "lime",
-};
+const { Text } = Typography;
 
 const NAV_TITLES = {
-  shortages: "缺药受理与替代核查",
+  chat: "药事智能体",
+  shortages: "缺药待办与调剂审批",
   inventory: "库存监测与 14 天智能备药",
-  report: "院级红头月报",
+  catalog: "37 字段说明书资料库",
 };
 
 export default function HospitalView({
-  orgs,
+  orgs = [],
   orgId,
   onChangeHospital,
   month,
-  months,
+  months = [],
   onChangeMonth,
   onSwitchPortal,
+  onSwitchOrganization,
   onResetDemo,
   resetting,
   boot,
+  skills = [],
   keyConfigured,
   refreshKey,
+  isDark,
+  onToggleTheme,
   onOpenMonograph,
   onDataChanged,
   onToast,
+  threads = [],
+  activeThread = null,
+  activeThreadId = null,
+  runningChat = false,
+  onNewChat,
+  onSelectThread,
+  onDeleteThread,
+  onSubmitChat,
+  onCancelChat,
+  onExportTurnBrief,
+  onToggleTurnHandoff,
+  onRevealDone,
 }) {
+  const { notification } = AntdApp.useApp();
   const [activeNav, setActiveNav] = useState("shortages");
   const [overview, setOverview] = useState(null);
   const [shortages, setShortages] = useState([]);
   const [inventory, setInventory] = useState(null);
 
   const [selectedReq, setSelectedReq] = useState(null);
+  const [editingResolved, setEditingResolved] = useState(false);
   const [subCard, setSubCard] = useState(null);
   const [subLoading, setSubLoading] = useState(false);
 
@@ -73,11 +96,14 @@ export default function HospitalView({
   const [statusVal, setStatusVal] = useState("处理中");
   const [resNote, setResNote] = useState("");
   const [altDrugId, setAltDrugId] = useState("");
+  const [selectedDonorOrg, setSelectedDonorOrg] = useState("");
   const [saving, setSaving] = useState(false);
+  const [busyInboxId, setBusyInboxId] = useState(null);
+  const [approvalStamps, setApprovalStamps] = useState({});
 
   const [invQuery, setInvQuery] = useState("");
   const [riskFilter, setRiskFilter] = useState("");
-  const [expandedFormulaId, setExpandedFormulaId] = useState(null);
+  const { token } = theme.useToken();
 
   useEffect(() => {
     Promise.all([
@@ -92,12 +118,8 @@ export default function HospitalView({
         setInventory(inv);
         if (list.length > 0) {
           const keep = selectedReq && list.find((x) => x.id === selectedReq.id);
-          const next = keep || list[0];
-          setSelectedReq(next);
-          setVerifyType(next.verify_type === "待核实" ? "临时断货" : next.verify_type);
-          setStatusVal(next.status === "待核实" ? "处理中" : next.status);
-          setResNote(next.resolution_note || "");
-          setAltDrugId(next.alternative_drug_id || "");
+          const next = keep || list.find((x) => x.status !== "已满足") || list[0];
+          syncFormFromReq(next);
         } else {
           setSelectedReq(null);
           setSubCard(null);
@@ -114,9 +136,16 @@ export default function HospitalView({
     if (!selectedReq) return;
     let active = true;
     setSubLoading(true);
+    setSelectedDonorOrg("");
     api
       .substitution(selectedReq.std_drug_id, orgId)
-      .then((res) => active && setSubCard(res))
+      .then((res) => {
+        if (!active) return;
+        setSubCard(res);
+        if (res?.same_drug_transfer_sources?.length > 0) {
+          setSelectedDonorOrg(res.same_drug_transfer_sources[0].std_org_id);
+        }
+      })
       .catch(() => active && setSubCard(null))
       .finally(() => active && setSubLoading(false));
     return () => {
@@ -124,28 +153,54 @@ export default function HospitalView({
     };
   }, [selectedReq?.id, selectedReq?.std_drug_id, orgId]);
 
-  const selectRow = (r) => {
+  const syncFormFromReq = (r) => {
     setSelectedReq(r);
+    setEditingResolved(false);
     setVerifyType(r.verify_type === "待核实" ? "临时断货" : r.verify_type);
     setStatusVal(r.status === "待核实" ? "处理中" : r.status);
     setResNote(r.resolution_note || "");
     setAltDrugId(r.alternative_drug_id || "");
   };
 
-  const handleSaveVerify = async (e) => {
-    e.preventDefault();
+  // 修复手写备注吞掉调出医院的问题：同时保留跨院调剂流向与药师留言
+  const handleApproveVerify = async () => {
     if (!selectedReq) return;
     setSaving(true);
     try {
+      const donorObj = subCard?.same_drug_transfer_sources?.find((x) => x.std_org_id === selectedDonorOrg);
+      const userText = resNote.trim();
+      let finalNote = "";
+      if (donorObj) {
+        const prefix = `向${donorObj.dept_name}申请跨院调剂`;
+        finalNote = userText
+          ? userText.includes(donorObj.dept_name)
+            ? userText
+            : `【${prefix}】${userText}`
+          : `药师复核确认「${verifyType}」，已核验说明书并${prefix}（${statusVal}）`;
+      } else {
+        finalNote = userText || `药师复核确认为「${verifyType}」，当前状态：${statusVal}`;
+      }
+
       await api.updateShortage(selectedReq.id, orgId, {
         verify_type: verifyType,
         status: statusVal,
-        resolution_note: resNote || `药师已复核确认为「${verifyType}」，当前状态：${statusVal}`,
+        resolution_note: finalNote,
         alternative_drug_id: altDrugId,
         pharmacist_reviewed: true,
       });
+
+      const nowStr = new Date().toLocaleTimeString("zh-CN", { hour12: false });
+      setApprovalStamps((prev) => ({
+        ...prev,
+        [selectedReq.id]: {
+          action: `已人工批准（${statusVal}）`,
+          timestamp: nowStr,
+          note: finalNote,
+        },
+      }));
+      setEditingResolved(false);
       onDataChanged?.();
-      onToast?.(`缺药单 ${selectedReq.request_no} 已更新为「${statusVal}」，患者小程序进度已同步。`, "success");
+      onToast?.(`缺药单 ${selectedReq.request_no} 已复核批准并同步至患者小程序。`, "success");
     } catch (err) {
       onToast?.(err.message, "error");
     } finally {
@@ -153,486 +208,828 @@ export default function HospitalView({
     }
   };
 
+  // 快捷发药办结：提供即时反馈与可撤销恢复能力
+  const handleQuickResolve = async (item) => {
+    const prevSnapshot = {
+      verify_type: item.verify_type,
+      status: item.status,
+      resolution_note: item.resolution_note || "",
+      alternative_drug_id: item.alternative_drug_id || "",
+    };
+    setBusyInboxId(item.id);
+    try {
+      const note = item.resolution_note || "药师确认到药并发药办结";
+      await api.updateShortage(item.id, orgId, {
+        verify_type: item.verify_type === "待核实" ? "临时断货" : item.verify_type,
+        status: "已满足",
+        resolution_note: note,
+        alternative_drug_id: item.alternative_drug_id || "",
+        pharmacist_reviewed: true,
+      });
+      onDataChanged?.();
+
+      const notifKey = `undo-${item.id}-${Date.now()}`;
+      notification.open({
+        key: notifKey,
+        message: `单据 ${item.request_no} 已标为已满足`,
+        description: "患者小程序办理进度已同步更新。",
+        duration: 5,
+        placement: "bottomRight",
+        btn: (
+          <Button
+            size="small"
+            icon={<UndoOutlined />}
+            onClick={async () => {
+              notification.destroy(notifKey);
+              await api.updateShortage(item.id, orgId, {
+                ...prevSnapshot,
+                pharmacist_reviewed: true,
+              });
+              onDataChanged?.();
+              onToast?.(`已撤销单据 ${item.request_no} 的办结操作。`, "info");
+            }}
+          >
+            撤销
+          </Button>
+        ),
+      });
+    } catch (err) {
+      onToast?.(err.message, "error");
+    } finally {
+      setBusyInboxId(null);
+    }
+  };
+
+  const approvalMeta = useMemo(() => {
+    if (!selectedReq) return null;
+    const target = subCard?.target_drug;
+    const isColdChain = target?.storage_mode === "cold_chain";
+    const hasDdi = (subCard?.target_ddi_rules?.length || 0) > 0;
+    const donor = subCard?.same_drug_transfer_sources?.find((x) => x.std_org_id === selectedDonorOrg);
+    const checks = [];
+
+    if (isColdChain) {
+      checks.push({
+        label: `2–8℃ 冷链储运预警：${target.storage_note || "须全程冷链温控交接"}`,
+        status: "warn",
+      });
+    } else if (target) {
+      checks.push({
+        label: `储运条件核对通过：${target.storage_note || "常温/阴凉保存"}`,
+        status: "ok",
+      });
+    }
+
+    if (donor) {
+      for (const c of donor.monograph_checks || []) {
+        checks.push({
+          label: `${donor.dept_name}：${c}`,
+          status: /冷链|临期|红线|禁止/.test(c) ? "warn" : "ok",
+        });
+      }
+    } else {
+      checks.push({
+        label: "其他试点医院暂无高于预警线的同品规余量，建议走紧急采购或由医师评估同领域备选",
+        status: "warn",
+      });
+    }
+
+    if (hasDdi) {
+      const topDdi = subCard.target_ddi_rules[0];
+      checks.push({
+        label: `相互作用提醒（${topDdi.risk_level}）：${topDdi.drug_a_common} + ${topDdi.drug_b_common}`,
+        status: "warn",
+      });
+    }
+
+    if (altDrugId) {
+      checks.push({
+        label: "已附同治疗领域备选参考，须由处方医师确认调整，系统不自动替换医嘱",
+        status: "warn",
+      });
+    }
+
+    const highRisk = isColdChain || hasDdi || Boolean(altDrugId);
+    return {
+      riskLevel: highRisk ? "high" : "medium",
+      riskLabel: highRisk ? "高风险 · 双项复核" : "药师人工复核",
+      checks,
+      donor,
+    };
+  }, [selectedReq, subCard, selectedDonorOrg, altDrugId]);
+
+  const openMonographRef = useRef(onOpenMonograph);
+  openMonographRef.current = onOpenMonograph;
+
+  // AntV Bar：医院库存预警横条图，仅筛选预计可撑 < 30 天的紧缺/预警品规，点击柱条打开 37 字段说明书
+  const invChartConfig = useMemo(() => {
+    const urgentRows = (inventory?.items || [])
+      .filter((r) => r.estimated_cover_days < 30)
+      .slice(0, 8);
+    if (urgentRows.length === 0) return null;
+    const labelMap = new Map();
+    const data = urgentRows.map((r, idx) => {
+      const rowKey = String(r.id ?? `${r.std_drug_id}-${idx}`);
+      const shortName = r.common_name.length > 12 ? `${r.common_name.slice(0, 12)}…` : r.common_name;
+      labelMap.set(rowKey, shortName);
+      return {
+        ...r,
+        rowKey,
+        shortName,
+      };
+    });
+    return {
+      data,
+      xField: "rowKey",
+      yField: "estimated_cover_days",
+      height: 224,
+      autoFit: true,
+      paddingRight: 48,
+      theme: isDark ? "classicDark" : "classic",
+      legend: false,
+      style: {
+        maxWidth: 16,
+        radiusTopLeft: 5,
+        radiusTopRight: 5,
+        cursor: "pointer",
+        fill: (d) =>
+          d.risk_level === "high"
+            ? isDark
+              ? "#EF4444"
+              : "#DC2626"
+            : d.risk_level === "medium"
+            ? isDark
+              ? "#F59E0B"
+              : "#D97706"
+            : isDark
+            ? "#3B82F6"
+            : "#1677FF",
+      },
+      axis: {
+        x: {
+          title: false,
+          labelFontSize: 12,
+          labelAutoHide: false,
+          labelFormatter: (v) => labelMap.get(String(v)) || String(v),
+        },
+        y: {
+          title: "预计可撑（天）",
+          titleFontSize: 11,
+          grid: true,
+          gridLineDash: [4, 4],
+        },
+      },
+      label: {
+        text: (d) => `${d.estimated_cover_days}天`,
+        position: "right",
+        dx: 6,
+        style: {
+          fontSize: 11,
+          textAlign: "start",
+          fill: isDark ? "#D4D4D8" : "#52525B",
+        },
+      },
+      tooltip: {
+        title: (d) => `${d.common_name}（${d.spec}）`,
+        items: [
+          (d) => ({
+            name: "预计可撑",
+            value: `${d.estimated_cover_days} 天`,
+          }),
+          (d) => ({
+            name: "当前可用",
+            value: `${d.inventory_num} ${d.pkg_unit}`,
+          }),
+          (d) => ({
+            name: "14天预测",
+            value: `${d.forecast_14d_qty} ${d.pkg_unit}`,
+          }),
+          (d) => ({
+            name: "建议备药",
+            value: d.recommended_restock_qty > 0 ? `+${d.recommended_restock_qty} ${d.pkg_unit}` : "暂无需补",
+          }),
+        ],
+      },
+      onReady: ({ chart }) => {
+        chart.on("element:click", (ev) => {
+          const drugId = ev?.data?.data?.std_drug_id;
+          if (drugId) openMonographRef.current?.(drugId);
+        });
+      },
+    };
+  }, [inventory, isDark]);
+
   const currentOrg = orgs.find((o) => o.std_org_id === orgId);
   const kpi = overview?.shortage_kpi;
   const invSum = inventory?.summary;
 
-  const navGroups = [
+  const navItems = [
     {
-      title: "院内药事闭环",
-      items: [
-        { key: "shortages", label: "缺药受理与替代核查", icon: RiFileList3Line, badge: kpi?.pending ?? 0 },
-        { key: "inventory", label: "库存监测与14天备药", icon: RiBox3Line, badge: invSum?.high_risk_count ?? 0 },
-        { key: "report", label: "院级红头月报", icon: RiFileTextLine },
-      ],
+      key: "shortages",
+      label: "缺药待办审批",
+      icon: <UnorderedListOutlined />,
+      badge: kpi?.pending ?? 0,
+      urgent: (kpi?.pending ?? 0) > 0,
+    },
+    {
+      key: "inventory",
+      label: "库存与14天备药",
+      icon: <DatabaseOutlined />,
+      badge: invSum?.high_risk_count ?? 0,
+      urgent: (invSum?.high_risk_count ?? 0) > 0,
+    },
+    {
+      key: "catalog",
+      label: "说明书资料库",
+      icon: <ReadOutlined />,
     },
   ];
 
-  const stats = [
+  const scopeGroups = useMemo(
+    () => orgs.map((o) => ({ key: o.std_org_id, label: o.dept_name })),
+    [orgs]
+  );
+
+  const chatScopeOptions = useMemo(
+    () => orgs.map((o) => ({ value: o.std_org_id, label: o.dept_name, tag: o.hosp_level })),
+    [orgs]
+  );
+
+  const inventoryColumns = [
     {
-      icon: RiFileList3Fill,
-      label: "本月患者缺药登记",
-      value: `${kpi?.registered ?? 0} 笔`,
-      delta: `涉 ${kpi?.varieties ?? 0} 品规`,
-      deltaColor: "neutral",
-      tone: "blue",
-      caption: `儿童 ${kpi?.pediatric_requests ?? 0} 笔 · 老年 ${kpi?.elderly_requests ?? 0} 笔`,
-      hint: "仅统计本月通过患者小程序新增的有效需求，与云药房 2.4 机构报缺独立建账不重复相加。",
+      title: "标准品规与分类",
+      dataIndex: "common_name",
+      key: "common_name",
+      width: 260,
+      render: (_, row) => (
+        <div>
+          <Space size={6} wrap>
+            <Text strong>{row.common_name}</Text>
+            {row.storage_mode === "cold_chain" && (
+              <Tag color="error" style={{ marginInlineEnd: 0 }}>
+                冷链
+              </Tag>
+            )}
+          </Space>
+          <div style={{ fontSize: 12, color: token.colorTextTertiary, marginTop: 2 }}>
+            {row.pkg_spec} · {row.category_l1} · 修订 {row.amend_date}
+          </div>
+        </div>
+      ),
     },
     {
-      icon: RiAlertFill,
-      label: "待核实 / 处理中",
-      value: `${kpi?.pending ?? 0} 笔`,
-      delta: `满足率 ${kpi?.resolve_rate ?? 0}%`,
-      deltaColor: (kpi?.pending ?? 0) > 0 ? "rose" : "lime",
-      tone: "pink",
-      caption: `截至截止日已满足 ${kpi?.resolved ?? 0} 笔`,
-      hint: "患者端实时提交后此计数立即 +1，药师核实并办结后同步更新患者小程序进度。",
+      title: "可用库存",
+      dataIndex: "inventory_num",
+      key: "inventory_num",
+      align: "right",
+      width: 110,
+      render: (_, row) => (
+        <div className="tabular-nums">
+          <Text strong={row.inventory_num === 0} type={row.inventory_num === 0 ? "danger" : undefined}>
+            {row.inventory_num} {row.pkg_unit}
+          </Text>
+          {row.approved_in_transit_qty > 0 && (
+            <div style={{ fontSize: 11, color: token.colorPrimary }}>在途 +{row.approved_in_transit_qty}</div>
+          )}
+        </div>
+      ),
     },
     {
-      icon: RiBox3Line,
-      label: "14 天断货高危品规",
-      value: `${invSum?.high_risk_count ?? 0} 条`,
-      delta: `预警 ${invSum?.medium_risk_count ?? 0} 条`,
-      deltaColor: (invSum?.high_risk_count ?? 0) > 0 ? "rose" : "lime",
-      tone: "orange",
-      caption: `零库存 ${invSum?.zero_stock_count ?? 0} · 临期 ${invSum?.near_expiry_count ?? 0} 批`,
-      hint: "融合近 14 天门急诊处方趋势、30 天核定消耗与缺药修正测算预计可撑天数，不足 5 天列为高危。",
+      title: "预计可撑",
+      dataIndex: "estimated_cover_days",
+      key: "estimated_cover_days",
+      align: "right",
+      width: 110,
+      render: (_, row) => (
+        <Tag
+          color={row.risk_level === "high" ? "error" : undefined}
+          variant="filled"
+          className="tabular-nums"
+          style={{ marginInlineEnd: 0 }}
+        >
+          {row.estimated_cover_days >= 999 ? "充裕" : `${row.estimated_cover_days} 天`}
+        </Tag>
+      ),
     },
     {
-      icon: RiShieldCheckFill,
-      label: "本院重算审方合格率",
-      value: `${overview?.audit_kpis?.ok_rate ?? 0}%`,
-      delta: `干预有效 ${overview?.audit_kpis?.phar_fix_ok_rate ?? 0}%`,
-      deltaColor: "lime",
-      tone: "emerald",
-      caption: `门急诊总处方 ${overview?.audit_kpis?.total_cnt ?? 0} 张`,
-      hint: "全部率值按原始分子分母汇总重算；处方明细身份证号已执行不可逆脱敏。",
+      title: "14天趋势",
+      dataIndex: "trend_pct",
+      key: "trend_pct",
+      align: "right",
+      width: 100,
+      render: (val) => (
+        <Text className="tabular-nums" type="secondary">
+          {val > 0 ? `+${val}%` : `${val}%`}
+        </Text>
+      ),
+    },
+    {
+      title: "14天预测",
+      dataIndex: "forecast_14d_qty",
+      key: "forecast_14d_qty",
+      align: "right",
+      width: 104,
+      render: (v, row) => (
+        <span className="tabular-nums">
+          {v} {row.pkg_unit}
+        </span>
+      ),
+    },
+    {
+      title: "建议备药量",
+      dataIndex: "recommended_restock_qty",
+      key: "recommended_restock_qty",
+      align: "right",
+      width: 120,
+      render: (v, row) => (
+        <Text className="tabular-nums" strong={v > 0} style={{ color: v > 0 ? token.colorText : token.colorTextTertiary }}>
+          {v > 0 ? `+${v} ${row.pkg_unit}` : "暂无需补"}
+        </Text>
+      ),
+    },
+    {
+      title: "效期 / 储运",
+      key: "expire",
+      width: 170,
+      render: (_, row) => (
+        <div>
+          <Text type={row.near_expiry ? "warning" : undefined} style={{ fontSize: 12 }}>
+            {row.expire_date}（剩 {row.expiry_days_left} 天）
+          </Text>
+          <div style={{ fontSize: 11, color: token.colorTextTertiary }}>{row.storage_label}</div>
+        </div>
+      ),
+    },
+    {
+      title: "说明书",
+      key: "action",
+      align: "right",
+      width: 108,
+      render: (_, row) => (
+        <Button type="link" size="small" icon={<FileTextOutlined />} onClick={() => onOpenMonograph(row.std_drug_id)}>
+          37字段
+        </Button>
+      ),
     },
   ];
+
+  const isChatView = activeNav === "chat";
+  const isNewChatActive = isChatView && (!activeThread || activeThread.turns.length === 0);
+  const showMonthFilter = activeNav === "shortages";
+
+  const isSelectedResolved =
+    selectedReq && (selectedReq.status === "已满足" || selectedReq.status === "未解决") && !editingResolved;
 
   return (
     <AdminLayout
       portal="hospital"
-      portalTitle="医院药师工作台"
-      portalSubtitle={currentOrg?.ygt_name || "医共体药事协同"}
-      navGroups={navGroups}
+      actorLabel={`${currentOrg?.dept_name || "医院端"} · 药剂科`}
+      orgs={orgs}
+      activeScopeKey={orgId}
+      navItems={navItems}
       activeNav={activeNav}
       onSelectNav={setActiveNav}
-      orgs={orgs}
-      hospitalId={orgId}
-      onChangeHospital={onChangeHospital}
+      onNewChatTask={() => {
+        onNewChat?.();
+        setActiveNav("chat");
+      }}
+      isNewChatActive={isNewChatActive}
+      threads={threads}
+      activeThreadId={activeThreadId}
+      onSelectThread={(id) => {
+        onSelectThread?.(id);
+        setActiveNav("chat");
+      }}
+      onDeleteThread={onDeleteThread}
       month={month}
       months={months}
       onChangeMonth={onChangeMonth}
+      showMonthFilter={showMonthFilter}
       onSwitchPortal={onSwitchPortal}
+      onSwitchOrganization={onSwitchOrganization}
+      onQuickSearchDrugs={() => setActiveNav("catalog")}
       onResetDemo={onResetDemo}
       resetting={resetting}
       boot={boot}
-      pageTitle={`${currentOrg?.dept_name || "医院药师工作台"} · ${NAV_TITLES[activeNav]}`}
-      breadcrumbTrail={[
-        { label: "药事智能体 DSH", icon: RiHospitalLine, onClick: () => setActiveNav("shortages") },
-        { label: currentOrg?.dept_name || "医院端" },
-        { label: NAV_TITLES[activeNav] },
-      ]}
+      isDark={isDark}
+      onToggleTheme={onToggleTheme}
+      isChatView={isChatView}
+      pageTitle={
+        isChatView
+          ? activeThread?.title || "药事智能体"
+          : `${currentOrg?.dept_name || "医院药师工作台"} · ${NAV_TITLES[activeNav] || ""}`
+      }
+      headerExtra={
+        !isChatView && activeNav === "shortages" && kpi ? (
+          <Space size={12} className="tabular-nums" style={{ fontSize: 12, color: token.colorTextSecondary }}>
+            <span>本月登记 {kpi.registered} 笔</span>
+            <span>已满足 {kpi.resolved} 笔</span>
+            <span>满足率 {kpi.resolve_rate}%</span>
+          </Space>
+        ) : null
+      }
     >
-      {/* BoardUI 官方 Footer 风格 KPI StatCards */}
-      <StatCards variant="footer" stats={stats} />
-
-      {/* 模块 1：缺药受理与替代核查 */}
-      {activeNav === "shortages" && (
-        <div className="grid grid-cols-1 gap-5 xl:grid-cols-12">
-          {/* 左：患者缺药登记台账 */}
-          <section className="overflow-hidden rounded-2xl border border-separator-border bg-background-primary-default shadow-card xl:col-span-6">
-            <div className="flex items-center justify-between border-b border-separator-border bg-background-secondary-default px-5 py-3.5">
-              <div>
-                <h2 className="text-body-semibold text-text-primary">患者缺药登记受理台账（{shortages.length} 笔）</h2>
-                <p className="text-caption-1-regular text-text-tertiary">选中任意记录开展原因核实与 37 字段说明书备选核查</p>
-              </div>
-              <Chip variant="caption" color="blue">独立建账</Chip>
-            </div>
-            <div className="max-h-[680px] divide-y divide-separator-border overflow-y-auto">
-              {shortages.map((r) => {
-                const active = selectedReq?.id === r.id;
-                const isLive = r.id.startsWith("PR-LIVE-");
-                return (
-                  <button
-                    key={r.id}
-                    type="button"
-                    onClick={() => selectRow(r)}
-                    className={`w-full cursor-pointer px-5 py-3.5 text-start transition-colors ${
-                      active
-                        ? "bg-accent-500/8 ring-1 ring-inset ring-accent-500/35"
-                        : "hover:bg-background-primary-hover"
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-body-medium text-text-primary">{r.common_name}</span>
-                        <span className="text-caption-1-regular text-text-tertiary">{r.spec}</span>
-                        {isLive && <Chip variant="caption" color="rose">新提交</Chip>}
-                      </div>
-                      <Chip variant="caption" color={STATUS_CHIP[r.status] || "neutral"}>
-                        {r.status}
-                      </Chip>
-                    </div>
-                    <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-caption-1-regular text-text-tertiary tabular-nums">
-                      <span className="font-mono">{r.request_no}</span>
-                      <span>患者 {r.patient_alias}（{r.age_group}）</span>
-                      <span>需求 {r.requested_qty}{r.requested_unit}</span>
-                      <span>{r.source_channel}</span>
-                      <span className={r.current_stock === 0 ? "font-medium text-status-rose-text" : "text-text-secondary"}>
-                        本院现存 {r.current_stock}{r.pkg_unit}
-                      </span>
-                    </div>
-                    {r.resolution_note && (
-                      <div className="mt-1.5 truncate text-caption-1-regular text-text-secondary">
-                        处置说明：{r.resolution_note}
-                      </div>
-                    )}
-                  </button>
-                );
-              })}
-              {shortages.length === 0 && (
-                <div className="p-10 text-center text-body-2-regular text-text-tertiary">该院本月暂无缺药登记记录。</div>
-              )}
-            </div>
-          </section>
-
-          {/* 右：核实处置表单 + AI 数智人药师备选与调剂核查 */}
-          <div className="flex flex-col gap-5 xl:col-span-6">
-            {selectedReq ? (
-              <>
-                <section className="rounded-2xl border border-separator-border bg-background-primary-default p-5 shadow-card">
-                  <div className="flex flex-wrap items-start justify-between gap-3">
-                    <div>
-                      <div className="text-caption-1-regular text-text-tertiary">当前核实单据 · {selectedReq.request_no}</div>
-                      <h3 className="mt-0.5 text-headline-semibold text-text-primary">
-                        {selectedReq.common_name}（{selectedReq.pkg_spec}）
-                      </h3>
-                    </div>
-                    <Button
-                      variant="secondary"
-                      size="small"
-                      leadingIcon={RiFileTextLine}
-                      onClick={() => onOpenMonograph(selectedReq.std_drug_id)}
-                    >
-                      37 字段说明书
-                    </Button>
-                  </div>
-
-                  <form onSubmit={handleSaveVerify} className="mt-4 space-y-3.5">
-                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                      <Select
-                        label="医院核实归因"
-                        size="sm"
-                        selectedKey={verifyType}
-                        onSelectionChange={(k) => k && setVerifyType(String(k))}
-                      >
-                        <SelectItem id="临时断货" textValue="临时断货">临时断货（目录内缺货）</SelectItem>
-                        <SelectItem id="院内未配备" textValue="院内未配备">院内未配备（目录外需求）</SelectItem>
-                        <SelectItem id="规格不符" textValue="规格不符">规格不符（院内有他规）</SelectItem>
-                        <SelectItem id="待核实" textValue="待核实">待核实</SelectItem>
-                      </Select>
-
-                      <Select
-                        label="闭环处置状态"
-                        size="sm"
-                        selectedKey={statusVal}
-                        onSelectionChange={(k) => k && setStatusVal(String(k))}
-                      >
-                        <SelectItem id="待核实" textValue="待核实">待核实</SelectItem>
-                        <SelectItem id="处理中" textValue="处理中">处理中（调拨/补货中）</SelectItem>
-                        <SelectItem id="已满足" textValue="已满足">已满足（患者已领药）</SelectItem>
-                        <SelectItem id="未解决" textValue="未解决">未解决</SelectItem>
-                      </Select>
-                    </div>
-
-                    <label className="block">
-                      <span className="text-body-2-medium text-text-secondary">药师处置与患者反馈说明</span>
-                      <textarea
-                        rows={2}
-                        value={resNote}
-                        onChange={(e) => setResNote(e.target.value)}
-                        placeholder="如：已发起医共体余缺调拨；或经医师评估换用同治疗领域备选品种..."
-                        className="mt-1.5 w-full rounded-2lg border border-border-button-default bg-background-primary-default px-3 py-2 text-body-2-regular text-text-primary outline-none focus:ring-2 focus:ring-border-focus-ring"
-                      />
-                    </label>
-
-                    <Button
-                      type="submit"
-                      variant="primary"
-                      size="small"
-                      leadingIcon={RiCheckboxCircleLine}
-                      disabled={saving}
-                    >
-                      {saving ? "保存中..." : "药师复核确认并同步患者端"}
-                    </Button>
-                  </form>
-                </section>
-
-                <section className="rounded-2xl border border-separator-border bg-background-primary-default p-5 shadow-card">
-                  <div className="flex items-center gap-2 text-body-semibold text-text-primary">
-                    <RiShieldFlashLine className="size-5 text-accent-500" />
-                    临床备选参考与医共体可调剂核查（AI 数智人药师）
-                  </div>
-                  {subLoading && <p className="mt-3 text-caption-1-regular text-text-tertiary">正在检索 37 字段说明书、DDI 与跨院库存...</p>}
-                  {subCard && !subLoading && (
-                    <div className="mt-3 space-y-4">
-                      <div className="rounded-xl bg-status-yellow-background px-3.5 py-2.5 text-caption-1-regular leading-relaxed text-status-yellow-text">
-                        <strong>合规红线：</strong>{subCard.clinical_disclaimer}
-                      </div>
-
-                      <div>
-                        <div className="mb-2 flex items-center gap-1.5 text-body-2-medium text-text-secondary">
-                          <RiTruckLine className="size-4 text-foreground-icon-secondary" />
-                          同品规可调剂余量医院（{subCard.same_drug_transfer_sources.length}）
-                        </div>
-                        {subCard.same_drug_transfer_sources.length === 0 ? (
-                          <p className="text-caption-1-regular text-text-tertiary">试点四院当前无高于预警线的同品规余量，建议紧急采购。</p>
-                        ) : (
-                          <div className="space-y-2">
-                            {subCard.same_drug_transfer_sources.map((src) => (
-                              <div
-                                key={src.std_org_id}
-                                className="rounded-xl border border-separator-border bg-background-secondary-default p-3"
-                              >
-                                <div className="flex items-center justify-between gap-2">
-                                  <div className="flex items-center gap-2 text-body-2-medium text-text-primary">
-                                    <span>{src.dept_name}</span>
-                                    <Chip variant="caption" color={src.same_alliance ? "cyan" : "blue"}>
-                                      {src.same_alliance ? "同医共体优先" : "跨医共体协调"}
-                                    </Chip>
-                                  </div>
-                                  <span className="text-body-2-semibold tabular-nums text-status-lime-text">
-                                    可调余量 {src.available_surplus}
-                                  </span>
-                                </div>
-                                <ul className="mt-1.5 space-y-0.5 text-caption-1-regular text-text-secondary">
-                                  {src.monograph_checks.map((c, idx) => (
-                                    <li key={idx}>• {c}</li>
-                                  ))}
-                                </ul>
-                              </div>
-                            ))}
-                          </div>
-                        )}
-                      </div>
-
-                      <div>
-                        <div className="mb-2 text-body-2-medium text-text-secondary">
-                          院内/医共体同治疗领域备选目录参考（{subCard.backup_candidates.length}）
-                        </div>
-                        {subCard.backup_candidates.length === 0 ? (
-                          <p className="text-caption-1-regular text-text-tertiary">该品规在当前目录中无同组备选。</p>
-                        ) : (
-                          <div className="space-y-2">
-                            {subCard.backup_candidates.map((cand) => (
-                              <div
-                                key={cand.std_drug_id}
-                                className="rounded-xl border border-separator-border bg-background-primary-default p-3"
-                              >
-                                <div className="flex items-center justify-between gap-2">
-                                  <div className="flex flex-wrap items-center gap-1.5">
-                                    <button
-                                      type="button"
-                                      onClick={() => onOpenMonograph(cand.std_drug_id)}
-                                      className="cursor-pointer text-body-2-semibold text-accent-500 hover:underline"
-                                    >
-                                      {cand.common_name}（{cand.spec}）
-                                    </button>
-                                    <Chip variant="caption" color="soft">{cand.relation}</Chip>
-                                  </div>
-                                  <span className="text-caption-1-medium tabular-nums text-text-primary">
-                                    本院现存 {cand.in_hospital_stock}{cand.pkg_unit}
-                                  </span>
-                                </div>
-                                {cand.cautions.length > 0 && (
-                                  <div className="mt-2 space-y-1">
-                                    {cand.cautions.map((w, i) => (
-                                      <div
-                                        key={i}
-                                        className="rounded-lg bg-status-rose-background px-2.5 py-1.5 text-caption-1-regular text-status-rose-text"
-                                      >
-                                        {w}
-                                      </div>
-                                    ))}
-                                  </div>
-                                )}
-                                {cand.ddi_alerts.length > 0 && (
-                                  <div className="mt-1.5 rounded-lg bg-status-orange-background px-2.5 py-1.5 text-caption-1-regular text-status-orange-text">
-                                    DDI 提醒：{cand.ddi_alerts[0].drug_a_common} + {cand.ddi_alerts[0].drug_b_common}（{cand.ddi_alerts[0].risk_level}）— {cand.ddi_alerts[0].detail.slice(0, 60)}...
-                                  </div>
-                                )}
-                              </div>
-                            ))}
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                  )}
-                </section>
-              </>
-            ) : (
-              <div className="rounded-2xl border border-separator-border bg-background-primary-default p-12 text-center text-body-2-regular text-text-tertiary">
-                请从左侧选择一条缺药登记查看核实操作与临床备选核查。
-              </div>
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* 模块 2：库存监测与 14 天智能备药（BoardUI 标准 B 端表格风格） */}
-      {activeNav === "inventory" && (
-        <section className="overflow-hidden rounded-2xl border border-separator-border bg-background-primary-default shadow-card">
-          <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-4">
-            <div className="w-full max-w-xs">
-              <SearchField
-                size="small"
-                placeholder="搜药名、规格、分类或批准文号..."
-                value={invQuery}
-                onChange={setInvQuery}
-              />
-            </div>
-            <div className="flex flex-wrap items-center gap-1.5">
-              {[
-                { id: "", label: "全部品规" },
-                { id: "high", label: "断货高危（<5天）" },
-                { id: "medium", label: "库存预警（<14天）" },
-                { id: "near_expiry", label: "临期批次（<90天）" },
-              ].map((f) => (
-                <Button
-                  key={f.id}
-                  size="small"
-                  variant={riskFilter === f.id ? "primary" : "secondary"}
-                  onClick={() => setRiskFilter(f.id)}
-                >
-                  {f.label}
-                </Button>
-              ))}
-            </div>
-          </div>
-
-          <div className="w-full overflow-x-auto">
-            <table className="bui-table bui-table-sm tabular-nums">
-              <thead>
-                <tr>
-                  <th>标准品规与 14/11 分类</th>
-                  <th className="text-right">可用库存</th>
-                  <th className="text-right">预计可撑</th>
-                  <th className="text-right">14天趋势</th>
-                  <th className="text-right">14天预测</th>
-                  <th className="text-right">建议备药量</th>
-                  <th>效期 / 储运</th>
-                  <th className="text-right">操作</th>
-                </tr>
-              </thead>
-              <tbody>
-                {(inventory?.items || []).map((row) => (
-                  <React.Fragment key={row.id}>
-                    <tr className="hover:bg-background-primary-hover">
-                      <td>
-                        <div className="flex items-center gap-2">
-                          <StatusDot color={row.risk_level === "high" ? "rose" : row.risk_level === "medium" ? "yellow" : "lime"} />
-                          <span className="text-body-2-semibold text-text-primary">{row.common_name}</span>
-                          {row.storage_mode === "cold_chain" && (
-                            <Chip variant="caption" color="rose" className="gap-0.5">
-                              <RiSnowflakeLine className="size-3" /> 冷链
-                            </Chip>
-                          )}
-                        </div>
-                        <div className="mt-0.5 ps-4 text-caption-1-regular text-text-tertiary">
-                          {row.pkg_spec} · {row.category_l1} · 修订 {row.amend_date}
-                        </div>
-                      </td>
-                      <td className="text-right">
-                        <span className={row.inventory_num === 0 ? "font-semibold text-status-rose-text" : "text-text-primary"}>
-                          {row.inventory_num} {row.pkg_unit}
-                        </span>
-                        {row.approved_in_transit_qty > 0 && (
-                          <div className="text-caption-2-regular text-accent-500">在途 +{row.approved_in_transit_qty}</div>
-                        )}
-                      </td>
-                      <td className="text-right">
-                        <Chip variant="caption" color={RISK_CHIP[row.risk_level]}>
-                          {row.estimated_cover_days >= 999 ? "充裕" : `${row.estimated_cover_days} 天`}
-                        </Chip>
-                      </td>
-                      <td className="text-right">
-                        <span className={row.trend_pct > 10 ? "font-semibold text-status-rose-text" : "text-text-secondary"}>
-                          {row.trend_pct > 0 ? `+${row.trend_pct}%` : `${row.trend_pct}%`}
-                        </span>
-                      </td>
-                      <td className="text-right text-text-secondary">{row.forecast_14d_qty} {row.pkg_unit}</td>
-                      <td className="text-right font-semibold text-accent-500">
-                        {row.recommended_restock_qty > 0 ? `+${row.recommended_restock_qty} ${row.pkg_unit}` : "暂无需补"}
-                      </td>
-                      <td>
-                        <div className={row.near_expiry ? "text-status-orange-text font-medium" : "text-text-secondary"}>
-                          {row.expire_date}（剩 {row.expiry_days_left} 天）
-                        </div>
-                        <div className="text-caption-2-regular text-text-tertiary">{row.storage_label}</div>
-                      </td>
-                      <td className="text-right">
-                        <div className="flex justify-end gap-1.5">
-                          <Button
-                            variant="secondary"
-                            size="xs"
-                            leadingIcon={RiCalculatorLine}
-                            onClick={() => setExpandedFormulaId(expandedFormulaId === row.id ? null : row.id)}
-                          >
-                            测算依据
-                          </Button>
-                          <Button
-                            variant="ghost"
-                            size="xs"
-                            onClick={() => onOpenMonograph(row.std_drug_id)}
-                          >
-                            37字段说明书
-                          </Button>
-                        </div>
-                      </td>
-                    </tr>
-                    {expandedFormulaId === row.id && (
-                      <tr className="bg-background-secondary-default">
-                        <td colSpan={8} className="px-5 py-3.5">
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <span className="text-body-2-semibold text-accent-500">透明预测与备药计算拆解（纯程序确定性计算）：</span>
-                            <Chip variant="caption" color="yellow">{row.confidence_note}</Chip>
-                          </div>
-                          <p className="mt-1.5 font-mono text-caption-1-regular text-text-primary">
-                            {row.formula_breakdown.formula_text}
-                          </p>
-                          <div className="mt-1.5 flex flex-wrap gap-x-5 gap-y-1 text-caption-1-regular text-text-tertiary">
-                            <span>30天核定日均消耗：{row.formula_breakdown.base_daily_expend}/天</span>
-                            <span>
-                              近14天门急诊处方：{row.formula_breakdown.pres_recent_14d_qty}（前14天 {row.formula_breakdown.pres_prev_14d_qty}，趋势系数 ×{row.formula_breakdown.trend_multiplier}）
-                            </span>
-                            <span>近14天未满足缺药修正：+{row.formula_breakdown.unmet_shortage_14d}</span>
-                            <span>提前期 {row.formula_breakdown.lead_time_days} 天 + 复核周期 {row.formula_breakdown.review_cycle_days} 天</span>
-                          </div>
-                        </td>
-                      </tr>
-                    )}
-                  </React.Fragment>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </section>
-      )}
-
-      {/* 模块 3：院级红头月报 */}
-      {activeNav === "report" && (
-        <RedheadReportPanel
+      {/* 视图 0：WorkBuddy 对话任务视图 */}
+      {isChatView && (
+        <AgentChatPane
+          thread={activeThread}
+          running={runningChat}
+          skills={skills}
           scope={orgId}
+          scopeOptions={chatScopeOptions}
+          onChangeScope={onChangeHospital}
           month={month}
-          templateType="hospital_monthly"
-          overview={overview}
+          months={months}
+          onChangeMonth={onChangeMonth}
+          modelName={boot?.llm?.model || "deepseek-flash"}
           keyConfigured={keyConfigured}
+          isDark={isDark}
+          onSubmitQuestion={onSubmitChat}
+          onCancelRun={onCancelChat}
+          onExportTurnBrief={onExportTurnBrief}
+          onToggleTurnHandoff={onToggleTurnHandoff}
+          onRevealDone={onRevealDone}
+          onOpenMonograph={onOpenMonograph}
           onToast={onToast}
         />
       )}
+
+      {/* 视图 1：缺药待办与调剂审批（省去顶部无关大卡，重排右栏：先看药学核查与备选，再填单并完成首屏签批） */}
+      {activeNav === "shortages" && (
+        <Row gutter={[16, 16]}>
+          <Col xs={24} xl={10}>
+            <DecisionInbox
+              items={shortages}
+              selectedId={selectedReq?.id}
+              busyId={busyInboxId}
+              isDark={isDark}
+              onSelect={syncFormFromReq}
+              onQuickResolve={handleQuickResolve}
+              onOpenMonograph={onOpenMonograph}
+            />
+          </Col>
+
+          <Col xs={24} xl={14}>
+            {selectedReq ? (
+              isSelectedResolved ? (
+                <Card
+                  title={
+                    <Flex align="center" justify="space-between" wrap="wrap" gap={8}>
+                      <Space size={8} wrap>
+                        <CheckCircleOutlined style={{ color: token.colorSuccess }} />
+                        <span>已办结审计留痕 · {selectedReq.common_name}</span>
+                        <Tag variant="filled">{selectedReq.pkg_spec}</Tag>
+                      </Space>
+                      <Space size={8}>
+                        <Button
+                          size="small"
+                          icon={<FileTextOutlined />}
+                          onClick={() => onOpenMonograph(selectedReq.std_drug_id)}
+                        >
+                          37字段说明书
+                        </Button>
+                        <Button size="small" icon={<EditOutlined />} onClick={() => setEditingResolved(true)}>
+                          修改审批结论
+                        </Button>
+                      </Space>
+                    </Flex>
+                  }
+                >
+                  <Space orientation="vertical" size={10} style={{ width: "100%", fontSize: 13 }}>
+                    <Flex wrap="wrap" gap="6px 20px" style={{ color: token.colorTextSecondary }}>
+                      <span>单号：{selectedReq.request_no}</span>
+                      <span>
+                        患者：{selectedReq.patient_alias}（{selectedReq.age_group}）
+                      </span>
+                      <span>核实归因：{selectedReq.verify_type}</span>
+                      <span>当前状态：{selectedReq.status}</span>
+                    </Flex>
+                    <div
+                      style={{
+                        padding: "10px 12px",
+                        borderRadius: 8,
+                        background: token.colorFillAlter,
+                      }}
+                    >
+                      <Text strong style={{ display: "block", marginBottom: 4, fontSize: 12.5 }}>
+                        药师复核与留痕说明
+                      </Text>
+                      <Text style={{ fontSize: 13 }}>{selectedReq.resolution_note || "已完成院内备药或调拨满足。"}</Text>
+                    </div>
+                  </Space>
+                </Card>
+              ) : (
+                <Space orientation="vertical" size={12} style={{ width: "100%" }}>
+                  {/* 卡片 A：单据抬头 + 临床备选参考（先核对货源与红线，再做审批决策） */}
+                  <Card
+                    size="small"
+                    title={
+                      <Flex align="center" justify="space-between" wrap="wrap" gap={8} style={{ paddingBlock: 4 }}>
+                        <div style={{ minWidth: 0 }}>
+                          <div style={{ fontSize: 11.5, fontWeight: 400, color: token.colorTextTertiary }}>
+                            核实单据 · {selectedReq.request_no} · 患者 {selectedReq.patient_alias}（{selectedReq.age_group}，需{" "}
+                            {selectedReq.requested_qty}
+                            {selectedReq.requested_unit}）
+                          </div>
+                          <Space size={6} wrap style={{ marginTop: 2 }}>
+                            <span style={{ fontSize: 15, fontWeight: 600 }}>{selectedReq.common_name}</span>
+                            <Tag variant="filled" style={{ marginInlineEnd: 0 }}>
+                              {selectedReq.pkg_spec}
+                            </Tag>
+                          </Space>
+                        </div>
+                        <Button
+                          size="small"
+                          icon={<FileTextOutlined />}
+                          onClick={() => onOpenMonograph(selectedReq.std_drug_id)}
+                        >
+                          37字段说明书
+                        </Button>
+                      </Flex>
+                    }
+                  >
+                    {subLoading ? (
+                      <Flex align="center" gap={8} style={{ padding: "8px 0" }}>
+                        <Spin size="small" />
+                        <Text type="secondary" style={{ fontSize: 12.5 }}>
+                          正在核对 37 字段说明书、相互作用与医共体库存...
+                        </Text>
+                      </Flex>
+                    ) : subCard ? (
+                      <Space orientation="vertical" size={8} style={{ width: "100%" }}>
+                        <Text type="secondary" style={{ fontSize: 12 }}>
+                          同治疗领域临床备选参考（仅供医师与药师评估，不自动替代医嘱）：
+                        </Text>
+
+                        {subCard.backup_candidates.length === 0 ? (
+                          <Text type="secondary" style={{ fontSize: 12 }}>
+                            当前目录暂无同组备选品规。
+                          </Text>
+                        ) : (
+                          <Space orientation="vertical" size={8} style={{ width: "100%" }}>
+                            {subCard.backup_candidates.map((cand) => {
+                              const picked = altDrugId === cand.std_drug_id;
+                              return (
+                                <div
+                                  key={cand.std_drug_id}
+                                  style={{
+                                    padding: "8px 10px",
+                                    borderRadius: 8,
+                                    background: token.colorFillAlter,
+                                    border: `1px solid ${picked ? token.colorPrimary : token.colorBorderSecondary}`,
+                                  }}
+                                >
+                                  <Flex align="center" justify="space-between" wrap="wrap" gap={8}>
+                                    <Space size={6} wrap>
+                                      <Button
+                                        type="link"
+                                        size="small"
+                                        style={{ paddingInline: 0, fontWeight: 600 }}
+                                        onClick={() => onOpenMonograph(cand.std_drug_id)}
+                                      >
+                                        {cand.common_name}（{cand.spec}）
+                                      </Button>
+                                      <Tag variant="filled" style={{ marginInlineEnd: 0 }}>
+                                        {cand.relation}
+                                      </Tag>
+                                    </Space>
+
+                                    <Space size={8} wrap>
+                                      <span className="tabular-nums" style={{ fontSize: 12, color: token.colorTextSecondary }}>
+                                        本院 {cand.in_hospital_stock}
+                                        {cand.pkg_unit}
+                                        {cand.alliance_backup_org
+                                          ? ` · ${cand.alliance_backup_org} ${cand.alliance_backup_stock}${cand.pkg_unit}`
+                                          : ""}
+                                      </span>
+                                      <Button
+                                        size="small"
+                                        type={picked ? "primary" : "default"}
+                                        onClick={() => setAltDrugId(picked ? "" : cand.std_drug_id)}
+                                      >
+                                        {picked ? "已选备选参考" : "附入参考"}
+                                      </Button>
+                                    </Space>
+                                  </Flex>
+
+                                  {cand.cautions?.length > 0 && (
+                                    <div style={{ marginTop: 6, fontSize: 12, color: token.colorError }}>
+                                      {cand.cautions.map((w, i) => (
+                                        <div key={i}>• {w}</div>
+                                      ))}
+                                    </div>
+                                  )}
+
+                                  {cand.ddi_alerts?.length > 0 && (
+                                    <div style={{ marginTop: 4, fontSize: 12, color: token.colorWarning }}>
+                                      • 相互作用提醒：{cand.ddi_alerts[0].drug_a_common} + {cand.ddi_alerts[0].drug_b_common}（
+                                      {cand.ddi_alerts[0].risk_level}）— {cand.ddi_alerts[0].detail.slice(0, 58)}...
+                                    </div>
+                                  )}
+                                </div>
+                              );
+                            })}
+                          </Space>
+                        )}
+                      </Space>
+                    ) : null}
+                  </Card>
+
+                  {/* 卡片 B：处置表单 + 人工审批确认合一紧凑工作区（保证首屏直接签批） */}
+                  <Card size="small" title="处置归因与调剂方案">
+                    <Form layout="vertical" size="middle">
+                      <Row gutter={10}>
+                        <Col xs={24} sm={8}>
+                          <Form.Item label="核实归因" style={{ marginBottom: 10 }}>
+                            <Select
+                              value={verifyType}
+                              onChange={setVerifyType}
+                              options={[
+                                { value: "临时断货", label: "临时断货（目录内）" },
+                                { value: "院内未配备", label: "院内未配备" },
+                                { value: "规格不符", label: "规格不符（有他规）" },
+                                { value: "待核实", label: "待核实" },
+                              ]}
+                            />
+                          </Form.Item>
+                        </Col>
+                        <Col xs={24} sm={8}>
+                          <Form.Item label="处置状态" style={{ marginBottom: 10 }}>
+                            <Select
+                              value={statusVal}
+                              onChange={setStatusVal}
+                              options={[
+                                { value: "待核实", label: "待核实" },
+                                { value: "处理中", label: "处理中（调拨/补货）" },
+                                { value: "已满足", label: "已满足（已领药）" },
+                                { value: "未解决", label: "未解决" },
+                              ]}
+                            />
+                          </Form.Item>
+                        </Col>
+                        <Col xs={24} sm={8}>
+                          <Form.Item label="跨院余缺调出方（可选）" style={{ marginBottom: 10 }}>
+                            <Select
+                              allowClear
+                              placeholder="本院自行处置"
+                              disabled={!subCard?.same_drug_transfer_sources?.length}
+                              value={selectedDonorOrg || undefined}
+                              onChange={(v) => setSelectedDonorOrg(v || "")}
+                              options={(subCard?.same_drug_transfer_sources || []).map((src) => ({
+                                value: src.std_org_id,
+                                label: `${src.dept_name}（余 ${src.available_surplus}）`,
+                              }))}
+                            />
+                          </Form.Item>
+                        </Col>
+                      </Row>
+
+                      <Form.Item label="给患者的反馈说明（与跨院调拨记录独立并存）" style={{ marginBottom: 0 }}>
+                        <Input
+                          value={resNote}
+                          onChange={(e) => setResNote(e.target.value)}
+                          placeholder="选填，如：预计明日下午到药，到院后短信通知您领药..."
+                        />
+                      </Form.Item>
+                    </Form>
+                  </Card>
+
+                  {approvalMeta && (
+                    <ApprovalCard
+                      title={`药师人工审批 · ${selectedReq.common_name}`}
+                      riskLevel={approvalMeta.riskLevel}
+                      riskLabel={approvalMeta.riskLabel}
+                      summary={`归因为「${verifyType}」，状态变更为「${statusVal}」${
+                        approvalMeta.donor ? `，并发起向 ${approvalMeta.donor.dept_name} 跨院余缺调剂` : ""
+                      }。`}
+                      checks={approvalMeta.checks}
+                      approveText="批准执行并同步患者小程序"
+                      rejectText="重置"
+                      loading={saving}
+                      resolvedStamp={approvalStamps[selectedReq.id] || null}
+                      onApprove={handleApproveVerify}
+                      onReject={() => syncFormFromReq(selectedReq)}
+                      onReopen={() =>
+                        setApprovalStamps((prev) => {
+                          const copy = { ...prev };
+                          delete copy[selectedReq.id];
+                          return copy;
+                        })
+                      }
+                    />
+                  )}
+                </Space>
+              )
+            ) : (
+              <Card>
+                <Empty description="请从左侧待办收件箱选择一条缺药登记" />
+              </Card>
+            )}
+          </Col>
+        </Row>
+      )}
+
+      {/* 视图 2：库存监测与 14 天智能备药 */}
+      {activeNav === "inventory" && (
+        <Space orientation="vertical" size={16} style={{ width: "100%" }}>
+          {invChartConfig && (
+            <Card
+              size="small"
+              title="本院紧缺预警品规可撑天数（< 30 天，点击柱条打开 37 字段说明书）"
+              extra={<Tag variant="filled">融合 14 天处方趋势与未满足缺药修正</Tag>}
+            >
+              <Bar key={`inv-${isDark ? "dark" : "light"}`} {...invChartConfig} />
+            </Card>
+          )}
+
+          <Card
+            title="本院全量品规库存与 14 天建议备药清单"
+            extra={
+              <Flex wrap="wrap" gap={10} align="center">
+                <Input
+                  allowClear
+                  prefix={<SearchOutlined />}
+                  placeholder="搜药名、规格、分类或批准文号"
+                  value={invQuery}
+                  onChange={(e) => setInvQuery(e.target.value)}
+                  style={{ width: 240 }}
+                />
+                <Segmented
+                  value={riskFilter}
+                  onChange={(v) => setRiskFilter(String(v))}
+                  options={[
+                    { label: "全部", value: "" },
+                    { label: "断货高危", value: "high" },
+                    { label: "库存预警", value: "medium" },
+                    { label: "临期(<90天)", value: "near_expiry" },
+                  ]}
+                />
+              </Flex>
+            }
+            styles={{ body: { padding: 0 } }}
+          >
+            <Table
+              rowKey="id"
+              size="small"
+              columns={inventoryColumns}
+              dataSource={inventory?.items || []}
+              pagination={{ pageSize: 10, showTotal: (t) => `共 ${t} 条品规` }}
+              scroll={{ x: 960 }}
+              expandable={{
+                expandRowByClick: false,
+                columnWidth: 92,
+                expandIcon: ({ expanded, onExpand, record }) => (
+                  <Tooltip title="展开确定性测算公式拆解">
+                    <Button
+                      size="small"
+                      type={expanded ? "primary" : "default"}
+                      icon={<CalculatorOutlined />}
+                      onClick={(e) => onExpand(record, e)}
+                    >
+                      测算
+                    </Button>
+                  </Tooltip>
+                ),
+                expandedRowRender: (row) => (
+                  <div style={{ padding: "6px 12px" }}>
+                    <Flex align="center" justify="space-between" wrap="wrap" gap={8}>
+                      <Text strong>透明预测与备药计算拆解（确定性计算）：</Text>
+                      <Tag variant="filled">{row.confidence_note}</Tag>
+                    </Flex>
+                    <div
+                      style={{
+                        marginTop: 8,
+                        padding: "8px 10px",
+                        borderRadius: 8,
+                        background: token.colorBgContainer,
+                        border: `1px solid ${token.colorBorderSecondary}`,
+                        fontFamily: "monospace",
+                        fontSize: 12,
+                      }}
+                    >
+                      {row.formula_breakdown.formula_text}
+                    </div>
+                    <Flex wrap="wrap" gap="6px 20px" style={{ marginTop: 8, fontSize: 12, color: token.colorTextSecondary }}>
+                      <span>30天核定日均消耗：{row.formula_breakdown.base_daily_expend}/天</span>
+                      <span>
+                        近14天门急诊处方：{row.formula_breakdown.pres_recent_14d_qty}（前14天{" "}
+                        {row.formula_breakdown.pres_prev_14d_qty}，趋势系数 ×{row.formula_breakdown.trend_multiplier}）
+                      </span>
+                      <span>近14天未满足缺药修正：+{row.formula_breakdown.unmet_shortage_14d}</span>
+                      <span>
+                        提前期 {row.formula_breakdown.lead_time_days} 天 + 复核周期 {row.formula_breakdown.review_cycle_days} 天
+                      </span>
+                    </Flex>
+                  </div>
+                ),
+              }}
+            />
+          </Card>
+        </Space>
+      )}
+
+      {/* 视图 3：37 字段说明书资料库 */}
+      {activeNav === "catalog" && <DrugCatalogPanel onOpenMonograph={onOpenMonograph} />}
     </AdminLayout>
   );
 }

@@ -1,44 +1,47 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
-  RiBuilding2Line,
-  RiCheckboxCircleLine,
-  RiFileList3Line,
-  RiMedicineBottleLine,
-  RiShieldFlashLine,
-  RiSnowflakeLine,
-} from "@remixicon/react";
-import { Chip } from "@/components/base/badges/chip";
-import { Drawer, DrawerBody, DrawerHeader } from "@/components/base/drawer/drawer";
-import { Spinner } from "@/components/base/spinner/spinner";
+  Alert,
+  Badge,
+  Button,
+  Card,
+  Descriptions,
+  Drawer,
+  Empty,
+  Flex,
+  Space,
+  Spin,
+  Switch,
+  Tabs,
+  Tag,
+  Typography,
+  theme,
+} from "antd";
+import { FileTextOutlined, WarningOutlined } from "@ant-design/icons";
 import { api } from "../api";
 
-const RISK_CHIP = {
-  禁用: "rose",
-  重度: "orange",
-  监测治疗: "yellow",
-  关注: "blue",
-};
+const { Text, Paragraph } = Typography;
 
-const POP_CHIP = {
-  适用: "lime",
-  慎用: "yellow",
-  禁用: "rose",
-  未明确: "neutral",
-};
-
+/**
+ * AI 数智人药师 37 字段完整结构化说明书抽屉：
+ * - 显式指定 zIndex={1060}，确保始终高于工作台顶栏；
+ * - 收敛多彩标签，仅对冷链储运与禁用级风险保留红色警示；
+ * - 仅在存在空置字段（如中成药）时展示空置项开关，无空置项时直接标注「37 项完备」。
+ */
 export default function MonographDrawer({ drugId, onClose }) {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
-  const [tab, setTab] = useState("fields");
-  const [showEmpty, setShowEmpty] = useState(true);
+  const [activeTab, setActiveTab] = useState("fields");
+  const [showEmpty, setShowEmpty] = useState(false);
+  const { token } = theme.useToken();
 
   useEffect(() => {
     if (!drugId) return;
     let active = true;
     setLoading(true);
     setError("");
-    setTab("fields");
+    setActiveTab("fields");
+    setShowEmpty(false);
     api
       .monograph(drugId)
       .then((res) => active && setData(res))
@@ -49,271 +52,257 @@ export default function MonographDrawer({ drugId, onClose }) {
     };
   }, [drugId]);
 
-  const grouped = {};
-  if (data?.fields_37) {
+  const emptyCount = useMemo(() => {
+    if (!data?.fields_37) return 0;
+    return data.fields_37.filter((f) => !f.value).length;
+  }, [data]);
+
+  const grouped = useMemo(() => {
+    const out = {};
+    if (!data?.fields_37) return out;
     for (const f of data.fields_37) {
-      if (!showEmpty && !f.value) continue;
-      if (!grouped[f.group]) grouped[f.group] = [];
-      grouped[f.group].push(f);
+      if (emptyCount > 0 && !showEmpty && !f.value) continue;
+      if (!out[f.group]) out[f.group] = [];
+      out[f.group].push(f);
     }
-  }
+    return out;
+  }, [data, emptyCount, showEmpty]);
 
   return (
     <Drawer
-      isOpen={Boolean(drugId)}
-      onOpenChange={(open) => {
-        if (!open) onClose?.();
-      }}
-      placement="end"
-      size="lg"
-      aria-label="AI 数智人药师 37 字段完整说明书"
+      open={Boolean(drugId)}
+      onClose={onClose}
+      size="large"
+      zIndex={1060}
+      destroyOnHidden={false}
+      title={
+        <Space orientation="vertical" size={2}>
+          <span style={{ fontSize: 15, fontWeight: 600 }}>
+            {data
+              ? `${data.master.common_name}${data.master.trade_name ? `（${data.master.trade_name}）` : ""}`
+              : "AI 数智人药师 · 37 字段说明书"}
+          </span>
+          {data && (
+            <Text type="secondary" style={{ fontSize: 12, fontWeight: 400 }}>
+              {data.master.dose_form} · {data.master.pkg_spec} · {data.master.manufacturer} · 修订 {data.master.amend_date}
+            </Text>
+          )}
+        </Space>
+      }
+      extra={
+        <Button size="small" onClick={onClose}>
+          关闭
+        </Button>
+      }
     >
-      <DrawerHeader
-        title={
-          data
-            ? `${data.master.common_name}${data.master.trade_name ? `（${data.master.trade_name}）` : ""}`
-            : "AI 数智人药师 · 37 字段说明书"
-        }
-        description={
-          data
-            ? `${data.master.dose_form} · ${data.master.pkg_spec} · ${data.master.manufacturer} · 修订 ${data.master.amend_date}`
-            : "正在加载结构化说明书..."
-        }
-      />
+      {loading && (
+        <Flex align="center" justify="center" gap={10} style={{ padding: "56px 0" }}>
+          <Spin />
+          <Text type="secondary">正在加载 37 字段结构化说明书...</Text>
+        </Flex>
+      )}
 
-      <DrawerBody className="flex flex-col gap-4">
-        {loading && (
-          <div className="flex items-center justify-center gap-2 py-12 text-body-regular text-text-secondary">
-            <Spinner size="sm" /> 正在加载完整 37 字段说明书...
-          </div>
-        )}
-        {error && (
-          <div className="rounded-xl border border-status-rose-text/20 bg-status-rose-background p-4 text-body-2-medium text-status-rose-text">
-            {error}
-          </div>
-        )}
+      {error && <Alert type="error" showIcon title="加载失败" description={error} />}
 
-        {data && !loading && (
-          <>
-            {/* 主数据编码与标签条 */}
-            <div className="rounded-2xl border border-separator-border bg-background-secondary-default p-4">
-              <div className="flex flex-wrap items-center gap-1.5">
-                <Chip variant="caption" color="blue">
-                  全量 {data.fields_count} 字段配置
-                </Chip>
-                {data.master.drug_type === "2" && (
-                  <Chip variant="caption" color="orange">中成药</Chip>
-                )}
-                {data.master.drug_type === "3" && (
-                  <Chip variant="caption" color="purple">院内制剂</Chip>
-                )}
-                {data.master.storage_mode === "cold_chain" && (
-                  <Chip variant="caption" color="rose" className="gap-1">
-                    <RiSnowflakeLine className="size-3.5" /> 2-8℃ 冷链
-                  </Chip>
-                )}
-                <Chip variant="caption" color="lime" className="gap-1">
-                  <RiCheckboxCircleLine className="size-3.5" /> {data.master.audit_status}
-                </Chip>
-              </div>
+      {data && !loading && (
+        <Space orientation="vertical" size={16} style={{ width: "100%" }}>
+          <Card size="small" style={{ background: token.colorFillAlter }}>
+            <Space wrap size={[6, 6]} style={{ marginBottom: 12 }}>
+              <Tag variant="filled">{data.master.audit_status}</Tag>
+              <Tag variant="filled">
+                {data.master.drug_type === "2" ? "中成药" : data.master.drug_type === "3" ? "院内制剂（禁跨院调剂）" : "西药"}
+              </Tag>
+              {data.master.storage_mode === "cold_chain" && <Tag color="error">2-8℃ 冷链储运</Tag>}
+              <Tag color={data.master.pediatric_tag === "禁用" ? "error" : undefined} variant="filled">
+                儿童：{data.master.pediatric_tag}
+              </Tag>
+              <Tag color={data.master.pregnancy_tag === "禁用" ? "error" : undefined} variant="filled">
+                孕哺：{data.master.pregnancy_tag}
+              </Tag>
+              <Tag variant="filled">老年：{data.master.elderly_tag}</Tag>
+            </Space>
 
-              <div className="mt-3 grid grid-cols-2 gap-x-4 gap-y-1.5 text-caption-1-regular text-text-secondary">
-                <div>
-                  <span className="text-text-tertiary">批准文号：</span>
-                  <span className="font-mono text-text-primary">{data.master.license_info}</span>
-                </div>
-                <div>
-                  <span className="text-text-tertiary">69 条码：</span>
-                  <span className="font-mono text-text-primary">{data.master.barcode_69}</span>
-                </div>
-                <div className="col-span-2 truncate">
-                  <span className="text-text-tertiary">医保编码：</span>
-                  <span className="font-mono text-text-primary">{data.master.medicare_code}</span>
-                </div>
-                <div>
-                  <span className="text-text-tertiary">治疗大类：</span>
-                  <span className="text-text-primary">{data.master.category_l1}</span>
-                </div>
-                <div>
-                  <span className="text-text-tertiary">储运要求：</span>
-                  <span className="text-text-primary">{data.master.storage_note}</span>
-                </div>
-              </div>
+            <Descriptions size="small" column={2} bordered>
+              <Descriptions.Item label="批准文号">
+                <Text code>{data.master.license_info}</Text>
+              </Descriptions.Item>
+              <Descriptions.Item label="69 条码">
+                <Text code>{data.master.barcode_69}</Text>
+              </Descriptions.Item>
+              <Descriptions.Item label="医保编码" span={2}>
+                <Text code>{data.master.medicare_code}</Text>
+              </Descriptions.Item>
+              <Descriptions.Item label="治疗大类">{data.master.category_l1}</Descriptions.Item>
+              <Descriptions.Item label="储运要求">{data.master.storage_note}</Descriptions.Item>
+            </Descriptions>
 
-              <div className="mt-3 flex flex-wrap gap-1.5">
-                <Chip variant="caption" color={POP_CHIP[data.master.pediatric_tag] || "neutral"}>
-                  儿童：{data.master.pediatric_tag}
-                </Chip>
-                <Chip variant="caption" color={POP_CHIP[data.master.pregnancy_tag] || "neutral"}>
-                  孕哺：{data.master.pregnancy_tag}
-                </Chip>
-                <Chip variant="caption" color={POP_CHIP[data.master.elderly_tag] || "neutral"}>
-                  老年：{data.master.elderly_tag}
-                </Chip>
-              </div>
-
-              {data.population_fallback_note && (
-                <div className="mt-3 rounded-xl bg-status-yellow-background px-3 py-2 text-caption-1-regular text-status-yellow-text">
-                  {data.population_fallback_note}
-                </div>
-              )}
-            </div>
-
-            {/* 抽屉内分组切换 */}
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-separator-border pb-2">
-              <div className="flex gap-1.5">
-                {[
-                  { id: "fields", label: `全部 37 字段（${data.fields_count}）` },
-                  { id: "ddi", label: `DDI 相互作用（${data.ddi_rules.length}）` },
-                  { id: "stock", label: `四院实时库存（${data.hospital_stocks.length}）` },
-                ].map((t) => (
-                  <button
-                    key={t.id}
-                    type="button"
-                    onClick={() => setTab(t.id)}
-                    className={`cursor-pointer rounded-lg px-3 py-1.5 text-caption-1-medium transition-colors ${
-                      tab === t.id
-                        ? "bg-background-tertiary-default text-text-primary"
-                        : "text-text-tertiary hover:bg-background-secondary-hover hover:text-text-secondary"
-                    }`}
-                  >
-                    {t.label}
-                  </button>
-                ))}
-              </div>
-              {tab === "fields" && (
-                <label className="flex cursor-pointer items-center gap-1.5 text-caption-1-regular text-text-tertiary">
-                  <input
-                    type="checkbox"
-                    checked={showEmpty}
-                    onChange={(e) => setShowEmpty(e.target.checked)}
-                    className="rounded"
-                  />
-                  显示空置配置项
-                </label>
-              )}
-            </div>
-
-            {/* 37 字段完整分组 */}
-            {tab === "fields" && (
-              <div className="space-y-4">
-                {Object.entries(grouped).map(([groupName, fields]) => (
-                  <section key={groupName}>
-                    <h4 className="mb-2 flex items-center gap-1.5 text-caption-1-semibold text-text-secondary">
-                      <RiMedicineBottleLine className="size-4 text-foreground-icon-secondary" />
-                      {groupName}
-                    </h4>
-                    <div className="divide-y divide-separator-border overflow-hidden rounded-2xl border border-separator-border bg-background-primary-default">
-                      {fields.map((f) => {
-                        const isWarn = (f.key === "warnings" || f.key === "contraindication") && f.value;
-                        return (
-                          <div
-                            key={f.key}
-                            className={`px-3.5 py-2.5 ${isWarn ? "bg-status-rose-background/40" : ""}`}
-                          >
-                            <div className="flex items-center justify-between gap-2">
-                              <span
-                                className={`text-body-2-medium ${
-                                  isWarn ? "text-status-rose-text" : "text-text-primary"
-                                }`}
-                              >
-                                #{f.order} {f.label}
-                              </span>
-                              <code className="rounded bg-background-secondary-default px-1.5 py-0.5 font-mono text-[11px] text-text-tertiary">
-                                {f.key}
-                              </code>
-                            </div>
-                            <p
-                              className={`mt-1 text-caption-1-regular leading-relaxed ${
-                                f.value ? "text-text-secondary" : "italic text-text-tertiary"
-                              }`}
-                            >
-                              {f.value || "（该剂型/中成药说明书未单列此项）"}
-                            </p>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </section>
-                ))}
-              </div>
+            {data.population_fallback_note && (
+              <Alert
+                type="info"
+                showIcon
+                style={{ marginTop: 10 }}
+                title={data.population_fallback_note}
+              />
             )}
+          </Card>
 
-            {/* DDI 用药相互作用 */}
-            {tab === "ddi" && (
-              <div className="space-y-2.5">
-                {data.ddi_rules.length === 0 ? (
-                  <div className="rounded-2xl bg-background-secondary-default p-6 text-center text-body-2-regular text-text-tertiary">
-                    本品在当前演示 DDI 规则库中暂无高危联用记录，临床联用请以完整说明书为准。
-                  </div>
+          <Tabs
+            activeKey={activeTab}
+            onChange={setActiveTab}
+            tabBarExtraContent={
+              activeTab === "fields" ? (
+                emptyCount > 0 ? (
+                  <Space size={6}>
+                    <Text type="secondary" style={{ fontSize: 12 }}>
+                      显示空置项（{emptyCount}）
+                    </Text>
+                    <Switch size="small" checked={showEmpty} onChange={setShowEmpty} />
+                  </Space>
                 ) : (
-                  data.ddi_rules.map((r) => (
-                    <div
-                      key={r.id}
-                      className="rounded-2xl border border-separator-border bg-background-primary-default p-4"
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-2 text-body-medium text-text-primary">
-                          <RiShieldFlashLine className="size-4 text-status-rose-text" />
-                          {r.drug_a_common} ＋ {r.drug_b_common}
-                        </div>
-                        <Chip variant="caption" color={RISK_CHIP[r.risk_level] || "blue"}>
-                          {r.risk_level}
-                        </Chip>
-                      </div>
-                      <p className="mt-2 text-caption-1-regular leading-relaxed text-text-secondary">{r.detail}</p>
-                      <p className="mt-2 text-caption-2-regular text-text-tertiary">
-                        依据：{r.monograph_basis} · 来源：{r.source_hospital}
-                      </p>
-                    </div>
-                  ))
-                )}
-              </div>
-            )}
-
-            {/* 四院实时库存 */}
-            {tab === "stock" && (
-              <div className="space-y-2">
-                {data.hospital_stocks.map((s) => (
-                  <div
-                    key={s.std_org_id}
-                    className="flex items-center justify-between rounded-2xl border border-separator-border bg-background-primary-default px-4 py-3"
-                  >
-                    <div>
-                      <div className="flex items-center gap-2 text-body-2-medium text-text-primary">
-                        <RiBuilding2Line className="size-4 text-foreground-icon-secondary" />
-                        {s.dept_name}
-                        <Chip variant="caption" color="soft">{s.hosp_level}</Chip>
-                      </div>
-                      <div className="mt-1 text-caption-1-regular text-text-tertiary">
-                        {s.ygt_name} · 批号 {s.batch_no} · 效期至 {s.expire_date}（剩 {s.remaining_days_raw} 天）
-                      </div>
-                    </div>
-                    <div className="text-right tabular-nums">
-                      <div
-                        className={`text-headline-semibold ${
-                          s.inventory_num === 0
-                            ? "text-status-rose-text"
-                            : s.inventory_num < s.threshold_num
-                            ? "text-status-orange-text"
-                            : "text-status-lime-text"
-                        }`}
+                  <Text type="secondary" style={{ fontSize: 12 }}>
+                    37 项全量完备
+                  </Text>
+                )
+              ) : null
+            }
+            items={[
+              {
+                key: "fields",
+                label: (
+                  <Space size={4}>
+                    <FileTextOutlined />
+                    <span>结构化字段（{data.fields_count}）</span>
+                  </Space>
+                ),
+                children: (
+                  <Space orientation="vertical" size={14} style={{ width: "100%" }}>
+                    {Object.entries(grouped).map(([groupName, fields]) => (
+                      <Card
+                        key={groupName}
+                        size="small"
+                        title={<span style={{ fontSize: 13 }}>{groupName}</span>}
+                        styles={{ body: { padding: 0 } }}
                       >
-                        {s.inventory_num} {data.master.pkg_unit}
-                      </div>
-                      <div className="text-caption-2-regular text-text-tertiary">预警线 {s.threshold_num}</div>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
+                        <Descriptions column={1} size="small" bordered styles={{ label: { width: 170 } }}>
+                          {fields.map((f) => {
+                            const isWarn = (f.key === "warnings" || f.key === "contraindication") && f.value;
+                            return (
+                              <Descriptions.Item
+                                key={f.key}
+                                label={
+                                  <Space orientation="vertical" size={2}>
+                                    <Text strong={Boolean(isWarn)} type={isWarn ? "danger" : undefined}>
+                                      #{f.order} {f.label}
+                                    </Text>
+                                    <Text type="secondary" style={{ fontSize: 11, fontFamily: "monospace" }}>
+                                      {f.key}
+                                    </Text>
+                                  </Space>
+                                }
+                              >
+                                <Paragraph
+                                  style={{
+                                    margin: 0,
+                                    fontSize: 13,
+                                    color: isWarn
+                                      ? token.colorError
+                                      : f.value
+                                      ? token.colorText
+                                      : token.colorTextTertiary,
+                                  }}
+                                >
+                                  {f.value || "（该剂型/中成药说明书未单列此项）"}
+                                </Paragraph>
+                              </Descriptions.Item>
+                            );
+                          })}
+                        </Descriptions>
+                      </Card>
+                    ))}
+                  </Space>
+                ),
+              },
+              {
+                key: "ddi",
+                label: (
+                  <Space size={5}>
+                    <WarningOutlined />
+                    <span>相互作用</span>
+                    {data.ddi_rules.length > 0 && (
+                      <Badge count={data.ddi_rules.length} size="small" color={token.colorError} />
+                    )}
+                  </Space>
+                ),
+                children:
+                  data.ddi_rules.length === 0 ? (
+                    <Empty description="当前规则库无高危联用记录，临床请以完整说明书为准" />
+                  ) : (
+                    <Space orientation="vertical" size={10} style={{ width: "100%" }}>
+                      {data.ddi_rules.map((r) => (
+                        <Card key={r.id} size="small">
+                          <Flex align="center" justify="space-between" gap={8}>
+                            <Text strong>
+                              {r.drug_a_common} ＋ {r.drug_b_common}
+                            </Text>
+                            <Tag color={r.risk_level === "禁用" || r.risk_level === "重度" ? "error" : "default"}>
+                              {r.risk_level}
+                            </Tag>
+                          </Flex>
+                          <Paragraph style={{ marginTop: 8, marginBottom: 4, fontSize: 13 }}>{r.detail}</Paragraph>
+                          <Text type="secondary" style={{ fontSize: 12 }}>
+                            依据：{r.monograph_basis} · 来源：{r.source_hospital}
+                          </Text>
+                        </Card>
+                      ))}
+                    </Space>
+                  ),
+              },
+              {
+                key: "stock",
+                label: `四院实时库存（${data.hospital_stocks.length}）`,
+                children: (
+                  <Space orientation="vertical" size={8} style={{ width: "100%" }}>
+                    {data.hospital_stocks.map((s) => (
+                      <Card key={s.std_org_id} size="small">
+                        <Flex align="center" justify="space-between" gap={12}>
+                          <div>
+                            <Space size={6}>
+                              <Text strong>{s.dept_name}</Text>
+                              <Tag variant="filled">{s.hosp_level}</Tag>
+                            </Space>
+                            <div style={{ marginTop: 4, fontSize: 12, color: token.colorTextTertiary }}>
+                              {s.ygt_name} · 批号 {s.batch_no} · 效期至 {s.expire_date}（剩{" "}
+                              {s.remaining_days_left ?? s.remaining_days_raw} 天）
+                            </div>
+                          </div>
+                          <div style={{ textAlign: "right" }} className="tabular-nums">
+                            <div
+                              style={{
+                                fontSize: 17,
+                                fontWeight: 600,
+                                color: s.inventory_num === 0 ? token.colorError : token.colorText,
+                              }}
+                            >
+                              {s.inventory_num} {data.master.pkg_unit}
+                            </div>
+                            <Text type="secondary" style={{ fontSize: 11 }}>
+                              预警线 {s.threshold_num}
+                            </Text>
+                          </div>
+                        </Flex>
+                      </Card>
+                    ))}
+                  </Space>
+                ),
+              },
+            ]}
+          />
 
-            <div className="flex items-center gap-1.5 pt-2 text-caption-2-regular text-text-tertiary">
-              <RiFileList3Line className="size-3.5" /> 数据底座：{data.source_system}
-            </div>
-          </>
-        )}
-      </DrawerBody>
+          <Text type="secondary" style={{ fontSize: 12 }}>
+            数据底座：{data.source_system}
+          </Text>
+        </Space>
+      )}
     </Drawer>
   );
 }

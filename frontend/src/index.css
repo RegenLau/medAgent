@@ -1,26 +1,327 @@
-@import "./styles/globals.css";
+@import "@ant-design/x-markdown/themes/light.css";
+@import "@ant-design/x-markdown/themes/dark.css";
 
-@theme {
-  --font-sans: "Inter Variable", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", -apple-system, BlinkMacSystemFont, sans-serif;
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
 }
 
-@layer base {
-  body {
-    font-family: var(--font-sans);
-    background-color: var(--color-background-full);
-    color: var(--color-text-primary);
-  }
-
-  .tabular-nums {
-    font-variant-numeric: tabular-nums;
-  }
+html,
+body,
+#root {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
 }
 
-/* 红头公文 A4 纸面预览保留真实红头印刷风格（不受暗色主题反相影响，保持真实纸面清稿视觉） */
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* WorkBuddy 桌面客户端双栏骨架 */
+.wb-shell {
+  display: flex;
+  width: 100%;
+  height: 100vh;
+  overflow: hidden;
+  background: var(--ant-color-bg-layout);
+  color: var(--ant-color-text);
+}
+
+.wb-sidebar {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  height: 100vh;
+  background: #f7f7f8;
+  border-right: 1px solid var(--ant-color-border-secondary);
+  transition: width 0.2s cubic-bezier(0.2, 0, 0, 1);
+  user-select: none;
+}
+
+.wb-dark .wb-sidebar {
+  background: #141417;
+}
+
+.wb-sidebar-scroll {
+  flex: 1;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 6px 10px 12px;
+}
+
+.wb-sidebar-scroll::-webkit-scrollbar {
+  width: 4px;
+}
+
+.wb-sidebar-scroll::-webkit-scrollbar-thumb {
+  background: rgba(120, 120, 128, 0.2);
+  border-radius: 99px;
+}
+
+/* 左侧操作栏导航项（复刻 WorkBuddy 柔和无彩度灰胶囊选中态） */
+.wb-nav-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  height: 36px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--ant-color-text);
+  font-size: 13.5px;
+  font-weight: 400;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.wb-nav-item:hover {
+  background: rgba(0, 0, 0, 0.045);
+}
+
+.wb-dark .wb-nav-item:hover {
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.wb-nav-item.is-active {
+  background: #eaeaec;
+  font-weight: 600;
+}
+
+.wb-dark .wb-nav-item.is-active {
+  background: #27272d;
+}
+
+.wb-nav-section-label {
+  padding: 14px 10px 6px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--ant-color-text-tertiary);
+}
+
+/* Ant Design X Conversations 融入左侧浅灰侧栏 */
+.wb-conversations.ant-conversations {
+  padding: 0;
+  background: transparent;
+}
+
+.wb-conversations .ant-conversations-item {
+  height: 34px;
+  padding-inline: 10px !important;
+  border-radius: 8px !important;
+  font-size: 13px;
+}
+
+.wb-conversations .ant-conversations-item-active {
+  background: #eaeaec !important;
+  font-weight: 500;
+}
+
+.wb-dark .wb-conversations .ant-conversations-item-active {
+  background: #27272d !important;
+}
+
+/* 右侧主内容与对话工作区（严格上下分层：内容在上滚动，Sender 永远在底部） */
+.wb-main {
+  flex: 1;
+  min-width: 0;
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+  background: var(--ant-color-bg-layout);
+}
+
+.wb-topbar {
+  height: 52px;
+  flex-shrink: 0;
+  padding: 0 24px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  border-bottom: 1px solid var(--ant-color-border-secondary);
+}
+
+.wb-topbar.is-borderless {
+  border-bottom-color: transparent;
+}
+
+.wb-scroll-stage {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+
+/* WorkBuddy 标志性双层圆角对话框托盘（白底 Sender 嵌在浅灰扩展托盘内） */
+.wb-composer-tray {
+  background: #f3f4f6;
+  border: 1px solid var(--ant-color-border-secondary);
+  border-radius: 18px;
+  padding: 4px;
+  transition: border-color 0.18s ease, box-shadow 0.18s ease;
+}
+
+.wb-dark .wb-composer-tray {
+  background: #222227;
+}
+
+.wb-composer-tray:focus-within {
+  border-color: var(--ant-color-border);
+  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.05);
+}
+
+.wb-composer-tray .ant-sender {
+  background: var(--ant-color-bg-container);
+  border-radius: 14px;
+  border: 1px solid var(--ant-color-border-secondary);
+  box-shadow: none;
+}
+
+.wb-composer-tray .ant-sender::after {
+  display: none;
+}
+
+/* 消除空态 textarea 原生垂直滚动条轨道 */
+.wb-composer-tray .ant-sender textarea.ant-input {
+  overflow-y: auto !important;
+  scrollbar-width: none;
+}
+
+.wb-composer-tray .ant-sender textarea.ant-input::-webkit-scrollbar {
+  width: 0;
+  height: 0;
+}
+
+.wb-composer-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 6px 12px 4px;
+  font-size: 12px;
+  color: var(--ant-color-text-secondary);
+}
+
+/* 空态横向技能胶囊与推荐问题胶囊 */
+.wb-skill-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 32px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  background: #f4f4f5;
+  color: var(--ant-color-text);
+  font-size: 12.5px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.wb-dark .wb-skill-pill {
+  background: #25252b;
+}
+
+.wb-skill-pill:hover {
+  background: #ebebee;
+}
+
+.wb-dark .wb-skill-pill:hover {
+  background: #2f2f37;
+}
+
+.wb-skill-pill.is-selected {
+  background: var(--ant-color-bg-container);
+  border-color: var(--ant-color-primary);
+  color: var(--ant-color-primary);
+  font-weight: 500;
+}
+
+/* 自定义技能图标（深色模式下自动反相保持锐利） */
+.wb-skill-icon {
+  display: inline-block;
+  flex-shrink: 0;
+  object-fit: contain;
+  opacity: 0.78;
+}
+
+.wb-dark .wb-skill-icon {
+  filter: invert(1) brightness(1.1);
+}
+
+/* 左侧栏底部组织切换入口悬停态 */
+.wb-org-trigger {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+  padding: 5px 8px;
+  margin-left: -6px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--ant-color-text);
+  cursor: pointer;
+  text-align: left;
+  transition: background-color 0.15s ease;
+}
+
+.wb-org-trigger:hover {
+  background: rgba(0, 0, 0, 0.05);
+}
+
+.wb-dark .wb-org-trigger:hover {
+  background: rgba(255, 255, 255, 0.07);
+}
+
+/* KPI 指标卡：克制边框，可点击钻取 */
+.dsh-kpi-card {
+  height: 100%;
+  transition: border-color 0.16s ease, background-color 0.16s ease;
+}
+
+.dsh-kpi-card.is-clickable {
+  cursor: pointer;
+}
+
+.dsh-kpi-card.is-clickable:hover {
+  border-color: var(--ant-color-text-quaternary);
+  background: var(--ant-color-fill-alter);
+}
+
+/* 红头公文仿真 A4 纸面（白纸黑字，深色模式下外围台面平滑过渡为暗底消除眩光） */
+.redhead-paper-stage {
+  background: #f3f4f6;
+  padding: 20px;
+  border-radius: 12px;
+}
+
+.wb-dark .redhead-paper-stage {
+  background: #141418;
+  border: 1px solid #2a2a30;
+}
+
 .redhead-paper {
   font-family: "STFangsong", "FangSong", "Songti SC", serif;
   background-color: #ffffff;
   color: #111827;
+  max-width: 760px;
+  margin: 0 auto;
+  padding: 36px 48px;
+  border-radius: 6px;
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  box-shadow: 0 4px 18px rgba(15, 23, 42, 0.06);
 }
 
 .redhead-title {
@@ -35,4 +336,118 @@
   border-top: 3px solid #c00000;
   border-bottom: 1px solid #c00000;
   height: 6px;
+}
+
+.redhead-table {
+  width: 100%;
+  border-collapse: collapse;
+  border-top: 2px solid #18181b;
+  border-bottom: 2px solid #18181b;
+  font-size: 13px;
+  font-family: "PingFang SC", "Microsoft YaHei", sans-serif;
+}
+
+.redhead-table th {
+  background: #f8fafc;
+  color: #18181b;
+  border-bottom: 1px solid #cbd5e1;
+  padding: 8px 12px;
+  text-align: left;
+  font-weight: 600;
+}
+
+.redhead-table td {
+  border-bottom: 1px solid #e2e8f0;
+  padding: 8px 12px;
+  color: #334155;
+}
+
+/* Ant Design X Markdown 排版微调 */
+.dsh-xmarkdown {
+  font-size: 14px;
+  line-height: 1.75;
+}
+
+.dsh-xmarkdown table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 12px 0;
+  font-size: 13px;
+  display: table;
+}
+
+.dsh-xmarkdown th,
+.dsh-xmarkdown td {
+  border: 1px solid var(--ant-color-border-secondary);
+  padding: 8px 10px;
+  text-align: left;
+  vertical-align: top;
+}
+
+.dsh-xmarkdown th {
+  background: var(--ant-color-fill-alter);
+  font-weight: 600;
+}
+
+.dsh-xmarkdown h1,
+.dsh-xmarkdown h2,
+.dsh-xmarkdown h3,
+.dsh-xmarkdown h4 {
+  margin-top: 14px;
+  margin-bottom: 8px;
+}
+
+.dsh-xmarkdown p {
+  margin-bottom: 8px;
+}
+
+/* 移动端仿真小程序外壳 */
+.miniapp-phone {
+  width: 100%;
+  max-width: 396px;
+  border-radius: 38px;
+  border: 8px solid #18181b;
+  overflow: hidden;
+  box-shadow: 0 20px 44px rgba(0, 0, 0, 0.12);
+}
+
+.gov-decision-row {
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+/* 智能体正文完成显现后，底部引用与操作条柔和淡入 */
+@keyframes wbFadeSlideIn {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.wb-fade-in {
+  animation: wbFadeSlideIn 0.24s cubic-bezier(0.2, 0, 0, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wb-sidebar,
+  .wb-nav-item,
+  .wb-composer-tray,
+  .wb-skill-pill,
+  .dsh-kpi-card,
+  .gov-decision-row {
+    transition: none;
+  }
+
+  .wb-fade-in {
+    animation: none;
+  }
+}
+
+@media (max-width: 640px) {
+  .redhead-paper {
+    padding: 24px 18px;
+  }
 }

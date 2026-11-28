@@ -76,7 +76,8 @@ def run_monthly_job(job_id: str) -> None:
         agent_out = run_monthly_report_skill(scope, month, facts)
         out_path = report_file_path(job_id)
         staging = out_path.with_suffix(".partial.docx")
-        render_redhead_docx(staging, facts, agent_out["draft"], template_type=template_type)
+        plain_tpl = "plain_provincial_monthly" if template_type == "provincial_monthly" else "plain_hospital_monthly"
+        render_redhead_docx(staging, facts, agent_out["draft"], template_type=plain_tpl)
         staging.replace(out_path)
 
         with get_conn() as conn:
@@ -142,7 +143,7 @@ def export_topic_brief(
     inv = facts["inventory_summary"]
     audit = facts["audit_kpis"]
     draft = {
-        "title": title.strip() or f"{facts['scope_name']}药事专题研判简报",
+        "title": title.strip() or f"{facts['scope_name']}药事数据分析报告",
         "question": question,
         "answer": answer,
         "tools_used": tools_used or ["query_supply_shortage", "lookup_drug_monograph"],
@@ -152,10 +153,10 @@ def export_topic_brief(
             {"label": "门急诊重算审方合格率", "value": f"{audit['ok_rate']}%（总处方 {audit['total_cnt']} 张，干预有效率 {audit['phar_fix_ok_rate']}%）", "source": "脱敏审方中心分子分母重算"},
         ],
         "monograph_citations": enriched_cites,
-        "recommendations": "请各相关医疗机构药剂科结合临床实际复核本专报涉及的备选品规、冷链与效期条件后，通过医共体余缺调度或采购流程执行。",
+        "recommendations": "请各相关医疗机构药剂科结合临床实际复核本报告涉及的备选品规、冷链与效期条件后，通过医共体余缺调度或采购流程执行。",
     }
 
-    render_redhead_docx(out_path, facts, draft, template_type="topic_brief")
+    render_redhead_docx(out_path, facts, draft, template_type="plain_report")
 
     with get_conn() as conn:
         conn.execute(
@@ -168,7 +169,7 @@ def export_topic_brief(
             (
                 job_id,
                 scope,
-                "topic_brief",
+                "plain_report",
                 month,
                 draft["title"],
                 datetime.now().astimezone().isoformat(timespec="seconds"),
@@ -219,9 +220,16 @@ def get_report(job_id: str, scope: str) -> dict[str, Any] | None:
     return d
 
 
-def generate_takeaway_samples() -> list[str]:
+def generate_takeaway_samples(*, force: bool = True) -> list[str]:
     """预生成 3 份可带走的红头 Word 演示样稿到 样例/ 目录（使用与系统完全一致的实时快照数据）。"""
     SAMPLES_DIR.mkdir(parents=True, exist_ok=True)
+    expected = [
+        SAMPLES_DIR / "01_湖北省试点医共体_2026年11月红头月报.docx",
+        SAMPLES_DIR / "02_鹤峰中心医院_2026年11月缺药与备药月报.docx",
+        SAMPLES_DIR / "03_湖北省试点医共体_儿科呼吸道用药专题研判简报.docx",
+    ]
+    if not force and all(p.is_file() and p.stat().st_size > 0 for p in expected):
+        return [str(p) for p in expected]
     generated: list[str] = []
 
     # 1. 湖北省试点医共体 2026年11月红头月报

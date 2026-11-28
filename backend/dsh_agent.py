@@ -60,7 +60,7 @@ def build_sandbox_patch(scope: str, trace_file: Path, locked_facts_file: Path | 
             "id": "system-prompt",
             "config": {
                 "personaPrefix": (
-                    "你是部署在湖北省卫健委大数据中心架构下的「药事智能体 DSH」，"
+                    "你是部署在湖北省卫健委大数据中心架构下的「药事智能体」，"
                     "依托云药房6表、脱敏审方2表与 AI 数智人药师 37 字段说明书知识库提供专业药事分析。"
                     "你必须先调用绑定的只读药学 MCP 工具获取真实数据后再作答，绝不编造数字，"
                     "严守医疗合规红线：处方诊断不等同于疾病发病率；替代建议仅供医师与药师评估参考。"
@@ -206,11 +206,11 @@ def run_monthly_report_skill(
             result = harness.run(prompt)
 
         if result.finish_reason != "completed":
-            raise RuntimeError(f"药事智能体 DSH 未完成执行：{result.final_response or result.finish_reason}")
+            raise RuntimeError(f"药事智能体未完成执行：{result.final_response or result.finish_reason}")
 
         traces = _read_trace(trace_file)
         if not traces:
-            raise ValueError("药事智能体 DSH 未调用只读数据快照工具，已中止出稿以防幻觉。")
+            raise ValueError("药事智能体未调用只读数据快照工具，已中止出稿以防幻觉。")
 
         raw_json = _extract_json_object(result.final_response or "")
         draft = MonthlyDraft.model_validate_json(raw_json)
@@ -308,7 +308,7 @@ def run_workbuddy_chat(
             f"请先调用合适的只读药学 MCP 工具获取真实数据，再回答用户问题：\n{question}"
         )
 
-        emit({"type": "status", "message": "药事智能体 DSH 正在解析问题并规划只读药学工具..."})
+        emit({"type": "status", "message": "药事智能体正在解析问题并规划只读药学工具..."})
         watcher = threading.Thread(target=watch_trace, daemon=True)
         watcher.start()
         try:
@@ -331,7 +331,7 @@ def run_workbuddy_chat(
             watcher.join(timeout=1.0)
             flush_new_traces()
         if result.finish_reason != "completed":
-            raise RuntimeError(f"药事智能体 DSH 未完成回答：{result.final_response or result.finish_reason}")
+            raise RuntimeError(f"药事智能体未完成回答：{result.final_response or result.finish_reason}")
 
         answer = (result.final_response or "").strip()
         traces = _read_trace(trace_file)
@@ -367,4 +367,4 @@ def friendly_agent_error(exc: Exception) -> str:
         return "模型接口当前限流，请稍等几秒后重试。"
     if isinstance(exc, ValueError) and ("快照" in msg or "未核验数字" in msg or "未调用" in msg):
         return msg
-    return f"药事智能体 DSH 执行未完成：{msg[:160]}"
+    return f"药事智能体执行未完成：{msg[:160]}"

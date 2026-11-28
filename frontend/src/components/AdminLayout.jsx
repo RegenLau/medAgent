@@ -1,351 +1,517 @@
-import React, { useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
-  RiCloseLine,
-  RiCpuLine,
-  RiGovernmentLine,
-  RiHospitalLine,
-  RiMenuLine,
-  RiRefreshLine,
-  RiSearchLine,
-  RiShieldCheckLine,
-  RiSideBarFill,
-  RiSmartphoneLine,
-} from "@remixicon/react";
-import { ThemeToggle } from "@/components/application/theme/theme-toggle";
-import { Counter } from "@/components/base/badges/counter";
-import { Chip } from "@/components/base/badges/chip";
-import { Breadcrumb, BreadcrumbItem } from "@/components/base/breadcrumb/breadcrumb";
-import { Button } from "@/components/base/buttons/button";
-import { IconButton } from "@/components/base/buttons/icon-button";
-import { Divider } from "@/components/base/divider/divider";
-import { Select, SelectItem } from "@/components/base/select/select";
-import { cx } from "@/utils/cx";
+  Badge,
+  Button,
+  Dropdown,
+  Flex,
+  Popconfirm,
+  Select,
+  Space,
+  Tooltip,
+  Typography,
+  theme,
+} from "antd";
+import {
+  BankOutlined,
+  CalendarOutlined,
+  DeleteOutlined,
+  MedicineBoxOutlined,
+  MenuFoldOutlined,
+  MenuUnfoldOutlined,
+  MessageOutlined,
+  MobileOutlined,
+  MoonOutlined,
+  PlusCircleOutlined,
+  ReloadOutlined,
+  SafetyCertificateOutlined,
+  SearchOutlined,
+  SunOutlined,
+  SwapOutlined,
+} from "@ant-design/icons";
+import { Conversations } from "@ant-design/x";
 
 /**
- * 基于 BoardUI 0.5.9 浮动侧边栏与语义 Token 打造的 B 端企业级后台外壳。
- * 严格遵循 BoardUI 设计规范：floating sidebar（260px/60px 可折叠）、语义表面色与复合字号、明暗主题无缝切换。
+ * WorkBuddy 客户端风格双栏后台外壳（Ant Design X 极简中性色体系）：
+ * - 左侧顶部单行（52px，与右侧顶栏齐平）：智能体图标 + 工作台标题 + 搜索/深浅色/收起图标；
+ * - 左侧中部：「新建任务」对话入口 + 业务模块入口 + 「最近」会话列表（Conversations）；
+ * - 左侧底部：点击组织/岗位名称可一键切换省卫健委、医共体、4 家医院及患者小程序。
  */
 export default function AdminLayout({
-  portal, // "commission" | "hospital"
-  portalTitle,
-  portalSubtitle,
-  navGroups,
+  portal,
+  actorLabel,
+  orgs = [],
+  activeScopeKey,
+  navItems = [],
   activeNav,
   onSelectNav,
-  orgs,
-  hospitalId,
-  onChangeHospital,
+  onNewChatTask,
+  isNewChatActive = false,
+  threads = [],
+  activeThreadId,
+  onSelectThread,
+  onDeleteThread,
   month,
-  months,
+  months = [],
   onChangeMonth,
+  showMonthFilter = false,
   onSwitchPortal,
+  onSwitchOrganization,
+  onQuickSearchDrugs,
   onResetDemo,
-  resetting,
+  resetting = false,
   boot,
   pageTitle,
-  breadcrumbTrail,
-  headerActions,
+  headerExtra = null,
+  isChatView = false,
+  isDark = false,
+  onToggleTheme,
   children,
 }) {
   const [collapsed, setCollapsed] = useState(false);
-  const [mobileOpen, setMobileOpen] = useState(false);
-  const [navQuery, setNavQuery] = useState("");
+  const stageRef = useRef(null);
+  const { token } = theme.useToken();
 
-  const q = navQuery.trim().toLowerCase();
+  useEffect(() => {
+    if (stageRef.current) {
+      stageRef.current.scrollTop = 0;
+    }
+    window.scrollTo(0, 0);
+  }, [activeNav, activeScopeKey, portal, activeThreadId]);
 
-  const renderSidebarBody = (isMobile = false) => {
-    const isCol = isMobile ? false : collapsed;
-    return (
-      <aside
-        className={cx(
-          "flex h-full shrink-0 flex-col justify-between overflow-hidden rounded-3xl border border-border-button-white bg-background-secondary-default shadow-sidebar transition-[width] duration-300 ease-in-out",
-          isCol ? "w-[64px] px-2.5 py-3" : "w-[264px] p-3"
-        )}
-      >
-        <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto [scrollbar-width:none]">
-          {/* 顶部品牌与折叠按钮 */}
-          <div className={cx("flex items-center", isCol ? "flex-col gap-2.5" : "justify-between px-1")}>
-            <div className="flex min-w-0 items-center gap-2.5">
-              <div className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-linear-to-b from-accent-500 to-accent-600 text-body-semibold text-white shadow-xs">
-                药
-              </div>
-              {!isCol && (
-                <div className="min-w-0">
-                  <div className="truncate text-body-semibold text-text-primary">{portalTitle}</div>
-                  <div className="truncate text-caption-1-regular text-text-tertiary">{portalSubtitle}</div>
-                </div>
-              )}
-            </div>
-            {isMobile ? (
-              <IconButton
-                icon={RiCloseLine}
-                variant="ghost"
-                size="small"
-                aria-label="关闭侧边栏"
-                onClick={() => setMobileOpen(false)}
+  // 底部组织切换菜单：整合省卫健委监管、医共体、4 家医院药师端与患者小程序
+  const orgSwitchMenu = useMemo(() => {
+    const ygts = [];
+    const seen = new Set();
+    for (const o of orgs) {
+      if (o.ygt_id && !seen.has(o.ygt_id)) {
+        seen.add(o.ygt_id);
+        ygts.push({ id: o.ygt_id, name: o.ygt_name });
+      }
+    }
+
+    const currentKey =
+      portal === "commission"
+        ? `commission:${activeScopeKey || "hubei"}`
+        : `hospital:${activeScopeKey || "hf_lead"}`;
+
+    return {
+      selectedKeys: [currentKey],
+      items: [
+        {
+          key: "grp-commission",
+          type: "group",
+          label: "省级与医共体监管",
+          children: [
+            {
+              key: "commission:hubei",
+              icon: <BankOutlined />,
+              label: "省卫健委药政处（全省试点）",
+              onClick: () => onSwitchOrganization?.("commission", "hubei"),
+            },
+            ...ygts.map((y) => ({
+              key: `commission:${y.id}`,
+              icon: <BankOutlined />,
+              label: y.name,
+              onClick: () => onSwitchOrganization?.("commission", y.id),
+            })),
+          ],
+        },
+        {
+          key: "grp-hospital",
+          type: "group",
+          label: "医院药师工作台",
+          children: orgs.map((o) => ({
+            key: `hospital:${o.std_org_id}`,
+            icon: <MedicineBoxOutlined />,
+            label: `${o.dept_name}（${o.hosp_level}）`,
+            onClick: () => onSwitchOrganization?.("hospital", o.std_org_id),
+          })),
+        },
+        { type: "divider" },
+        {
+          key: "miniapp",
+          icon: <MobileOutlined />,
+          label: "患者小程序 H5 演示 ↗",
+          onClick: () => onSwitchPortal?.("miniapp"),
+        },
+      ],
+    };
+  }, [orgs, portal, activeScopeKey, onSwitchOrganization, onSwitchPortal]);
+
+  return (
+    <div className={`wb-shell ${isDark ? "wb-dark" : ""}`}>
+      {/* 左侧操作与对话一体侧栏 */}
+      <aside className="wb-sidebar" style={{ width: collapsed ? 64 : 264 }}>
+        {/* 1. 顶部单行栏（高 52px，智能体图标、工作台标题与右侧搜索/主题/收起图标严格水平对齐） */}
+        <Flex
+          align="center"
+          justify={collapsed ? "center" : "space-between"}
+          gap={6}
+          style={{
+            height: 52,
+            padding: collapsed ? "0 8px" : "0 10px 0 14px",
+            flexShrink: 0,
+          }}
+        >
+          {!collapsed && (
+            <Flex align="center" gap={8} style={{ minWidth: 0 }}>
+              <img
+                src="/icons/agent-icon.png"
+                alt="药事智能体"
+                width={24}
+                height={24}
+                style={{ display: "block", borderRadius: 6, flexShrink: 0 }}
               />
-            ) : (
+              <span
+                style={{
+                  fontWeight: 600,
+                  fontSize: 14,
+                  lineHeight: 1,
+                  overflow: "hidden",
+                  textOverflow: "ellipsis",
+                  whiteSpace: "nowrap",
+                }}
+              >
+                湖北省药事工作台
+              </span>
+            </Flex>
+          )}
+
+          <Space size={2} style={{ flexShrink: 0 }}>
+            {!collapsed && onQuickSearchDrugs && (
+              <Tooltip title="37 字段说明书资料库" mouseEnterDelay={0.4}>
+                <Button
+                  type="text"
+                  size="small"
+                  icon={<SearchOutlined />}
+                  onClick={onQuickSearchDrugs}
+                  aria-label="检索说明书资料库"
+                />
+              </Tooltip>
+            )}
+            {!collapsed && (
+              <Tooltip title={isDark ? "切换浅色模式" : "切换深色模式"} mouseEnterDelay={0.4}>
+                <Button
+                  type="text"
+                  size="small"
+                  icon={isDark ? <SunOutlined /> : <MoonOutlined />}
+                  onClick={() => onToggleTheme?.()}
+                  aria-label="切换明暗主题"
+                />
+              </Tooltip>
+            )}
+            <Tooltip title={collapsed ? "展开操作栏" : "收起操作栏"} placement="right">
+              <Button
+                type="text"
+                size="small"
+                icon={collapsed ? <MenuUnfoldOutlined /> : <MenuFoldOutlined />}
+                onClick={() => setCollapsed((c) => !c)}
+                aria-label={collapsed ? "展开操作栏" : "收起操作栏"}
+              />
+            </Tooltip>
+          </Space>
+        </Flex>
+
+        {/* 2. 中部可滚动操作区：新建任务 + 业务模块入口 + 最近对话（Conversations） */}
+        <div className="wb-sidebar-scroll">
+          {collapsed ? (
+            <Tooltip title="新建对话任务" placement="right">
               <button
                 type="button"
-                aria-label={isCol ? "展开侧边栏" : "折叠侧边栏"}
-                onClick={() => setCollapsed((v) => !v)}
-                className="flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-lg text-foreground-icon-secondary transition-colors hover:bg-background-secondary-hover hover:text-foreground-icon-primary"
+                className={`wb-nav-item ${isNewChatActive ? "is-active" : ""}`}
+                style={{ justifyContent: "center", marginBottom: 4 }}
+                onClick={onNewChatTask}
               >
-                <RiSideBarFill className={cx("size-5 transition-transform duration-300", !isCol && "-scale-x-100")} />
+                <PlusCircleOutlined style={{ fontSize: 16 }} />
               </button>
-            )}
-          </div>
-
-          {/* 医院端院区切换器直接嵌入侧边栏顶部 */}
-          {!isCol && portal === "hospital" && orgs.length > 0 && (
-            <div className="px-0.5">
-              <Select
-                aria-label="当前工作医院"
-                size="sm"
-                selectedKey={hospitalId}
-                onSelectionChange={(k) => k && onChangeHospital(String(k))}
-                className="w-full"
-              >
-                {orgs.map((o) => (
-                  <SelectItem key={o.std_org_id} id={o.std_org_id} textValue={o.dept_name}>
-                    <div className="flex w-full items-center justify-between gap-2">
-                      <span className="truncate">{o.dept_name}</span>
-                      <span className="text-caption-1-regular text-text-tertiary">{o.hosp_level}</span>
-                    </div>
-                  </SelectItem>
-                ))}
-              </Select>
-            </div>
+            </Tooltip>
+          ) : (
+            <button
+              type="button"
+              className={`wb-nav-item ${isNewChatActive ? "is-active" : ""}`}
+              style={{ marginBottom: 4 }}
+              onClick={onNewChatTask}
+            >
+              <Flex align="center" gap={9}>
+                <PlusCircleOutlined style={{ fontSize: 15 }} />
+                <span>新建任务</span>
+              </Flex>
+            </button>
           )}
 
-          {/* 侧边栏快捷过滤 */}
-          {!isCol && (
-            <div className="flex items-center gap-2 rounded-full bg-background-tertiary-default px-3 py-1.5">
-              <RiSearchLine className="size-4 shrink-0 text-foreground-icon-secondary" />
-              <input
-                value={navQuery}
-                onChange={(e) => setNavQuery(e.target.value)}
-                placeholder="筛选功能菜单..."
-                className="w-full bg-transparent text-body-2-regular text-text-primary outline-none placeholder:text-text-tertiary"
-              />
-            </div>
-          )}
+          <Flex vertical gap={2}>
+            {navItems.map((item) => {
+              const selected = !isChatView && activeNav === item.key;
+              const hasBadge = typeof item.badge === "number" && item.badge > 0;
 
-          {/* 分组导航 */}
-          <nav className="flex flex-col gap-3.5 px-0.5">
-            {navGroups.map((grp) => {
-              const items = grp.items.filter((it) => !q || it.label.toLowerCase().includes(q));
-              if (items.length === 0) return null;
+              if (collapsed) {
+                return (
+                  <Tooltip
+                    key={item.key}
+                    title={hasBadge ? `${item.label}（${item.badge}）` : item.label}
+                    placement="right"
+                  >
+                    <button
+                      type="button"
+                      className={`wb-nav-item ${selected ? "is-active" : ""}`}
+                      style={{ justifyContent: "center" }}
+                      onClick={() => onSelectNav?.(item.key)}
+                    >
+                      <Badge dot={Boolean(hasBadge && item.urgent)} offset={[2, -2]}>
+                        <span style={{ fontSize: 16, display: "inline-flex" }}>{item.icon}</span>
+                      </Badge>
+                    </button>
+                  </Tooltip>
+                );
+              }
+
               return (
-                <div key={grp.title} className="flex flex-col gap-1">
-                  {!isCol && (
-                    <div className="px-2 pb-0.5 text-caption-1-medium tracking-wide text-text-tertiary">
-                      {grp.title}
-                    </div>
+                <button
+                  key={item.key}
+                  type="button"
+                  className={`wb-nav-item ${selected ? "is-active" : ""}`}
+                  onClick={() => onSelectNav?.(item.key)}
+                >
+                  <Flex align="center" gap={9} style={{ minWidth: 0 }}>
+                    <span style={{ fontSize: 15, display: "inline-flex", color: token.colorTextSecondary }}>
+                      {item.icon}
+                    </span>
+                    <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                      {item.label}
+                    </span>
+                  </Flex>
+
+                  {hasBadge && (
+                    <span
+                      className="tabular-nums"
+                      style={{
+                        fontSize: 11.5,
+                        lineHeight: "18px",
+                        padding: "0 6px",
+                        borderRadius: 999,
+                        fontWeight: item.urgent ? 600 : 500,
+                        color: item.urgent ? token.colorError : token.colorTextSecondary,
+                        background: item.urgent ? token.colorErrorBg : token.colorFillSecondary,
+                        flexShrink: 0,
+                      }}
+                    >
+                      {item.badge}
+                    </span>
                   )}
-                  {items.map((item) => {
-                    const Icon = item.icon;
-                    const selected = activeNav === item.key;
-                    return (
-                      <button
-                        key={item.key}
-                        type="button"
-                        title={isCol ? item.label : undefined}
-                        aria-current={selected ? "page" : undefined}
-                        onClick={() => {
-                          onSelectNav(item.key);
-                          if (isMobile) setMobileOpen(false);
-                        }}
-                        className={cx(
-                          "flex cursor-pointer items-center justify-between overflow-hidden rounded-2lg p-2 text-start transition-colors duration-200",
-                          isCol ? "w-10 justify-center" : "w-full",
-                          selected
-                            ? "bg-linear-to-b from-accent-500 to-accent-600 text-white shadow-nav-selected"
-                            : "text-text-secondary hover:bg-background-secondary-hover hover:text-text-primary"
-                        )}
-                      >
-                        <span className="flex min-w-0 items-center gap-2.5">
-                          <Icon
-                            className={cx("size-5 shrink-0", selected ? "text-white" : "text-foreground-icon-secondary")}
-                            aria-hidden
-                          />
-                          {!isCol && <span className="truncate text-body-medium">{item.label}</span>}
-                        </span>
-                        {!isCol && item.badge !== undefined && item.badge !== null && (
-                          <Counter color={selected ? "primary" : "neutral"}>{item.badge}</Counter>
-                        )}
-                      </button>
-                    );
-                  })}
-                </div>
+                </button>
               );
             })}
-          </nav>
+          </Flex>
 
-          {/* 跨端入口切换 */}
-          <Divider />
-          <div className="flex flex-col gap-1 px-0.5">
-            {!isCol && (
-              <div className="px-2 pb-0.5 text-caption-1-medium tracking-wide text-text-tertiary">
-                工作台入口切换
-              </div>
-            )}
-            <button
-              type="button"
-              title={portal === "commission" ? "医院药师工作台" : "省卫健委监管后台"}
-              onClick={() => {
-                onSwitchPortal(portal === "commission" ? "hospital" : "commission");
-                if (isMobile) setMobileOpen(false);
-              }}
-              className={cx(
-                "flex cursor-pointer items-center gap-2.5 rounded-2lg p-2 text-text-secondary transition-colors hover:bg-background-secondary-hover hover:text-text-primary",
-                isCol ? "w-10 justify-center" : "w-full"
-              )}
-            >
-              {portal === "commission" ? (
-                <RiHospitalLine className="size-5 shrink-0 text-foreground-icon-secondary" />
+          {!collapsed && (
+            <>
+              <div className="wb-nav-section-label">最近</div>
+              {threads.length === 0 ? (
+                <div
+                  style={{
+                    padding: "4px 10px 6px",
+                    fontSize: 12,
+                    color: token.colorTextQuaternary,
+                  }}
+                >
+                  点击「新建任务」或在右侧提问后自动留存会话记录
+                </div>
               ) : (
-                <RiGovernmentLine className="size-5 shrink-0 text-foreground-icon-secondary" />
+                <Conversations
+                  className="wb-conversations"
+                  activeKey={isChatView ? activeThreadId : ""}
+                  items={threads.map((t) => ({
+                    key: t.id,
+                    icon: <MessageOutlined style={{ fontSize: 13, color: token.colorTextTertiary }} />,
+                    label: (
+                      <Flex align="center" justify="space-between" gap={6} style={{ width: "100%", minWidth: 0 }}>
+                        <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                          {t.title}
+                        </span>
+                        <span style={{ fontSize: 11, color: token.colorTextQuaternary, flexShrink: 0 }}>
+                          {t.updatedAt}
+                        </span>
+                      </Flex>
+                    ),
+                  }))}
+                  onActiveChange={(key) => onSelectThread?.(String(key))}
+                  menu={
+                    onDeleteThread
+                      ? (conv) => ({
+                          items: [
+                            {
+                              key: "delete",
+                              label: "移除该会话",
+                              icon: <DeleteOutlined />,
+                              danger: true,
+                              onClick: () => onDeleteThread(conv.key),
+                            },
+                          ],
+                        })
+                      : undefined
+                  }
+                />
               )}
-              {!isCol && (
-                <span className="truncate text-body-medium">
-                  {portal === "commission" ? "切换至医院药师后台" : "进入省卫健委监管后台"}
-                </span>
-              )}
-            </button>
-            <button
-              type="button"
-              title="患者小程序 H5"
-              onClick={() => {
-                onSwitchPortal("miniapp");
-                if (isMobile) setMobileOpen(false);
-              }}
-              className={cx(
-                "flex cursor-pointer items-center gap-2.5 rounded-2lg p-2 text-text-secondary transition-colors hover:bg-background-secondary-hover hover:text-text-primary",
-                isCol ? "w-10 justify-center" : "w-full"
-              )}
-            >
-              <RiSmartphoneLine className="size-5 shrink-0 text-foreground-icon-secondary" />
-              {!isCol && <span className="truncate text-body-medium">患者小程序 H5 演示</span>}
-            </button>
-          </div>
+            </>
+          )}
         </div>
 
-        {/* 侧边栏底部：BoardUI 明暗主题切换 + 合规算力卡 */}
-        <div className="mt-3 flex shrink-0 flex-col gap-2.5 pt-2">
-          {isCol ? <ThemeToggle collapsed /> : <ThemeToggle appearance="sidebar-segmented" />}
+        {/* 3. 底部组织切换入口（点击名称直接切换省卫健委 / 医共体 / 4 家医院 / 小程序） */}
+        <div
+          style={{
+            flexShrink: 0,
+            padding: collapsed ? "10px 8px" : "8px 10px 10px 14px",
+            borderTop: `1px solid ${token.colorBorderSecondary}`,
+          }}
+        >
+          {collapsed ? (
+            <Flex vertical align="center" gap={8}>
+              <Dropdown menu={orgSwitchMenu} placement="topRight" trigger={["click"]}>
+                <Tooltip title={`切换组织（当前：${actorLabel}）`} placement="right">
+                  <Button
+                    type="text"
+                    size="small"
+                    icon={<SwapOutlined />}
+                    aria-label="切换组织"
+                  />
+                </Tooltip>
+              </Dropdown>
+              <Tooltip title={isDark ? "切换浅色模式" : "切换深色模式"} placement="right">
+                <Button
+                  type="text"
+                  size="small"
+                  icon={isDark ? <SunOutlined /> : <MoonOutlined />}
+                  onClick={() => onToggleTheme?.()}
+                />
+              </Tooltip>
+            </Flex>
+          ) : (
+            <Flex align="center" justify="space-between" gap={6}>
+              <Dropdown menu={orgSwitchMenu} placement="topLeft" trigger={["click"]}>
+                <button
+                  type="button"
+                  className="wb-org-trigger"
+                  aria-label="切换组织与工作台"
+                >
+                  <span
+                    style={{
+                      width: 26,
+                      height: 26,
+                      borderRadius: "50%",
+                      background: token.colorFillSecondary,
+                      color: token.colorText,
+                      fontSize: 12,
+                      fontWeight: 600,
+                      display: "inline-flex",
+                      alignItems: "center",
+                      justifyContent: "center",
+                      flexShrink: 0,
+                    }}
+                  >
+                    {portal === "commission" ? "省" : "院"}
+                  </span>
+                  <span
+                    style={{
+                      fontSize: 12.5,
+                      fontWeight: 600,
+                      overflow: "hidden",
+                      textOverflow: "ellipsis",
+                      whiteSpace: "nowrap",
+                      flex: 1,
+                    }}
+                  >
+                    {actorLabel}
+                  </span>
+                  <SwapOutlined style={{ fontSize: 11, color: token.colorTextTertiary, flexShrink: 0 }} />
+                </button>
+              </Dropdown>
 
-          {!isCol && (
-            <div className="rounded-2xl border border-separator-border bg-background-primary-default p-3 shadow-2xs">
-              <div className="flex items-center justify-between gap-2">
-                <span className="inline-flex items-center gap-1.5 text-caption-1-semibold text-status-lime-text">
-                  <RiShieldCheckLine className="size-4 shrink-0" /> 脱敏合规就绪
-                </span>
-                <Chip variant="caption" color="blue">
-                  DSH
-                </Chip>
-              </div>
-              <p className="mt-1.5 text-caption-1-regular leading-relaxed text-text-tertiary">
-                身份证已哈希脱敏 · 37 字段说明书已挂接
-              </p>
-              <div className="mt-1.5 flex items-center gap-1 text-caption-1-regular text-text-secondary">
-                <RiCpuLine className="size-3.5 shrink-0 text-foreground-icon-secondary" />
-                <span className="truncate">{boot?.llm?.model || "deepseek-flash"} · 可切本地算力</span>
-              </div>
-            </div>
+              <Space size={2} style={{ flexShrink: 0 }}>
+                <Tooltip title="打开患者小程序 H5 演示">
+                  <Button
+                    type="text"
+                    size="small"
+                    icon={<MobileOutlined />}
+                    onClick={() => onSwitchPortal?.("miniapp")}
+                    aria-label="患者小程序"
+                  />
+                </Tooltip>
+                <Popconfirm
+                  title="恢复初始演示数据？"
+                  description="将重置本轮新增的缺药登记与审批状态，并刷新 3 份样稿。"
+                  okText="确认复位"
+                  cancelText="取消"
+                  onConfirm={onResetDemo}
+                >
+                  <Tooltip title="复位演示数据">
+                    <Button
+                      type="text"
+                      size="small"
+                      loading={resetting}
+                      icon={<ReloadOutlined />}
+                      aria-label="复位演示"
+                    />
+                  </Tooltip>
+                </Popconfirm>
+              </Space>
+            </Flex>
           )}
         </div>
       </aside>
-    );
-  };
 
-  return (
-    <div className="flex h-screen w-full overflow-hidden bg-background-full">
-      {/* 桌面端固定左侧浮动侧边栏 */}
-      <div className="hidden h-full shrink-0 p-3 lg:block">{renderSidebarBody(false)}</div>
+      {/* 右侧纯白主内容与对话画布 */}
+      <main className="wb-main">
+        {!isNewChatActive && (
+          <header className="wb-topbar">
+            <Flex align="center" gap={10} style={{ minWidth: 0, flex: 1 }}>
+              <Typography.Text
+                strong
+                style={{ fontSize: 15, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
+              >
+                {pageTitle}
+              </Typography.Text>
+            </Flex>
 
-      {/* 移动端侧栏抽屉 */}
-      {mobileOpen && (
-        <div
-          className="fixed inset-0 z-50 flex bg-black/40 p-2 lg:hidden"
-          onClick={() => setMobileOpen(false)}
-        >
-          <div className="h-full" onClick={(e) => e.stopPropagation()}>
-            {renderSidebarBody(true)}
-          </div>
-        </div>
-      )}
+            <Flex align="center" gap={10} style={{ flexShrink: 0 }}>
+              {headerExtra}
 
-      {/* 右侧主业务区 */}
-      <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
-        {/* B 端标准顶栏：面包屑 + 全局月份筛选 + 快捷操作 */}
-        <header className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-separator-border bg-background-full px-4 py-3 sm:px-6">
-          <div className="flex min-w-0 items-center gap-3">
-            <IconButton
-              icon={RiMenuLine}
-              variant="secondary"
-              size="small"
-              aria-label="打开菜单"
-              onClick={() => setMobileOpen(true)}
-              className="lg:hidden"
-            />
-            <div className="min-w-0">
-              <Breadcrumb>
-                {breadcrumbTrail.map((b, idx) => (
-                  <BreadcrumbItem
-                    key={b.label}
-                    icon={b.icon}
-                    current={idx === breadcrumbTrail.length - 1}
-                    onClick={b.onClick}
-                  >
-                    {b.label}
-                  </BreadcrumbItem>
-                ))}
-              </Breadcrumb>
-              <h1 className="mt-0.5 truncate text-title-2-semibold text-text-primary">{pageTitle}</h1>
+              {showMonthFilter && months.length > 0 ? (
+                <Select
+                  size="small"
+                  style={{ width: 112 }}
+                  value={month}
+                  onChange={onChangeMonth}
+                  prefix={<CalendarOutlined />}
+                  options={months.map((m) => ({ value: m, label: m }))}
+                />
+              ) : !isChatView ? (
+                <span
+                  className="tabular-nums"
+                  style={{
+                    fontSize: 12,
+                    color: token.colorTextTertiary,
+                    padding: "2px 8px",
+                    borderRadius: 6,
+                    background: token.colorFillAlter,
+                  }}
+                >
+                  实时快照 · {boot?.snapshot_date || "2026-11-28"}
+                </span>
+              ) : null}
+            </Flex>
+          </header>
+        )}
+
+        {isChatView ? (
+          children
+        ) : (
+          <div ref={stageRef} className="wb-scroll-stage">
+            <div style={{ maxWidth: 1360, width: "100%", margin: "0 auto", padding: "20px 24px 28px" }}>
+              {children}
             </div>
           </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            {headerActions}
-            <Select
-              aria-label="统计月份"
-              size="sm"
-              selectedKey={month}
-              onSelectionChange={(k) => k && onChangeMonth(String(k))}
-              className="w-[126px]"
-            >
-              {(months || ["2026-11", "2026-10", "2026-09"]).map((m) => (
-                <SelectItem key={m} id={m} textValue={`${m.replace("-", "年")}月`}>
-                  <span className="tabular-nums">{m.replace("-", "年")}月</span>
-                </SelectItem>
-              ))}
-            </Select>
-            <Button
-              variant="secondary"
-              size="small"
-              leadingIcon={RiSmartphoneLine}
-              onClick={() => onSwitchPortal("miniapp")}
-            >
-              患者小程序
-            </Button>
-            <Button
-              variant="secondary"
-              size="small"
-              leadingIcon={RiRefreshLine}
-              disabled={resetting}
-              onClick={onResetDemo}
-            >
-              {resetting ? "复位中" : "复位演示"}
-            </Button>
-          </div>
-        </header>
-
-        {/* 主内容滚动区 */}
-        <main className="min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-6">
-          <div className="mx-auto flex w-full max-w-[1440px] flex-col gap-5">{children}</div>
-        </main>
-      </div>
+        )}
+      </main>
     </div>
   );
 }
