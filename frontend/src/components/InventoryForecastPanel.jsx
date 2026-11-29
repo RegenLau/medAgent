@@ -296,9 +296,9 @@ export default function InventoryForecastPanel({
         cursor: "pointer",
         fill: (d) => {
           const isSelected = activeItem && d.id === activeItem.id;
-          if (d.risk_level === "high") return isSelected ? "#BE123C" : isDark ? "#FB7185" : "#E11D48";
+          if (d.risk_level === "high") return isSelected ? "#B91C1C" : isDark ? "#F87171" : "#DC2626";
           if (d.risk_level === "medium") return isSelected ? "#B45309" : isDark ? "#FBBF24" : "#D97706";
-          return isDark ? "#2DD4BF" : "#0D9488";
+          return isDark ? "#6B85FF" : "#4D6BFE";
         },
       },
       axis: {
@@ -363,9 +363,9 @@ export default function InventoryForecastPanel({
       );
     }
 
-    const planColor = isDark ? "#2DD4BF" : "#0D9488";
-    const noActColor = isDark ? "#FB7185" : "#E11D48";
-    const threshColor = isDark ? "#64748B" : "#94A3B8";
+    const planColor = isDark ? "#6B85FF" : "#4D6BFE";
+    const noActColor = isDark ? "#F87171" : "#DC2626";
+    const threshColor = isDark ? "#6B7280" : "#9CA3AF";
 
     return {
       data,
@@ -1012,6 +1012,14 @@ export default function InventoryForecastPanel({
           loading={loading}
           columns={columns}
           dataSource={filteredItems}
+          rowClassName={(row) => (activeItem?.id === row.id ? "ds-table-row-selected" : "ds-table-row-clickable")}
+          onRow={(row) => ({
+            onClick: (e) => {
+              if (!e.target.closest("button, a, .ant-image, .ant-table-row-expand-icon")) {
+                setSelectedItemId(row.id);
+              }
+            },
+          })}
           pagination={{ pageSize: 10, showTotal: (t) => `共 ${t} 条记录`, showSizeChanger: false }}
           scroll={{ x: showOrgCol ? 930 : 800 }}
           expandable={{

@@ -1,42 +1,42 @@
 import { theme } from "antd";
 
 /**
- * 医疗蓝青色系设计系统配置（政务医疗蓝 #1677FF + 临床药学青 #0D9488）：
- * - 画布采用清透冷灰蓝（#F2F6FA），与纯白业务卡片拉开清晰层次；
- * - 正常/达标语义统一使用临床青绿，高危/红线使用克制珊瑚红，支持深浅色无缝切换。
+ * DeepSeek HARNESS 桌面客户端设计系统配置：
+ * - 侧栏采用原生冷中性雾灰（#E8EAED），右侧主工作区采用纯白/极浅白画布（#FFFFFF / #FAFAFB）；
+ * - 品牌主色采用克制的 DeepSeek 钴紫蓝（#4D6BFE），卡片使用细描边与大圆角，去除装饰性色条与渐变。
  */
 export function buildAppTheme(isDark = false) {
   return {
     algorithm: isDark ? theme.darkAlgorithm : theme.defaultAlgorithm,
     token: {
-      colorPrimary: isDark ? "#38BDF8" : "#1677FF",
-      colorInfo: isDark ? "#38BDF8" : "#0284C7",
-      colorSuccess: isDark ? "#2DD4BF" : "#0D9488",
+      colorPrimary: isDark ? "#6B85FF" : "#4D6BFE",
+      colorInfo: isDark ? "#6B85FF" : "#4D6BFE",
+      colorSuccess: isDark ? "#34D399" : "#10B981",
       colorWarning: isDark ? "#FBBF24" : "#D97706",
-      colorError: isDark ? "#FB7185" : "#E11D48",
-      colorTextBase: isDark ? "#F1F5F9" : "#0F172A",
-      colorBgLayout: isDark ? "#0F1623" : "#F2F6FA",
-      colorBgContainer: isDark ? "#172132" : "#FFFFFF",
-      colorBgElevated: isDark ? "#1E2B40" : "#FFFFFF",
-      colorFillAlter: isDark ? "#1B273B" : "#F6F9FC",
-      colorFillSecondary: isDark ? "#24334B" : "#EAF0F6",
-      colorBorder: isDark ? "#2E405B" : "#D5E0EC",
-      colorBorderSecondary: isDark ? "#233248" : "#E3EBF3",
+      colorError: isDark ? "#F87171" : "#DC2626",
+      colorTextBase: isDark ? "#F3F4F6" : "#14161A",
+      colorBgLayout: isDark ? "#131418" : "#FAFAFB",
+      colorBgContainer: isDark ? "#1B1D23" : "#FFFFFF",
+      colorBgElevated: isDark ? "#22252D" : "#FFFFFF",
+      colorFillAlter: isDark ? "#20232B" : "#F6F7F9",
+      colorFillSecondary: isDark ? "#282C36" : "#F0F2F5",
+      colorBorder: isDark ? "#303440" : "#E2E5EA",
+      colorBorderSecondary: isDark ? "#262933" : "#ECEEF2",
       borderRadius: 10,
-      borderRadiusLG: 13,
+      borderRadiusLG: 14,
       borderRadiusSM: 8,
       fontSize: 14,
       fontFamily:
         '-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Segoe UI", Roboto, sans-serif',
       boxShadowTertiary: isDark
-        ? "0 2px 10px rgba(2, 8, 23, 0.42)"
-        : "0 2px 10px rgba(15, 38, 72, 0.04)",
+        ? "0 1px 3px rgba(0, 0, 0, 0.35)"
+        : "0 1px 2px rgba(15, 23, 42, 0.025)",
     },
     components: {
       Layout: {
-        siderBg: isDark ? "#111927" : "#F6F9FD",
-        headerBg: isDark ? "#141D2D" : "#FFFFFF",
-        bodyBg: isDark ? "#0F1623" : "#F2F6FA",
+        siderBg: isDark ? "#181A1F" : "#E8EAED",
+        headerBg: isDark ? "#131418" : "#FFFFFF",
+        bodyBg: isDark ? "#131418" : "#FAFAFB",
       },
       Card: {
         headerFontSize: 14,
@@ -44,19 +44,19 @@ export function buildAppTheme(isDark = false) {
         paddingLG: 18,
       },
       Table: {
-        headerBg: isDark ? "#1B273B" : "#F4F8FC",
-        headerColor: isDark ? "#94A3B8" : "#475569",
-        rowHoverBg: isDark ? "#1F2E46" : "#F0F7FF",
-        borderColor: isDark ? "#223148" : "#E8EFF6",
+        headerBg: isDark ? "#20232B" : "#F8F9FB",
+        headerColor: isDark ? "#9CA3AF" : "#6B7280",
+        rowHoverBg: isDark ? "#232731" : "#F5F7FA",
+        borderColor: isDark ? "#262933" : "#F0F1F4",
         cellPaddingBlockSM: 10,
         cellPaddingInlineSM: 12,
       },
       Descriptions: {
-        labelBg: isDark ? "#1B273B" : "#F5F8FC",
+        labelBg: isDark ? "#20232B" : "#F8F9FB",
       },
       Segmented: {
-        trackBg: isDark ? "#1B273B" : "#E7EEF6",
-        itemSelectedBg: isDark ? "#293B56" : "#FFFFFF",
+        trackBg: isDark ? "#22252E" : "#EFF1F4",
+        itemSelectedBg: isDark ? "#303441" : "#FFFFFF",
       },
       Button: {
         defaultShadow: "none",

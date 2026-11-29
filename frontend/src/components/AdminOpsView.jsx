@@ -680,7 +680,12 @@ export default function AdminOpsView({
               <Card
                 size="small"
                 className="dsh-kpi-card dsh-kpi-card--blue is-clickable"
-                onClick={() => canManageAccounts && setActiveNav("accounts")}
+                onClick={() => {
+                  if (canManageAccounts) {
+                    setActiveNav("access");
+                    setAccessTab("accounts");
+                  }
+                }}
               >
                 <Flex align="flex-start" justify="space-between" gap={10}>
                   <Statistic
@@ -724,8 +729,8 @@ export default function AdminOpsView({
                 className="dsh-kpi-card dsh-kpi-card--cyan is-clickable"
                 onClick={() => {
                   if (canManageAccounts) {
-                    setActiveNav("accounts");
-                    setAccountsTab("orgs");
+                    setActiveNav("access");
+                    setAccessTab("orgs");
                   }
                 }}
               >
@@ -789,11 +794,11 @@ export default function AdminOpsView({
                 <Card
                   size="small"
                   className="dsh-step-card"
-                  style={{ "--step-color": "#1677ff", background: token.colorFillAlter }}
+                  style={{ background: token.colorFillAlter }}
                   styles={{ body: { display: "flex", flexDirection: "column", justifyContent: "space-between", height: "100%", gap: 12 } }}
                 >
                   <div>
-                    <Tag color="blue" style={{ marginBottom: 8 }}>步骤 1 · 权限隔离</Tag>
+                    <Tag variant="filled" style={{ marginBottom: 8 }}>步骤 1 · 权限隔离</Tag>
                     <div style={{ fontWeight: 600, marginBottom: 4 }}>模拟只读账号进入医院端</div>
                     <Text type="secondary" style={{ fontSize: 12.5 }}>
                       以「院内只读观察员」登录鹤峰中心医院，验证缺药审批和智能体问数被自动拦截并写入审计日志。
@@ -816,11 +821,11 @@ export default function AdminOpsView({
                 <Card
                   size="small"
                   className="dsh-step-card"
-                  style={{ "--step-color": "#0d9488", background: token.colorFillAlter }}
+                  style={{ background: token.colorFillAlter }}
                   styles={{ body: { display: "flex", flexDirection: "column", justifyContent: "space-between", height: "100%", gap: 12 } }}
                 >
                   <div>
-                    <Tag color="cyan" style={{ marginBottom: 8 }}>步骤 2 · 技能热更新</Tag>
+                    <Tag variant="filled" style={{ marginBottom: 8 }}>步骤 2 · 技能热更新</Tag>
                     <div style={{ fontWeight: 600, marginBottom: 4 }}>启停或新建药事智能体技能</div>
                     <Text type="secondary" style={{ fontSize: 12.5 }}>
                       关闭某个技能、限制适用端或新建自定义技能，切回省级/医院对话栏即可看到技能菜单同步变化。
@@ -843,11 +848,11 @@ export default function AdminOpsView({
                 <Card
                   size="small"
                   className="dsh-step-card"
-                  style={{ "--step-color": "#d97706", background: token.colorFillAlter }}
+                  style={{ background: token.colorFillAlter }}
                   styles={{ body: { display: "flex", flexDirection: "column", justifyContent: "space-between", height: "100%", gap: 12 } }}
                 >
                   <div>
-                    <Tag color="orange" style={{ marginBottom: 8 }}>步骤 3 · 合规审计</Tag>
+                    <Tag variant="filled" style={{ marginBottom: 8 }}>步骤 3 · 合规审计</Tag>
                     <div style={{ fontWeight: 600, marginBottom: 4 }}>核查操作与拦截留痕</div>
                     <Text type="secondary" style={{ fontSize: 12.5 }}>
                       所有账号变更、技能发布、缺药审批、越权拦截与智能体工具调用轨迹均实时落库留存。

@@ -319,7 +319,7 @@ export default function TransferDispatchPanel({
         <Col xs={12} lg={6}>
           <Card
             size="small"
-            className={`dsh-kpi-card dsh-kpi-card--blue is-clickable ${view === "priority" && subFilter === "cross_alliance" ? "is-selected" : ""}`}
+            className={`dsh-kpi-card dsh-kpi-card--blue is-clickable ${(view === "priority" || view === "all") && subFilter === "cross_alliance" ? "is-selected" : ""}`}
             onClick={() => toggleStatFilter("priority", "cross_alliance")}
           >
             <Flex align="flex-start" justify="space-between" gap={10}>
@@ -336,7 +336,7 @@ export default function TransferDispatchPanel({
         <Col xs={12} lg={6}>
           <Card
             size="small"
-            className={`dsh-kpi-card dsh-kpi-card--amber is-clickable ${view === "priority" && subFilter === "cold_near" ? "is-selected" : ""}`}
+            className={`dsh-kpi-card dsh-kpi-card--amber is-clickable ${(view === "priority" || view === "all") && (subFilter === "cold_near" || subFilter === "cold_chain" || subFilter === "near_expiry") ? "is-selected" : ""}`}
             onClick={() => toggleStatFilter("priority", "cold_near")}
           >
             <Flex align="flex-start" justify="space-between" gap={10}>
@@ -355,7 +355,11 @@ export default function TransferDispatchPanel({
             size="small"
             className={`dsh-kpi-card ${blockedRedlineCount > 0 ? "dsh-kpi-card--danger" : "dsh-kpi-card--cyan"} is-clickable ${view === "alternatives" ? "is-selected" : ""}`}
             onClick={() => {
-              setView("alternatives");
+              if (view === "alternatives") {
+                setView("priority");
+              } else {
+                setView("alternatives");
+              }
               setSubFilter("all");
             }}
           >
@@ -375,7 +379,11 @@ export default function TransferDispatchPanel({
             size="small"
             className={`dsh-kpi-card dsh-kpi-card--teal is-clickable ${view === "dispatches" ? "is-selected" : ""}`}
             onClick={() => {
-              setView("dispatches");
+              if (view === "dispatches") {
+                setView("priority");
+              } else {
+                setView("dispatches");
+              }
               setSubFilter("all");
             }}
           >
@@ -452,24 +460,27 @@ export default function TransferDispatchPanel({
           {l1SubFilterOptions.map((opt) => {
             const active = subFilter === opt.value;
             return (
-              <Tag.CheckableTag
+              <button
                 key={opt.value}
-                checked={active}
-                onChange={() => setSubFilter(opt.value)}
-                style={{
-                  borderRadius: 999,
-                  paddingInline: 10,
-                  border: `1px solid ${active ? token.colorPrimary : token.colorBorderSecondary}`,
-                }}
+                type="button"
+                aria-pressed={active}
+                className={`ds-sub-pill tabular-nums ${active ? "is-active" : ""}`}
+                onClick={() => setSubFilter(active && opt.value !== "all" ? "all" : opt.value)}
               >
                 {opt.label}
-              </Tag.CheckableTag>
+              </button>
             );
           })}
           {subFilter === "cold_near" && (
-            <Tag color="processing" closable onClose={() => setSubFilter("all")} style={{ borderRadius: 999 }}>
-              冷链或临期 ({coldOrNearCount})
-            </Tag>
+            <button
+              type="button"
+              aria-pressed="true"
+              className="ds-sub-pill tabular-nums is-active"
+              onClick={() => setSubFilter("all")}
+            >
+              <span>冷链或临期 ({coldOrNearCount})</span>
+              <CloseOutlined style={{ fontSize: 10 }} />
+            </button>
           )}
         </Space>
       )}
@@ -489,9 +500,15 @@ export default function TransferDispatchPanel({
                   ? firstDdi.drug_a_common
                   : firstDdi.drug_b_common
                 : "";
+              const isInspecting = drawerItem?.kind === "L1" && drawerItem?.data?.match_id === m.match_id;
               return (
                 <Col xs={24} xl={12} key={m.match_id}>
-                  <Card size="small" style={{ height: "100%" }} styles={{ body: { display: "flex", flexDirection: "column", height: "100%" } }}>
+                  <Card
+                    size="small"
+                    className={isInspecting ? "dsh-item-card-selected" : undefined}
+                    style={{ height: "100%" }}
+                    styles={{ body: { display: "flex", flexDirection: "column", height: "100%" } }}
+                  >
                     <Flex align="flex-start" justify="space-between" gap={10}>
                       <Flex align="flex-start" gap={10} style={{ minWidth: 0 }}>
                         <DrugThumb src={m.image_url} alt={m.common_name} size={44} token={token} />

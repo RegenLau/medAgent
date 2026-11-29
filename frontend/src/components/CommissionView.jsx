@@ -257,9 +257,9 @@ export default function CommissionView({
         shortageCount: short.find((s) => s.month === p.month)?.registered ?? 0,
       });
     }
-    const pedColor = isDark ? "#38BDF8" : "#1677FF";
-    const otherColor = isDark ? "#115E59" : "#5EEAD4";
-    const lineColor = isDark ? "#FB7185" : "#E11D48";
+    const pedColor = isDark ? "#6B85FF" : "#4D6BFE";
+    const otherColor = isDark ? "#2F3966" : "#C7D2FE";
+    const lineColor = isDark ? "#F87171" : "#DC2626";
 
     return {
       xField: "month",
@@ -384,11 +384,11 @@ export default function CommissionView({
         fill: (d) =>
           d.isTop
             ? isDark
-              ? "#2DD4BF"
-              : "#0D9488"
+              ? "#6B85FF"
+              : "#4D6BFE"
             : isDark
-            ? "#0284C7"
-            : "#3B82F6",
+            ? "#3D4E9E"
+            : "#8EA4FE",
       },
       axis: {
         x: {
@@ -1127,7 +1127,9 @@ export default function CommissionView({
                 </Flex>
                 <Flex justify="space-between" style={{ marginTop: 8, fontSize: 12, color: token.colorTextTertiary }}>
                   <span>零库存 {inv?.snapshot_available ? inv.zero_stock_count : "—"} 条</span>
-                  <span style={{ fontWeight: 500, color: token.colorError }}>智能库管 →</span>
+                  <span style={{ fontWeight: 500, color: (inv?.high_risk_count ?? 0) > 0 ? token.colorError : token.colorTextSecondary }}>
+                    智能库管 →
+                  </span>
                 </Flex>
               </Card>
             </Col>
@@ -1151,7 +1153,7 @@ export default function CommissionView({
                 </Flex>
                 <Flex justify="space-between" style={{ marginTop: 8, fontSize: 12, color: token.colorTextTertiary }}>
                   <span>冷链风险 {inv?.snapshot_available ? inv.cold_chain_alert_count : "—"} 条</span>
-                  <span style={{ fontWeight: 500, color: token.colorWarning }}>冷链/临期把关 →</span>
+                  <span style={{ fontWeight: 500, color: token.colorTextSecondary }}>冷链/临期把关 →</span>
                 </Flex>
               </Card>
             </Col>
@@ -1175,7 +1177,7 @@ export default function CommissionView({
                 </Flex>
                 <Flex justify="space-between" style={{ marginTop: 8, fontSize: 12, color: token.colorTextTertiary }}>
                   <span>在途调拨 {matching?.active_dispatches?.length ?? 0} 单</span>
-                  <span style={{ fontWeight: 500, color: token.colorSuccess }}>进入跨院调剂 →</span>
+                  <span style={{ fontWeight: 500, color: token.colorPrimary }}>进入跨院调剂 →</span>
                 </Flex>
               </Card>
             </Col>

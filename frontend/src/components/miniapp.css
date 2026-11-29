@@ -453,7 +453,7 @@
   transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease, transform 0.12s ease;
 }
 
-.ma-age-chip:hover {
+.ma-age-chip:not(.is-active):hover {
   border-color: #c8cbfa;
   color: #4f46e5;
 }
@@ -462,7 +462,8 @@
   transform: scale(0.95);
 }
 
-.ma-age-chip.is-active {
+.ma-age-chip.is-active,
+.ma-age-chip.is-active:hover {
   border-color: #5a52f7;
   background: #efeefe;
   color: #544bf5;
@@ -1130,12 +1131,13 @@
   transition: background-color 0.15s ease, border-color 0.15s ease;
 }
 
-.ma-org-option:hover {
+.ma-org-option:not(.is-selected):hover {
   border-color: #c5c6f8;
   background: #f5f5ff;
 }
 
-.ma-org-option.is-selected {
+.ma-org-option.is-selected,
+.ma-org-option.is-selected:hover {
   border-color: #5a52f7;
   background: #f1f1ff;
 }

@@ -24,7 +24,6 @@ import {
   MoonOutlined,
   PlusCircleOutlined,
   ReloadOutlined,
-  SafetyCertificateOutlined,
   SearchOutlined,
   SunOutlined,
   SwapOutlined,
@@ -32,10 +31,10 @@ import {
 import { Conversations } from "@ant-design/x";
 
 /**
- * WorkBuddy 客户端风格双栏后台外壳（Ant Design X 极简中性色体系）：
- * - 左侧顶部单行（52px，与右侧顶栏齐平）：智能体图标 + 工作台标题 + 搜索/深浅色/收起图标；
+ * 双栏工作台外壳（保留原有布局结构，配合极简中性配色）：
+ * - 左侧顶部单行（52px，与右侧顶栏齐平）：工作台标题 + 搜索/深浅色/收起图标；
  * - 左侧中部：「新建任务」对话入口 + 业务模块入口 + 「最近」会话列表（Conversations）；
- * - 左侧底部：点击组织/岗位名称可一键切换省卫健委、医共体、4 家医院及患者小程序。
+ * - 左侧底部：组织/岗位切换卡 + 患者小程序与演示复位快捷按钮。
  */
 export default function AdminLayout({
   portal,
@@ -82,7 +81,6 @@ export default function AdminLayout({
     window.scrollTo(0, 0);
   }, [activeNav, activeScopeKey, portal, activeThreadId, scrollResetKey]);
 
-  // 底部组织切换菜单：整合省卫健委监管、医共体、4 家医院药师端与患者小程序
   const orgSwitchMenu = useMemo(() => {
     const ygts = [];
     const seen = new Set();
@@ -171,7 +169,7 @@ export default function AdminLayout({
     <div className={`wb-shell ${isDark ? "wb-dark" : ""}`} data-portal={portal}>
       {/* 左侧操作与对话一体侧栏 */}
       <aside className="wb-sidebar" style={{ width: collapsed ? 64 : 264 }}>
-        {/* 1. 顶部单行栏（高 52px，工作台标题与右侧搜索/主题/收起图标严格水平对齐） */}
+        {/* 1. 顶部单行栏（高 52px，工作台标题与右侧搜索/主题/收起图标水平对齐） */}
         <Flex
           align="center"
           justify={collapsed ? "center" : "space-between"}
@@ -230,27 +228,28 @@ export default function AdminLayout({
 
         {/* 2. 中部可滚动操作区：新建任务 + 业务模块入口 + 最近对话（Conversations） */}
         <div className="wb-sidebar-scroll">
-          {!hideChatSidebar && (collapsed ? (
-            <Tooltip title="新建对话任务" placement="right">
+          {!hideChatSidebar &&
+            (collapsed ? (
+              <Tooltip title="新建对话任务" placement="right">
+                <button
+                  type="button"
+                  className={`wb-new-task-btn ${isNewChatActive ? "is-active" : ""}`}
+                  style={{ justifyContent: "center", padding: 0 }}
+                  onClick={onNewChatTask}
+                >
+                  <PlusCircleOutlined style={{ fontSize: 16 }} />
+                </button>
+              </Tooltip>
+            ) : (
               <button
                 type="button"
                 className={`wb-new-task-btn ${isNewChatActive ? "is-active" : ""}`}
-                style={{ justifyContent: "center", padding: 0 }}
                 onClick={onNewChatTask}
               >
-                <PlusCircleOutlined style={{ fontSize: 16 }} />
+                <PlusCircleOutlined style={{ fontSize: 15 }} />
+                <span>新建任务</span>
               </button>
-            </Tooltip>
-          ) : (
-            <button
-              type="button"
-              className={`wb-new-task-btn ${isNewChatActive ? "is-active" : ""}`}
-              onClick={onNewChatTask}
-            >
-              <PlusCircleOutlined style={{ fontSize: 15 }} />
-              <span>新建任务</span>
-            </button>
-          ))}
+            ))}
 
           <Flex vertical gap={2}>
             {navItems.map((item) => {
@@ -271,7 +270,9 @@ export default function AdminLayout({
                       onClick={() => onSelectNav?.(item.key)}
                     >
                       <Badge dot={Boolean(hasBadge && item.urgent)} offset={[2, -2]}>
-                        <span className="wb-nav-icon" style={{ fontSize: 16 }}>{item.icon}</span>
+                        <span className="wb-nav-icon" style={{ fontSize: 16 }}>
+                          {item.icon}
+                        </span>
                       </Badge>
                     </button>
                   </Tooltip>
@@ -302,7 +303,11 @@ export default function AdminLayout({
                         borderRadius: 999,
                         fontWeight: item.urgent ? 600 : 500,
                         color: item.urgent ? token.colorError : token.colorTextSecondary,
-                        background: item.urgent ? token.colorErrorBg : token.colorFillSecondary,
+                        background: item.urgent
+                          ? token.colorErrorBg
+                          : isDark
+                            ? "rgba(255, 255, 255, 0.09)"
+                            : "rgba(15, 23, 42, 0.065)",
                         flexShrink: 0,
                       }}
                     >
@@ -372,7 +377,9 @@ export default function AdminLayout({
           style={{
             flexShrink: 0,
             padding: collapsed ? "10px 8px" : "9px 10px 11px",
-            borderTop: `1px solid ${token.colorBorderSecondary}`,
+            borderTop: isDark
+              ? "1px solid rgba(255, 255, 255, 0.065)"
+              : "1px solid rgba(15, 23, 42, 0.065)",
           }}
         >
           {collapsed ? (
@@ -450,24 +457,24 @@ export default function AdminLayout({
                 </Tooltip>
                 {((portal === "commission" && activeScopeKey === "hubei") || portal === "admin") &&
                   (boot?.actor?.permissions || []).includes("manage_accounts") && (
-                  <Popconfirm
-                    title="恢复初始演示数据？"
-                    description="将清空本轮登记、审批、会话、报告及运营自定义配置。已导出的 Word 保留在本机报告目录。"
-                    okText="确认复位"
-                    cancelText="取消"
-                    onConfirm={onResetDemo}
-                  >
-                    <Tooltip title="复位演示数据">
-                      <Button
-                        type="text"
-                        size="small"
-                        loading={resetting}
-                        icon={<ReloadOutlined />}
-                        aria-label="复位演示"
-                      />
-                    </Tooltip>
-                  </Popconfirm>
-                )}
+                    <Popconfirm
+                      title="恢复初始演示数据？"
+                      description="将清空本轮登记、审批、会话、报告及运营自定义配置。已导出的 Word 保留在本机报告目录。"
+                      okText="确认复位"
+                      cancelText="取消"
+                      onConfirm={onResetDemo}
+                    >
+                      <Tooltip title="复位演示数据">
+                        <Button
+                          type="text"
+                          size="small"
+                          loading={resetting}
+                          icon={<ReloadOutlined />}
+                          aria-label="复位演示"
+                        />
+                      </Tooltip>
+                    </Popconfirm>
+                  )}
               </Space>
             </Flex>
           )}

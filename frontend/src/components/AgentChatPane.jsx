@@ -991,20 +991,24 @@ export default function AgentChatPane({
                         <span>技能</span>
                       </button>
                     </Dropdown>
-                    <Sender.Switch
-                      value={showCitations}
-                      onChange={setShowCitations}
-                      icon={<FileTextOutlined />}
+                    <button
+                      type="button"
+                      aria-pressed={showCitations}
+                      className={`wb-composer-skill-btn ${showCitations ? "is-active" : ""}`}
+                      onClick={() => setShowCitations((v) => !v)}
                     >
-                      说明书溯源
-                    </Sender.Switch>
+                      <FileTextOutlined style={{ fontSize: 13.5 }} />
+                      <span>说明书溯源</span>
+                    </button>
                   </Space>
                   <Space size={10} align="center">
                     <Text type="secondary" style={{ fontSize: 12 }}>
                       {modelName}
                     </Text>
                     {senderBusy ? (
-                      <Button size="small" onClick={onCancelRun}>{running ? "停止等待" : "显示全文"}</Button>
+                      <Button size="small" onClick={onCancelRun}>
+                        {running ? "停止等待" : "显示全文"}
+                      </Button>
                     ) : (
                       <SendButton type="primary" shape="circle" disabled={!canSubmit} />
                     )}
@@ -1031,11 +1035,11 @@ export default function AgentChatPane({
               }}
               trigger={["click"]}
             >
-              <span style={{ cursor: "pointer", display: "inline-flex", alignItems: "center", gap: 5 }}>
+              <button type="button" className="wb-meta-dropdown-btn">
                 <FolderOpenOutlined />
                 <span>{currentScopeLabel}</span>
                 <span style={{ fontSize: 10, opacity: 0.65 }}>▾</span>
-              </span>
+              </button>
             </Dropdown>
           )}
 
@@ -1052,18 +1056,20 @@ export default function AgentChatPane({
               }}
               trigger={["click"]}
             >
-              <span style={{ cursor: "pointer", display: "inline-flex", alignItems: "center", gap: 5 }}>
+              <button type="button" className="wb-meta-dropdown-btn tabular-nums">
                 <CalendarOutlined />
-                <span className="tabular-nums">{month}</span>
+                <span>{month}</span>
                 <span style={{ fontSize: 10, opacity: 0.65 }}>▾</span>
-              </span>
+              </button>
             </Dropdown>
           )}
         </Space>
 
         <Space size={6} style={{ fontSize: 11.5, color: token.colorTextTertiary }}>
           <SafetyCertificateOutlined style={{ color: keyConfigured ? token.colorSuccess : token.colorWarning }} />
-          <span>{keyConfigured ? "只读药学沙箱 · 身份证已脱敏" : "未配置模型密钥（可在运营后台或 .env 填写）"}</span>
+          <span>
+            {keyConfigured ? "只读药学沙箱 · 身份证已脱敏" : "未配置模型密钥（可在运营后台或 .env 填写）"}
+          </span>
         </Space>
       </div>
     </div>
@@ -1338,7 +1344,7 @@ export default function AgentChatPane({
               style: { maxWidth: 820, marginInline: "auto", width: "100%" },
               styles: {
                 content: {
-                  background: isDark ? "#222E42" : "#F1F5F9",
+                  background: isDark ? "#252832" : "#F3F4F6",
                   color: token.colorText,
                   borderRadius: 16,
                   padding: "10px 15px",

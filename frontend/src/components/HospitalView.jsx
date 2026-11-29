@@ -1320,13 +1320,13 @@ export default function HospitalView({
                                   key={cand.std_drug_id}
                                   style={{
                                     padding: "9px 11px",
-                                    borderRadius: 9,
+                                    borderRadius: 10,
                                     background: picked
                                       ? isDark
-                                        ? "rgba(45, 212, 191, 0.1)"
-                                        : "rgba(13, 148, 136, 0.06)"
+                                        ? "rgba(107, 133, 255, 0.12)"
+                                        : "#EEF2FF"
                                       : token.colorFillAlter,
-                                    border: `1px solid ${picked ? token.colorSuccess : token.colorBorderSecondary}`,
+                                    border: `1px solid ${picked ? token.colorPrimary : token.colorBorderSecondary}`,
                                     transition: "border-color 0.15s ease, background-color 0.15s ease",
                                   }}
                                 >

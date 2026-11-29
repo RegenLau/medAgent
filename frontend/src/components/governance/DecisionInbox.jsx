@@ -98,23 +98,17 @@ export default function DecisionInbox({
             const isLive = item.id.startsWith("PR-LIVE-");
             const isBusy = busyId === item.id;
 
-            const activeBorder = isSelected
-              ? `1.5px solid var(--wb-accent)`
-              : `1px solid ${token.colorBorderSecondary}`;
-            const selectedTint = isDark ? "rgba(45, 212, 191, 0.08)" : "rgba(13, 148, 136, 0.045)";
-
             if (isResolved && !isDoneOpen) {
               return (
                 <div
                   key={item.id}
                   onClick={() => onSelect?.(item)}
-                  className="gov-decision-row"
+                  className={`gov-decision-row ${isSelected ? "is-selected" : ""}`}
                   style={{
                     cursor: "pointer",
                     borderRadius: 10,
                     padding: "9px 12px",
-                    background: isSelected ? selectedTint : token.colorFillAlter,
-                    border: activeBorder,
+                    background: isSelected ? token.colorBgContainer : token.colorFillAlter,
                   }}
                 >
                   <Flex align="center" justify="space-between" gap={8}>
@@ -155,14 +149,12 @@ export default function DecisionInbox({
               <div
                 key={item.id}
                 onClick={() => onSelect?.(item)}
-                className="gov-decision-row"
+                className={`gov-decision-row ${isSelected ? "is-selected" : ""}`}
                 style={{
                   cursor: "pointer",
-                  borderRadius: 11,
+                  borderRadius: 12,
                   padding: "11px 13px",
-                  background: isSelected ? selectedTint : token.colorBgContainer,
-                  border: activeBorder,
-                  boxShadow: isSelected ? "0 3px 10px rgba(13, 148, 136, 0.08)" : "none",
+                  background: token.colorBgContainer,
                 }}
               >
                 <Flex align="flex-start" justify="space-between" gap={8}>

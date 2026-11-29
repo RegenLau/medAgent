@@ -65,24 +65,22 @@ export default function ApprovalCard({
   }
 
   const isHigh = riskLevel === "high";
-  const accentColor = blocked || isHigh ? token.colorError : token.colorSuccess;
 
   return (
     <Card
       size="small"
       className="dsh-approval-card"
-      style={{ "--approval-accent": accentColor }}
       title={
         <Flex align="center" justify="space-between" wrap="wrap" gap={8}>
           <span style={{ fontSize: 13.5, fontWeight: 600 }}>{title}</span>
           <span
             style={{
               fontSize: 11.5,
-              fontWeight: 600,
-              padding: "1px 9px",
+              fontWeight: 500,
+              padding: "1px 8px",
               borderRadius: 999,
-              background: isHigh ? token.colorErrorBg : token.colorSuccessBg,
-              color: isHigh ? token.colorError : token.colorSuccess,
+              background: isHigh ? token.colorErrorBg : token.colorFillSecondary,
+              color: isHigh ? token.colorError : token.colorTextSecondary,
             }}
           >
             {riskLabel}
