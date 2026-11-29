@@ -30,7 +30,7 @@ ALL_PERMISSIONS: tuple[dict[str, str], ...] = (
         "key": "view_overview",
         "label": "查看供需全景与库存",
         "group": "业务查看",
-        "description": "查看权限范围内的供需全景、缺药明细、库存效期与 37 字段说明书。",
+        "description": "查看权限范围内的供需全景、缺药明细、库存效期与药品说明书。",
     },
     {
         "key": "approve_shortage",
@@ -92,9 +92,9 @@ MCP_TOOL_CATALOG: tuple[dict[str, str], ...] = (
     },
     {
         "id": "lookup_drug_monograph",
-        "label": "检索 37 字段说明书与 DDI",
+        "label": "检索说明书与 DDI",
         "access": "只读 · 药学知识库",
-        "description": "检索 37 字段结构化说明书、DDI 相互作用与临床替代安全红线。",
+        "description": "检索结构化说明书、DDI 相互作用与临床替代安全红线。",
     },
     {
         "id": "get_locked_monthly_facts",
@@ -275,7 +275,7 @@ BUILTIN_SKILLS_META: tuple[dict[str, Any], ...] = (
         "skill_id": "adhoc-topic-report",
         "name": "领导专题问数",
         "category": "chat",
-        "description": "自主组合调用只读药学工具查库、查 37 字段说明书与预测撮合，输出带出处的研判结论。",
+        "description": "自主组合调用只读药学工具查库、查药品说明书与预测撮合，输出带出处的研判结论。",
         "prompt_template": "分析 11 月试点医共体儿科呼吸道与退热用药的缺药、处方消耗趋势，以及可跨院调剂的余量情况。",
         "allowed_portals": ["commission", "hospital"],
         "allowed_tools": [
@@ -292,8 +292,8 @@ BUILTIN_SKILLS_META: tuple[dict[str, Any], ...] = (
         "skill_id": "shortage-substitution",
         "name": "缺药替代安全核查",
         "category": "chat",
-        "description": "结合库存、37 字段说明书与 DDI 库输出带合规红线的临床备选参考卡。",
-        "prompt_template": "鹤峰中心医院布洛芬混悬液告急、隽水镇社区卫生服务中心二甲双胍0.5g零库存，请结合37字段说明书和DDI库给出带合规红线的临床备选参考。",
+        "description": "结合库存、药品说明书与 DDI 库输出带合规红线的临床备选参考卡。",
+        "prompt_template": "鹤峰中心医院布洛芬混悬液告急、隽水镇社区卫生服务中心二甲双胍0.5g零库存，请结合药品说明书和DDI库给出带合规红线的临床备选参考。",
         "allowed_portals": ["commission", "hospital"],
         "allowed_tools": [
             "lookup_drug_monograph",
@@ -533,19 +533,27 @@ def seed_ops_data(conn, *, force_reset: bool = False) -> None:
                 ),
             )
     else:
-        sub_meta = next((s for s in BUILTIN_SKILLS_META if s["skill_id"] == "shortage-substitution"), None)
-        if sub_meta:
-            md_body = _read_builtin_skill_md(sub_meta["skill_id"], sub_meta["description"])
+        for sk in BUILTIN_SKILLS_META:
+            md_body = _read_builtin_skill_md(sk["skill_id"], sk["description"])
             conn.execute(
                 """
                 UPDATE ops_skills
-                SET description = ?, instruction_md = ?
-                WHERE skill_id = 'shortage-substitution'
+                SET description = ?, prompt_template = ?, instruction_md = ?
+                WHERE skill_id = ?
                   AND is_builtin = 1
                   AND updated_by = '系统预置'
-                  AND (description LIKE '%院内制剂%' OR instruction_md LIKE '%院内制剂%')
+                  AND (
+                    description LIKE '%院内制剂%'
+                    OR instruction_md LIKE '%院内制剂%'
+                    OR description LIKE '%37 字段%'
+                    OR description LIKE '%37字段%'
+                    OR prompt_template LIKE '%37 字段%'
+                    OR prompt_template LIKE '%37字段%'
+                    OR instruction_md LIKE '%37 字段%'
+                    OR instruction_md LIKE '%37字段%'
+                  )
                 """,
-                (sub_meta["description"], md_body),
+                (sk["description"], sk["prompt_template"], md_body, sk["skill_id"]),
             )
 
     if conn.execute("SELECT COUNT(*) FROM ops_runtime_config").fetchone()[0] == 0:

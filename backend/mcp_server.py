@@ -46,7 +46,7 @@ TOOL_LABELS = {
     "query_supply_shortage": "查询患者缺药登记与处置台账",
     "query_inventory_forecast": "测算库存效期、14天需求与余缺撮合",
     "query_prescription_demand": "汇总脱敏门急诊处方消耗与人群需求",
-    "lookup_drug_monograph": "检索 AI 数智人药师 37 字段说明书与 DDI",
+    "lookup_drug_monograph": "检索 AI 数智人药师说明书与 DDI",
 }
 
 server = FastMCP("pharmacy")
@@ -213,7 +213,7 @@ def lookup_drug_monograph(
     std_drug_id: str = "",
     check_substitution_for_org: str = "",
 ) -> dict[str, Any]:
-    """检索 AI 数智人药师完整 37 字段说明书、DDI 用药相互作用，以及面向缺药医院的带合规红线临床备选参考卡。"""
+    """检索 AI 数智人药师完整说明书、DDI 用药相互作用，以及面向缺药医院的带合规红线临床备选参考卡。"""
     target_id = std_drug_id.strip()
     if not target_id and keyword.strip():
         hits = list_drugs(query=keyword.strip())
@@ -269,7 +269,7 @@ def lookup_drug_monograph(
     _record_trace(
         "lookup_drug_monograph",
         {"keyword": keyword, "std_drug_id": target_id, "org": org_for_check},
-        f"检索《{detail['master']['common_name']}》完整 {detail['fields_count']} 字段说明书（修订 {detail['master']['amend_date']}，DDI {len(detail['ddi_rules'])} 条）",
+        f"检索《{detail['master']['common_name']}》完整说明书（修订 {detail['master']['amend_date']}，DDI {len(detail['ddi_rules'])} 条）",
         res,
     )
     return res

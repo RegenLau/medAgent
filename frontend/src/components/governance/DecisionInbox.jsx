@@ -277,7 +277,7 @@ export default function DecisionInbox({
                         onOpenMonograph?.(item.std_drug_id);
                       }}
                     >
-                      37字段说明书
+                      查看完整说明书
                     </Button>
 
                     {item.status === "处理中" && Boolean(item.pharmacist_reviewed) && onQuickResolve && (

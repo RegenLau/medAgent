@@ -202,14 +202,14 @@ export default function TransferDispatchPanel({
     let prompt = "";
     if (entry.kind === "L1") {
       const m = entry.data;
-      prompt = `请结合 37 字段说明书与 DDI 库，评估「${m.donor_org} → ${m.receiver_org}」跨院调剂 ${m.common_name}（${m.spec}，建议 ${m.suggested_transfer_qty}${m.pkg_unit}，批号 ${m.donor_batch_no}，剩 ${m.donor_expiry_days} 天）：核对冷链/储运条件、效期消化安全性、联用风险，并生成一份给医护的把关要点与给患者的通俗用药交代。`;
+      prompt = `请结合药品说明书与 DDI 库，评估「${m.donor_org} → ${m.receiver_org}」跨院调剂 ${m.common_name}（${m.spec}，建议 ${m.suggested_transfer_qty}${m.pkg_unit}，批号 ${m.donor_batch_no}，剩 ${m.donor_expiry_days} 天）：核对冷链/储运条件、效期消化安全性、联用风险，并生成一份给医护的把关要点与给患者的通俗用药交代。`;
     } else if (entry.kind === "L2") {
       const a = entry.data;
-      prompt = `针对 ${a.receiver_org} 紧缺「${a.target_common_name}（${a.target_spec}，${a.target_release_type}）」而 ${a.donor_org} 有余量「${a.candidate_common_name}（${a.candidate_spec}，${a.candidate_release_type}）」，请依据 37 字段说明书与 DDI 库给出是否可改方调剂的药学评估、剂量换算规则、红线警示及患者用药交代。`;
+      prompt = `针对 ${a.receiver_org} 紧缺「${a.target_common_name}（${a.target_spec}，${a.target_release_type}）」而 ${a.donor_org} 有余量「${a.candidate_common_name}（${a.candidate_spec}，${a.candidate_release_type}）」，请依据药品说明书与 DDI 库给出是否可改方调剂的药学评估、剂量换算规则、红线警示及患者用药交代。`;
     } else {
       const b = entry.data;
       const hosps = (b.affected_hospitals || []).map((h) => h.dept_name).join("、");
-      prompt = `当前 ${hosps} 紧缺「${b.target_common_name}（${b.target_spec}）」，请结合 37 字段说明书与 DDI 库，评估以「${b.candidate_common_name}（${b.candidate_spec}）」作为临床备选的适用边界、禁忌与联用红线，并输出医师评估要点与患者用药交代。`;
+      prompt = `当前 ${hosps} 紧缺「${b.target_common_name}（${b.target_spec}）」，请结合药品说明书与 DDI 库，评估以「${b.candidate_common_name}（${b.candidate_spec}）」作为临床备选的适用边界、禁忌与联用红线，并输出医师评估要点与患者用药交代。`;
     }
     setDrawerItem(null);
     onAskAgent?.(prompt, ["shortage-substitution", "restock-dispatch"]);
@@ -936,7 +936,7 @@ export default function TransferDispatchPanel({
                   onOpenMonograph?.(drugId);
                 }}
               >
-                查看完整 37 字段说明书
+                查看完整说明书
               </Button>
               <Button
                 type="primary"
@@ -1060,7 +1060,7 @@ export default function TransferDispatchPanel({
                 </Space>
                 <Divider style={{ margin: "10px 0" }} />
                 <Text type="secondary" style={{ fontSize: 12 }}>
-                  依据：{pack.monograph_source || "AI 数智人药师 37 字段说明书与 DDI 知识库"}。
+                  依据：{pack.monograph_source || "AI 数智人药师说明书与 DDI 知识库"}。
                 </Text>
               </Card>
 
@@ -1068,7 +1068,7 @@ export default function TransferDispatchPanel({
                 type="info"
                 showIcon
                 title="医疗合规边界"
-                description="以上把关要点与用药交代基于 37 字段说明书、DDI 库与库存数据自动生成，仅供医师与药师临床核定及发药交代参考，系统不自动替代处方决策。"
+                description="以上把关要点与用药交代基于药品说明书、DDI 库与库存数据自动生成，仅供医师与药师临床核定及发药交代参考，系统不自动替代处方决策。"
               />
             </Space>
           );

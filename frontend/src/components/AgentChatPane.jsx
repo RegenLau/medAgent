@@ -383,7 +383,7 @@ const WORK_SCENES = [
 
 const SKILL_PLACEHOLDERS = {
   "adhoc-topic-report": "输入要分析的专题、机构或指标，如：本月儿科呼吸道用药的缺药与处方趋势",
-  "shortage-substitution": "输入缺药医院与药品，如：鹤峰布洛芬混悬液的 37 字段说明书备选与禁忌",
+  "shortage-substitution": "输入缺药医院与药品，如：鹤峰布洛芬混悬液的说明书备选与禁忌",
   "restock-dispatch": "输入备药或调剂重点，如：未来 14 天断货高危品规备药与冷链、临期撮合建议",
   "monthly-redhead-report": "可直接发送生成本期月报，或补充重点关注方向（如：突出儿科与冷链品规）",
 };
@@ -583,7 +583,7 @@ export default function AgentChatPane({
       return isHospitalScope
         ? [
             {
-              text: `核查${currentScopeLabel}当前缺药品规的 37 字段说明书备选参考与合规红线`,
+              text: `核查${currentScopeLabel}当前缺药品规的说明书备选参考与合规红线`,
               skillId: "shortage-substitution",
             },
             {
@@ -597,7 +597,7 @@ export default function AgentChatPane({
           ]
         : [
             {
-              text: "鹤峰布洛芬混悬液告急，按 37 字段说明书核查儿童退热备选方案与用药禁忌",
+              text: "鹤峰布洛芬混悬液告急，按药品说明书核查儿童退热备选方案与用药禁忌",
               skillId: "shortage-substitution",
             },
             {
@@ -665,7 +665,7 @@ export default function AgentChatPane({
         skillId: "adhoc-topic-report",
       },
       {
-        text: "鹤峰布洛芬混悬液告急、隽水镇二甲双胍 0.5g 零库存，给出 37 字段说明书备选核查",
+        text: "鹤峰布洛芬混悬液告急、隽水镇二甲双胍 0.5g 零库存，给出说明书备选核查",
         skillId: "shortage-substitution",
       },
       {
@@ -1162,7 +1162,7 @@ export default function AgentChatPane({
             color: token.colorTextQuaternary,
           }}
         >
-          内容由 AI 基于只读药学快照与 37 字段说明书生成，临床用药与报告结论请核实重要信息
+          内容由 AI 基于只读药学快照与药品说明书生成，临床用药与报告结论请核实重要信息
         </div>
       </div>
     );
@@ -1242,17 +1242,17 @@ export default function AgentChatPane({
             />
           ) : null}
 
-          {/* 3. 正文显现完毕后，柔和淡入 37 字段说明书引用、Word 卡片与人工交接单 */}
+          {/* 3. 正文显现完毕后，柔和淡入药品说明书引用、Word 卡片与人工交接单 */}
           {readyForExtras && showCitations && res?.monograph_citations?.length > 0 && (
             <div className="wb-fade-in">
               <Sources
                 defaultExpanded={false}
-                title={`引用 ${res.monograph_citations.length} 份 37 字段药品说明书（点击展开）`}
+                title={`引用 ${res.monograph_citations.length} 份药品说明书（点击展开）`}
                 items={res.monograph_citations.map((c) => ({
                   key: c.std_drug_id,
                   title: `${c.common_name}（修订 ${c.amend_date}）`,
                   icon: <FileTextOutlined />,
-                  description: "点击打开 37 字段结构化说明书抽屉",
+                  description: "点击查看完整说明书",
                 }))}
                 onClick={(item) => {
                   if (item?.key) onOpenMonograph?.(String(item.key));

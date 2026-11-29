@@ -630,7 +630,7 @@ def _render_topic_brief(
 
     citations = draft.get("monograph_citations", [])
     if citations:
-        _add_h1(doc, "三、AI 数智人药师 37 字段说明书依据")
+        _add_h1(doc, "三、AI 数智人药师说明书依据")
         c_rows = [["涉及药品", "引用说明书栏目", "原文摘录与修订版本"]]
         for c in citations:
             c_rows.append([c.get("drug", ""), c.get("field", ""), c.get("excerpt", "")])
@@ -696,7 +696,7 @@ def _render_plain_report(
 
     citations = draft.get("monograph_citations", [])
     if citations:
-        _add_h1(doc, "三、37 字段药品说明书参考依据")
+        _add_h1(doc, "三、药品说明书参考依据")
         c_rows = [["涉及药品", "说明书栏目", "摘录与修订日期"]]
         for c in citations:
             c_rows.append([c.get("drug", ""), c.get("field", ""), c.get("excerpt", "")])

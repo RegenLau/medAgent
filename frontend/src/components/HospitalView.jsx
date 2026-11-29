@@ -50,7 +50,7 @@ const { Text } = Typography;
 const NAV_TITLES = {
   chat: "药事智能体",
   shortages: "缺药待办与调剂审批",
-  inventory: "库存监测与 14 天智能备药",
+  inventory: "智能库管",
   catalog: "本院药品与说明书资料库",
 };
 
@@ -376,7 +376,7 @@ export default function HospitalView({
   const openMonographRef = useRef(onOpenMonograph);
   openMonographRef.current = onOpenMonograph;
 
-  // AntV Bar：医院库存预警横条图，仅筛选预计可撑 < 30 天的紧缺/预警品规，点击柱条打开 37 字段说明书
+  // AntV Bar：医院库存预警横条图，仅筛选预计可撑 < 30 天的紧缺/预警品规，点击柱条打开药品说明书
   const invChartConfig = useMemo(() => {
     const urgentRows = (inventory?.items || [])
       .filter((r) => r.estimated_cover_days < 30)
@@ -488,7 +488,7 @@ export default function HospitalView({
     },
     {
       key: "inventory",
-      label: "库存与14天备药",
+      label: "智能库管",
       icon: <DatabaseOutlined />,
       badge: invSum?.high_risk_count ?? 0,
       urgent: (invSum?.high_risk_count ?? 0) > 0,
@@ -1222,7 +1222,7 @@ export default function HospitalView({
                           icon={<FileTextOutlined />}
                           onClick={() => onOpenMonograph(selectedReq.std_drug_id)}
                         >
-                          37字段说明书
+                          查看完整说明书
                         </Button>
                         <Button size="small" icon={<EditOutlined />} onClick={() => setEditingResolved(true)}>
                           修改审批结论
@@ -1279,7 +1279,7 @@ export default function HospitalView({
                           icon={<FileTextOutlined />}
                           onClick={() => onOpenMonograph(selectedReq.std_drug_id)}
                         >
-                          37字段说明书
+                          查看完整说明书
                         </Button>
                       </Flex>
                     }
@@ -1288,7 +1288,7 @@ export default function HospitalView({
                       <Flex align="center" gap={8} style={{ padding: "8px 0" }}>
                         <Spin size="small" />
                         <Text type="secondary" style={{ fontSize: 12.5 }}>
-                          正在核对 37 字段说明书、相互作用与医共体库存...
+                          正在核对药品说明书、相互作用与医共体库存...
                         </Text>
                       </Flex>
                     ) : !subCard ? (
@@ -1586,7 +1586,7 @@ export default function HospitalView({
         />
       )}
 
-      {/* 视图 3：本院药品目录与 37 字段说明书资料库 */}
+      {/* 视图 3：本院药品目录与说明书资料库 */}
       {activeNav === "catalog" && (
         <DrugCatalogPanel
           orgId={orgId}

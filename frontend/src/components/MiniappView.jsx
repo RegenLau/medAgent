@@ -337,7 +337,7 @@ export default function MiniappView({
                                 style={{ padding: 0, height: "auto", fontSize: 11 }}
                                 onClick={() => onOpenMonograph(selectedDrug.std_drug_id)}
                               >
-                                37 字段说明书
+                                查看完整说明书
                               </Button>
                             </Flex>
                           </div>

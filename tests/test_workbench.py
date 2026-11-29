@@ -105,7 +105,7 @@ class PharmacyWorkbenchTests(unittest.TestCase):
             "overview": "本期试点4家医疗机构运行总体平稳，儿童退热与呼吸道用药需求明显上升。",
             "disease_population_analysis": "门急诊实际诊断相关处方量与14+11治疗大类分布一致，未重复累加。",
             "forecast_and_matching": "预测引擎识别高危品规并形成医共体余缺撮合及冷链核查清单。",
-            "followup_actions": "建议各院依据37字段说明书与DDI库核查替代红线，并落实未来14天备药复核。",
+            "followup_actions": "建议各院依据药品说明书与DDI库核查替代红线，并落实未来14天备药复核。",
             "title": "专题研判测试专报",
             "question": "儿科用药风险专题测试",
             "answer": "经核查，布洛芬混悬液与孟鲁司特钠处于断货高危。",

@@ -166,7 +166,35 @@ export default function InventoryForecastPanel({
   };
 
   const allItems = forecastData?.items || [];
-  const summary = forecastData?.summary;
+  const rawSummary = forecastData?.summary;
+  const summary = useMemo(() => {
+    if (!rawSummary) return null;
+    if (rawSummary.total_restock_qty !== undefined) return rawSummary;
+    const totalRestock = allItems.reduce((acc, r) => acc + (r.recommended_restock_qty || 0), 0);
+    const totalTransfer = allItems.reduce((acc, r) => acc + (r.transfer_cover_qty || 0), 0);
+    const totalProcure = allItems.reduce(
+      (acc, r) => acc + (r.net_procure_qty ?? Math.max(0, (r.recommended_restock_qty || 0) - (r.transfer_cover_qty || 0))),
+      0
+    );
+    return {
+      ...rawSummary,
+      total_forecast_14d_qty: allItems.reduce((acc, r) => acc + (r.forecast_14d_qty || 0), 0),
+      total_restock_qty: totalRestock,
+      restock_variety_count: new Set(allItems.filter((r) => (r.recommended_restock_qty || 0) > 0).map((r) => r.std_drug_id)).size,
+      total_transfer_cover_qty: totalTransfer,
+      transfer_cover_item_count: allItems.filter((r) => (r.transfer_cover_qty || 0) > 0).length,
+      transfer_cover_rate: totalRestock > 0 ? Number(((totalTransfer / totalRestock) * 100).toFixed(1)) : 0,
+      total_net_procure_qty: totalProcure,
+      procure_item_count: allItems.filter(
+        (r) => (r.net_procure_qty ?? Math.max(0, (r.recommended_restock_qty || 0) - (r.transfer_cover_qty || 0))) > 0
+      ).length,
+      procure_variety_count: new Set(
+        allItems
+          .filter((r) => (r.net_procure_qty ?? Math.max(0, (r.recommended_restock_qty || 0) - (r.transfer_cover_qty || 0))) > 0)
+          .map((r) => r.std_drug_id)
+      ).size,
+    };
+  }, [rawSummary, allItems]);
   const snapshotAvailable = summary ? Boolean(summary.snapshot_available) : true;
   const isSimulated = scenario !== "baseline" && surgePct > 0;
   const showOrgCol = mode === "commission" && scopedOrgs.length !== 1;
@@ -397,7 +425,7 @@ export default function InventoryForecastPanel({
     const scenText = isSimulated
       ? `在「${summary?.scenario_label || "情景推演"}（目标品类需求 +${surgePct}%）」情景下`
       : "在当前常规基线测算下";
-    const prompt = `请针对 ${scopeLabel}（截至 ${forecastData?.as_of || month || "最新快照"}）${scenText}，编制未来 14 天库存断货预警与分流备药方案：1）逐项列出断货高危与风险升级品规及预计断货天数；2）明确哪些缺口优先通过跨院余量调剂覆盖（标注 2-8℃ 冷链与临期批次消化核查），哪些净缺口须启动采购补货；3）对全网紧缺品规给出 37 字段说明书与 DDI 安全备选边界。`;
+    const prompt = `请针对 ${scopeLabel}（截至 ${forecastData?.as_of || month || "最新快照"}）${scenText}，编制未来 14 天库存断货预警与分流备药方案：1）逐项列出断货高危与风险升级品规及预计断货天数；2）明确哪些缺口优先通过跨院余量调剂覆盖（标注 2-8℃ 冷链与临期批次消化核查），哪些净缺口须启动采购补货；3）对全网紧缺品规给出药品说明书与 DDI 安全备选边界。`;
     onAskAgent?.(prompt, ["restock-dispatch", "shortage-substitution"]);
   };
 

@@ -12,9 +12,9 @@ function drugTypeLabel(drugType) {
 }
 
 /**
- * 37 字段结构化说明书资料库。
- * - 省端（未传 orgId）：展示省平台标准品规与 37 字段说明书。
- * - 医院端（传入 orgId）：直接展示当前医院的院内目录、实时库存、采购与配送数据及 37 字段说明书。
+ * 药品说明书资料库。
+ * - 省端（未传 orgId）：展示省平台标准品规与药品说明书。
+ * - 医院端（传入 orgId）：直接展示当前医院的院内目录、实时库存、采购与配送数据及药品说明书。
  */
 export default function DrugCatalogPanel({ onOpenMonograph, orgId = "", orgName = "", refreshKey = 0 }) {
   const [query, setQuery] = useState("");

@@ -194,7 +194,7 @@ def inventory_snapshot_sql(as_of: str) -> str:
 
 
 def get_monograph_detail(std_drug_id: str, as_of: str = SNAPSHOT_DATE) -> dict[str, Any]:
-    """返回完整 37 字段说明书、主数据编码、DDI 规则、同组备选参考及各院库存。"""
+    """返回完整药品说明书、主数据编码、DDI 规则、同组备选参考及各院库存。"""
     with get_conn() as conn:
         master = conn.execute("SELECT * FROM drug_master WHERE std_drug_id=?", (std_drug_id,)).fetchone()
         if not master:
@@ -390,7 +390,7 @@ def get_shortage_substitution_check(std_drug_id: str, std_org_id: str, as_of: st
             "storage_note": target["storage_note"],
             "amend_date": target["amend_date"],
         },
-        "clinical_disclaimer": "以下仅为基于 AI 数智人药师 37 字段说明书与库存数据的院内/医共体备选参考，须经医师及药师临床评估确认，系统不自动替代处方决策。",
+        "clinical_disclaimer": "以下仅为基于 AI 数智人药师说明书与库存数据的院内/医共体备选参考，须经医师及药师临床评估确认，系统不自动替代处方决策。",
         "target_ddi_rules": detail["ddi_rules"],
         "backup_candidates": candidates,
         "same_drug_transfer_sources": transfer_sources,
@@ -1031,7 +1031,7 @@ def _build_counseling_pack(
     donor_org: str = "",
     receiver_org: str = "",
 ) -> dict[str, Any]:
-    """基于 37 字段说明书与 DDI 库生成医护调前把关 + 患者调后用药交代包。"""
+    """基于药品说明书与 DDI 库生成医护调前把关 + 患者调后用药交代包。"""
     ages = age_groups or []
     storage_txt = _trim_excerpt(candidate_mono.get("storage") or candidate_master.get("storage_note") or "", 80)
     dosage_txt = _trim_excerpt(candidate_mono.get("dosage") or "", 92)
@@ -1078,7 +1078,7 @@ def _build_counseling_pack(
         )
 
     amend_date = candidate_mono.get("amendDate") or candidate_master.get("amend_date") or ""
-    source_label = f"AI 数智人药师 37 字段说明书（修订 {amend_date}）" if amend_date else "AI 数智人药师 37 字段说明书"
+    source_label = f"AI 数智人药师说明书（修订 {amend_date}）" if amend_date else "AI 数智人药师说明书"
 
     route_line = f"{donor_org} → {receiver_org}" if donor_org and receiver_org else (receiver_org or donor_org or "院间调剂")
     clinician_lines = [
@@ -2367,7 +2367,7 @@ def build_monthly_facts(scope: str, month: str = DEFAULT_MONTH) -> dict[str, Any
         "period_start": start_d,
         "as_of": cutoff,
         "hospital_count": len(orgs),
-        "source_note": "省平台云药房 v1.8（库存与余缺调度）+ 脱敏门急诊处方消耗数据 + AI数智人药师 37 字段说明书与 DDI 知识库（试点模拟数据）",
+        "source_note": "省平台云药房 v1.8（库存与余缺调度）+ 脱敏门急诊处方消耗数据 + AI数智人药师说明书与 DDI 知识库（试点模拟数据）",
         "shortage_kpi": {
             "open_requests": sum(r["status"] in ("待核实", "处理中") for r in shortages),
             "registered": total_reg,

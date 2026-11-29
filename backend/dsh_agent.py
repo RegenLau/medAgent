@@ -117,7 +117,7 @@ def build_sandbox_patch(
             "config": {
                 "personaPrefix": (
                     "你是部署在湖北省卫健委大数据中心架构下的「药事智能体」，"
-                    "依托云药房库存与余缺数据、脱敏门急诊处方消耗数据及 AI 数智人药师 37 字段说明书与 DDI 知识库，提供专业药品供需监测、缺药备选核查与智能备药分析。"
+                    "依托云药房库存与余缺数据、脱敏门急诊处方消耗数据及 AI 数智人药师说明书与 DDI 知识库，提供专业药品供需监测、缺药备选核查与智能备药分析。"
                     "你必须先调用绑定的只读药学 MCP 工具获取真实数据后再作答，绝不编造数字，"
                     "严守医疗合规红线：处方诊断不等同于疾病发病率；替代建议仅供医师与药师评估参考。"
                 )
@@ -207,7 +207,7 @@ def verify_numbers_against_facts(text_blocks: list[str], facts: dict[str, Any]) 
     num_re = re.compile(r"\d+(?:\.\d+)?")
     facts_str = json.dumps(facts, ensure_ascii=False)
     permitted = {Decimal(n) for n in num_re.findall(facts_str)}
-    # 合法的固定公文/药学常数（日期起始1日、14天预测窗、2-8℃冷链、23个1假码、37字段说明书、90天基线、14西药/11中成药、1:1比例等）
+    # 合法的固定公文/药学常数（日期起始1日、14天预测窗、2-8℃冷链、23个1假码、90天基线、14西药/11中成药、1:1比例等）
     domain_constants = {
         "0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12",
         "14", "20", "23", "28", "30", "37", "60", "90", "100", "2026",
@@ -226,7 +226,7 @@ def verify_numbers_against_facts(text_blocks: list[str], facts: dict[str, Any]) 
 
 
 def extract_referenced_drugs(text: str) -> list[dict[str, Any]]:
-    """从智能体回复中识别提及的药品，返回可点击展开 37 字段说明书抽屉的引用卡片。"""
+    """从智能体回复中识别提及的药品，返回可点击展开说明书抽屉的引用卡片。"""
     citations = []
     for d in list_drugs():
         if d["common_name"] in text or (d["trade_name"] and d["trade_name"] in text):

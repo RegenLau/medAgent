@@ -22,7 +22,7 @@ import { api } from "../api";
 const { Text, Paragraph } = Typography;
 
 /**
- * 将后台 37 个结构化说明书字段按国家药监局标准药品说明书顺序拼装为连贯阅读栏目，
+ * 将后台结构化说明书字段按国家药监局标准药品说明书顺序拼装为连贯阅读栏目，
  * 不向业务用户暴露后台字段序号与英文键名。
  */
 function buildInsertDocument(data) {
@@ -101,7 +101,7 @@ function buildInsertDocument(data) {
  * 药品详情与电子说明书抽屉：
  * - 显式指定 zIndex={1060}，确保始终高于工作台顶栏；
  * - 顶栏精简为单标题与单个关闭图标，主体卡片聚合药盒图、药名、规格、人群标签与全宽编码表；
- * - 说明书正文按国家药监局标准栏目连贯排版，保留底层 37 字段用于智能分析。
+ * - 说明书正文按国家药监局标准栏目连贯排版，保留底层结构化字段用于智能分析。
  */
 export default function MonographDrawer({ drugId, onClose }) {
   const [data, setData] = useState(null);

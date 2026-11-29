@@ -45,7 +45,7 @@ export default function AgentHandoffCard({
       `统计范围：${chatResult.scope_name}（${chatResult.month}）`,
       `原始问题：${chatResult.question}`,
       `已调用只读工具（${toolEvents.length} 次）：${(chatResult.tools_used || []).join("、") || "无"}`,
-      `引用 37 字段说明书：${(chatResult.monograph_citations || []).map((c) => `${c.common_name}(修订${c.amend_date})`).join("、") || "无"}`,
+      `引用药品说明书：${(chatResult.monograph_citations || []).map((c) => `${c.common_name}(修订${c.amend_date})`).join("、") || "无"}`,
       `需人工终审边界：${humanBoundaryItems.join("；")}`,
     ].join("\n");
     try {

@@ -186,7 +186,7 @@ export default function AdminLayout({
 
           <Space size={2} style={{ flexShrink: 0 }}>
             {!collapsed && onQuickSearchDrugs && (
-              <Tooltip title="37 字段说明书资料库" mouseEnterDelay={0.4}>
+              <Tooltip title="说明书资料库" mouseEnterDelay={0.4}>
                 <Button
                   type="text"
                   size="small"

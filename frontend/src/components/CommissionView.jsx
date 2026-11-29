@@ -20,7 +20,9 @@ import {
 import {
   ArrowRightOutlined,
   DashboardOutlined,
+  DatabaseOutlined,
   MedicineBoxOutlined,
+  RadarChartOutlined,
   ReadOutlined,
   SearchOutlined,
   UndoOutlined,
@@ -29,6 +31,7 @@ import { Bar, DualAxes } from "@ant-design/plots";
 import { api } from "../api";
 import AdminLayout from "./AdminLayout";
 import AgentChatPane from "./AgentChatPane";
+import CockpitView from "./CockpitView";
 import DrugCatalogPanel from "./DrugCatalogPanel";
 import InventoryForecastPanel from "./InventoryForecastPanel";
 import TransferDispatchPanel from "./TransferDispatchPanel";
@@ -38,7 +41,8 @@ const { Text } = Typography;
 const NAV_TITLES = {
   chat: "药事智能体",
   overview: "供需全景",
-  catalog: "37 字段说明书资料库",
+  inventory: "智能库管",
+  catalog: "说明书资料库",
 };
 
 const SURPLUS_STATE_META = {
@@ -84,6 +88,13 @@ export default function CommissionView({
 }) {
   // 默认打开 WorkBuddy 客户端对话首页，左侧清晰提供全部业务模块入口
   const [activeNav, setActiveNav] = useState("chat");
+  const [cockpitOpen, setCockpitOpen] = useState(() => {
+    try {
+      return new URLSearchParams(window.location.search).get("view") === "cockpit";
+    } catch {
+      return false;
+    }
+  });
   const [overviewTab, setOverviewTab] = useState("overview");
   const [overview, setOverview] = useState(null);
   const [matching, setMatching] = useState(null);
@@ -136,29 +147,61 @@ export default function CommissionView({
     }
   }, [scopedOrgs, shortageOrgFilter, surplusOrgFilter]);
 
-  const openShortageDetails = (targetOrgId = "all", targetStatus = "all") => {
-    setShortageSource("patient");
-    setShortageOrgFilter(targetOrgId);
-    setShortageStatusFilter(targetStatus);
-    setShortageVerifyFilter("all");
-    setShortageQuery("");
+  const syncCockpitUrl = (open) => {
+    try {
+      const url = new URL(window.location.href);
+      if (open) url.searchParams.set("view", "cockpit");
+      else url.searchParams.delete("view");
+      window.history.replaceState({}, "", `${url.pathname}${url.search}${url.hash}`);
+    } catch {
+      // 忽略受限历史 API 环境
+    }
+  };
+
+  const openCockpit = () => {
+    setCockpitOpen(true);
+    syncCockpitUrl(true);
+  };
+
+  const closeCockpit = () => {
+    setCockpitOpen(false);
+    syncCockpitUrl(false);
+  };
+
+  const openShortageDetails = (targetOrgId = "all", targetStatus = "all", targetSource = "patient") => {
+    closeCockpit();
+    setShortageSource(targetSource);
+    if (targetSource === "hospital") {
+      setSurplusOrgFilter(targetOrgId);
+      setSurplusTypeFilter("all");
+      setSurplusStateFilter("all");
+      setSurplusQuery("");
+    } else {
+      setShortageOrgFilter(targetOrgId);
+      setShortageStatusFilter(targetStatus);
+      setShortageVerifyFilter("all");
+      setShortageQuery("");
+    }
     setActiveNav("overview");
     setOverviewTab("shortages");
   };
 
-  const openForecastTab = (pillFilter = "all") => {
+  const openInventoryNav = (pillFilter = "all") => {
+    closeCockpit();
     setForecastInit((prev) => ({ filter: pillFilter, key: prev.key + 1 }));
-    setActiveNav("overview");
-    setOverviewTab("forecast");
+    setActiveNav("inventory");
   };
+  const openForecastTab = openInventoryNav;
 
   const openTransferTab = (view = "priority", subFilter = "all", queryText = "") => {
+    closeCockpit();
     setTransferInit((prev) => ({ view, subFilter, query: queryText, key: prev.key + 1 }));
     setActiveNav("overview");
     setOverviewTab("transfer");
   };
 
   const handleAskAgentFromTransfer = (prompt, skillIds = ["restock-dispatch", "shortage-substitution"]) => {
+    closeCockpit();
     setActiveNav("chat");
     onSubmitChat?.(prompt, skillIds, { startNewThread: true });
   };
@@ -387,9 +430,18 @@ export default function CommissionView({
 
   const kpi = overview?.shortage_kpi;
   const inv = overview?.inventory_summary;
+  const highRiskBadge = inv?.snapshot_available ? (inv?.high_risk_count ?? 0) : 0;
 
   const navItems = [
+    { key: "cockpit", label: "数据驾驶舱", icon: <RadarChartOutlined /> },
     { key: "overview", label: "供需全景", icon: <DashboardOutlined /> },
+    {
+      key: "inventory",
+      label: "智能库管",
+      icon: <DatabaseOutlined />,
+      badge: highRiskBadge,
+      urgent: highRiskBadge > 0,
+    },
     { key: "catalog", label: "说明书资料库", icon: <ReadOutlined /> },
   ];
 
@@ -653,9 +705,13 @@ export default function CommissionView({
 
   const isChatView = activeNav === "chat";
   const isNewChatActive = isChatView && (!activeThread || activeThread.turns.length === 0);
-  const showMonthFilter = activeNav === "overview";
+  const showMonthFilter = activeNav === "overview" || activeNav === "inventory";
 
   const handleSelectNav = (key) => {
+    if (key === "cockpit") {
+      openCockpit();
+      return;
+    }
     if (key === "overview") {
       setOverviewTab("overview");
     }
@@ -900,15 +956,6 @@ export default function CommissionView({
       <button
         type="button"
         role="tab"
-        aria-selected={overviewTab === "forecast"}
-        className={`wb-header-tab ${overviewTab === "forecast" ? "is-active" : ""}`}
-        onClick={() => setOverviewTab("forecast")}
-      >
-        库存预测
-      </button>
-      <button
-        type="button"
-        role="tab"
         aria-selected={overviewTab === "transfer"}
         className={`wb-header-tab ${overviewTab === "transfer" ? "is-active" : ""}`}
         onClick={() => setOverviewTab("transfer")}
@@ -917,6 +964,30 @@ export default function CommissionView({
       </button>
     </div>
   );
+
+  if (cockpitOpen) {
+    return (
+      <CockpitView
+        orgs={orgs}
+        scope={scope}
+        onChangeScope={onChangeScope}
+        month={month}
+        months={months}
+        onChangeMonth={onChangeMonth}
+        overview={overview}
+        matching={matching}
+        shortages={shortages}
+        surplusReports={surplusReports}
+        refreshKey={refreshKey}
+        onClose={closeCockpit}
+        onOpenMonograph={onOpenMonograph}
+        onDrillShortages={(orgId, source) => openShortageDetails(orgId, "all", source)}
+        onDrillForecast={(filter) => openForecastTab(filter)}
+        onDrillTransfer={(view, subFilter) => openTransferTab(view, subFilter)}
+        onAskAgent={handleAskAgentFromTransfer}
+      />
+    );
+  }
 
   return (
     <AdminLayout
@@ -961,16 +1032,25 @@ export default function CommissionView({
             : `${currentScopeLabel} · ${NAV_TITLES[activeNav] || ""}`
       }
       headerExtra={
-        boot?.actor?.is_simulated_account ? (
-          <Space size={6}>
-            <Tag color="orange" style={{ margin: 0 }}>
-              模拟账号 · {boot.actor.role_name}
-            </Tag>
-            <Button size="small" onClick={() => onSwitchOrganization?.("admin", "hubei")}>
-              返回运营后台
-            </Button>
-          </Space>
-        ) : null
+        <Space size={8}>
+          {activeNav === "overview" && (
+            <button type="button" className="wb-cockpit-entry" onClick={openCockpit} title="进入深色科技感数据驾驶舱">
+              <span className="wb-cockpit-dot" />
+              <RadarChartOutlined style={{ fontSize: 13 }} />
+              <span>数据驾驶舱</span>
+            </button>
+          )}
+          {boot?.actor?.is_simulated_account && (
+            <>
+              <Tag color="orange" style={{ margin: 0 }}>
+                模拟账号 · {boot.actor.role_name}
+              </Tag>
+              <Button size="small" onClick={() => onSwitchOrganization?.("admin", "hubei")}>
+                返回运营后台
+              </Button>
+            </>
+          )}
+        </Space>
       }
     >
       {/* 视图 0：WorkBuddy 对话任务视图（空态居中 / 对话态 Bubble.List 在上 + Sender 吸底） */}
@@ -1024,7 +1104,7 @@ export default function CommissionView({
               <Card
                 className="dsh-kpi-card is-clickable"
                 size="small"
-                onClick={() => openForecastTab("high")}
+                onClick={() => openInventoryNav("high")}
               >
                 <Statistic
                   title="14 天断货高危品规"
@@ -1034,7 +1114,7 @@ export default function CommissionView({
                 />
                 <Flex justify="space-between" style={{ marginTop: 8, fontSize: 12, color: token.colorTextTertiary }}>
                   <span>零库存 {inv?.snapshot_available ? inv.zero_stock_count : "—"} 条</span>
-                  <span style={{ color: token.colorPrimary }}>库存预测 →</span>
+                  <span style={{ color: token.colorPrimary }}>智能库管 →</span>
                 </Flex>
               </Card>
             </Col>
@@ -1341,8 +1421,25 @@ export default function CommissionView({
         </Space>
       )}
 
-      {/* 视图 1C：库存预测与多情景推演（顶部 Tab「库存预测」） */}
-      {activeNav === "overview" && overviewTab === "forecast" && (
+      {/* 视图 1C：跨院调剂（顶部 Tab「跨院调剂」，集成 AI 数智人药师把关与双端用药交代） */}
+      {activeNav === "overview" && overviewTab === "transfer" && matching && (
+        <TransferDispatchPanel
+          matching={matching}
+          scopeLabel={currentScopeLabel}
+          month={month}
+          initialView={transferInit.view}
+          initialSubFilter={transferInit.subFilter}
+          initialQuery={transferInit.query}
+          viewSyncKey={transferInit.key}
+          onOpenMonograph={onOpenMonograph}
+          onOpenShortages={(orgId) => openShortageDetails(orgId, "all")}
+          onAskAgent={handleAskAgentFromTransfer}
+          onToast={onToast}
+        />
+      )}
+
+      {/* 视图 2：智能库管（省级 / 医共体库存水位、多情景推演与分流备药） */}
+      {activeNav === "inventory" && (
         <InventoryForecastPanel
           mode="commission"
           scope={scope}
@@ -1360,24 +1457,7 @@ export default function CommissionView({
         />
       )}
 
-      {/* 视图 1D：跨院调剂（顶部 Tab「跨院调剂」，集成 AI 数智人药师把关与双端用药交代） */}
-      {activeNav === "overview" && overviewTab === "transfer" && matching && (
-        <TransferDispatchPanel
-          matching={matching}
-          scopeLabel={currentScopeLabel}
-          month={month}
-          initialView={transferInit.view}
-          initialSubFilter={transferInit.subFilter}
-          initialQuery={transferInit.query}
-          viewSyncKey={transferInit.key}
-          onOpenMonograph={onOpenMonograph}
-          onOpenShortages={(orgId) => openShortageDetails(orgId, "all")}
-          onAskAgent={handleAskAgentFromTransfer}
-          onToast={onToast}
-        />
-      )}
-
-      {/* 视图 2：37 字段说明书资料库 */}
+      {/* 视图 2：说明书资料库 */}
       {activeNav === "catalog" && <DrugCatalogPanel onOpenMonograph={onOpenMonograph} />}
     </AdminLayout>
   );
