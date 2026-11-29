@@ -89,7 +89,11 @@ export default function HospitalView({
 
   const [selectedReq, setSelectedReq] = useState(null);
   const [editingResolved, setEditingResolved] = useState(false);
-  const [subCard, setSubCard] = useState(null);
+  const [checkResult, setCheckResult] = useState(null);
+  const [checkAttempt, setCheckAttempt] = useState(0);
+  const checkKey = selectedReq && selectedReq.std_org_id === orgId ? selectedReq.id + ":" + orgId : null;
+  const subCard = checkKey && checkResult?.key === checkKey ? checkResult.card : null;
+  const selectedRef = useRef(null);
   const [subLoading, setSubLoading] = useState(false);
 
   const [verifyType, setVerifyType] = useState("临时断货");
@@ -106,54 +110,58 @@ export default function HospitalView({
   const { token } = theme.useToken();
 
   useEffect(() => {
+    let active = true;
     Promise.all([
       api.overview(orgId, month),
       api.shortages(orgId, month),
-      api.inventory(orgId, invQuery, riskFilter),
     ])
-      .then(([ov, sh, inv]) => {
+      .then(([ov, sh]) => {
+        if (!active) return;
         setOverview(ov);
         const list = sh.items || [];
         setShortages(list);
-        setInventory(inv);
         if (list.length > 0) {
-          const keep = selectedReq && list.find((x) => x.id === selectedReq.id);
-          const next = keep || list.find((x) => x.status !== "已满足") || list[0];
-          syncFormFromReq(next);
+          const previous = selectedRef.current;
+          const keep = list.find((x) => x.id === previous?.id);
+          const next = keep || list.find((x) => ["待核实", "处理中"].includes(x.status)) || list[0];
+          if (JSON.stringify(next) !== JSON.stringify(previous)) syncFormFromReq(next);
         } else {
           setSelectedReq(null);
-          setSubCard(null);
+          selectedRef.current = null;
+          setCheckResult(null);
         }
       })
-      .catch((e) => onToast?.(e.message, "error"));
+      .catch((e) => active && onToast?.(e.message, "error"));
+    return () => { active = false; };
   }, [orgId, month, refreshKey]);
 
   useEffect(() => {
-    api.inventory(orgId, invQuery, riskFilter).then(setInventory).catch(() => {});
-  }, [orgId, invQuery, riskFilter]);
+    let active = true;
+    api.inventory(orgId, invQuery, riskFilter).then((res) => active && setInventory(res)).catch((e) => active && onToast?.(e.message, "error"));
+    return () => { active = false; };
+  }, [orgId, invQuery, riskFilter, refreshKey]);
 
   useEffect(() => {
-    if (!selectedReq) return;
+    if (!checkKey) return;
     let active = true;
+    setCheckResult(null);
     setSubLoading(true);
     setSelectedDonorOrg("");
     api
       .substitution(selectedReq.std_drug_id, orgId)
       .then((res) => {
         if (!active) return;
-        setSubCard(res);
-        if (res?.same_drug_transfer_sources?.length > 0) {
-          setSelectedDonorOrg(res.same_drug_transfer_sources[0].std_org_id);
-        }
+        setCheckResult({ key: checkKey, card: res });
       })
-      .catch(() => active && setSubCard(null))
+      .catch((e) => active && setCheckResult({ key: checkKey, error: e.message }))
       .finally(() => active && setSubLoading(false));
     return () => {
       active = false;
     };
-  }, [selectedReq?.id, selectedReq?.std_drug_id, orgId]);
+  }, [checkKey, checkAttempt]);
 
   const syncFormFromReq = (r) => {
+    selectedRef.current = r;
     setSelectedReq(r);
     setEditingResolved(false);
     setVerifyType(r.verify_type === "待核实" ? "临时断货" : r.verify_type);
@@ -164,19 +172,19 @@ export default function HospitalView({
 
   // 修复手写备注吞掉调出医院的问题：同时保留跨院调剂流向与药师留言
   const handleApproveVerify = async () => {
-    if (!selectedReq) return;
+    if (!subCard || !selectedReq || subLoading) return;
     setSaving(true);
     try {
       const donorObj = subCard?.same_drug_transfer_sources?.find((x) => x.std_org_id === selectedDonorOrg);
       const userText = resNote.trim();
       let finalNote = "";
       if (donorObj) {
-        const prefix = `向${donorObj.dept_name}申请跨院调剂`;
+        const prefix = `拟联系${donorObj.dept_name}调剂（尚未发起调拨申请）`;
         finalNote = userText
           ? userText.includes(donorObj.dept_name)
             ? userText
             : `【${prefix}】${userText}`
-          : `药师复核确认「${verifyType}」，已核验说明书并${prefix}（${statusVal}）`;
+          : `药师复核确认「${verifyType}」，已核验说明书。${prefix}（${statusVal}）`;
       } else {
         finalNote = userText || `药师复核确认为「${verifyType}」，当前状态：${statusVal}`;
       }
@@ -243,7 +251,7 @@ export default function HospitalView({
               notification.destroy(notifKey);
               await api.updateShortage(item.id, orgId, {
                 ...prevSnapshot,
-                pharmacist_reviewed: true,
+                pharmacist_reviewed: Boolean(item.pharmacist_reviewed),
               });
               onDataChanged?.();
               onToast?.(`已撤销单据 ${item.request_no} 的办结操作。`, "info");
@@ -287,7 +295,7 @@ export default function HospitalView({
           status: /冷链|临期|红线|禁止/.test(c) ? "warn" : "ok",
         });
       }
-    } else {
+    } else if (subCard && !subCard.same_drug_transfer_sources?.length) {
       checks.push({
         label: "其他试点医院暂无高于预警线的同品规余量，建议走紧急采购或由医师评估同领域备选",
         status: "warn",
@@ -428,8 +436,8 @@ export default function HospitalView({
       key: "shortages",
       label: "缺药待办审批",
       icon: <UnorderedListOutlined />,
-      badge: kpi?.pending ?? 0,
-      urgent: (kpi?.pending ?? 0) > 0,
+      badge: kpi?.open_requests ?? 0,
+      urgent: (kpi?.open_requests ?? 0) > 0,
     },
     {
       key: "inventory",
@@ -755,7 +763,10 @@ export default function HospitalView({
                           正在核对 37 字段说明书、相互作用与医共体库存...
                         </Text>
                       </Flex>
-                    ) : subCard ? (
+                    ) : !subCard ? (
+                      <Alert type="warning" title={checkResult?.error || "当前单据的药学校验尚未完成"}
+                        action={<Button size="small" onClick={() => setCheckAttempt((n) => n + 1)}>重新核查</Button>} />
+                    ) : (
                       <Space orientation="vertical" size={8} style={{ width: "100%" }}>
                         <Text type="secondary" style={{ fontSize: 12 }}>
                           同治疗领域临床备选参考（仅供医师与药师评估，不自动替代医嘱）：
@@ -832,7 +843,7 @@ export default function HospitalView({
                           </Space>
                         )}
                       </Space>
-                    ) : null}
+                    )}
                   </Card>
 
                   {/* 卡片 B：处置表单 + 人工审批确认合一紧凑工作区（保证首屏直接签批） */}
@@ -868,7 +879,7 @@ export default function HospitalView({
                           </Form.Item>
                         </Col>
                         <Col xs={24} sm={8}>
-                          <Form.Item label="跨院余缺调出方（可选）" style={{ marginBottom: 10 }}>
+                          <Form.Item label="拟调出方（选填）" style={{ marginBottom: 10 }}>
                             <Select
                               allowClear
                               placeholder="本院自行处置"
@@ -884,7 +895,7 @@ export default function HospitalView({
                         </Col>
                       </Row>
 
-                      <Form.Item label="给患者的反馈说明（与跨院调拨记录独立并存）" style={{ marginBottom: 0 }}>
+                      <Form.Item label="给患者的反馈说明" style={{ marginBottom: 0 }}>
                         <Input
                           value={resNote}
                           onChange={(e) => setResNote(e.target.value)}
@@ -896,11 +907,14 @@ export default function HospitalView({
 
                   {approvalMeta && (
                     <ApprovalCard
+                      key={`${checkKey}-${altDrugId}-${selectedDonorOrg}-${checkAttempt}`}
+                      blocked={!subCard || subLoading}
+                      blockedReason="请先完成当前单据的说明书与库存核查。"
                       title={`药师人工审批 · ${selectedReq.common_name}`}
                       riskLevel={approvalMeta.riskLevel}
                       riskLabel={approvalMeta.riskLabel}
                       summary={`归因为「${verifyType}」，状态变更为「${statusVal}」${
-                        approvalMeta.donor ? `，并发起向 ${approvalMeta.donor.dept_name} 跨院余缺调剂` : ""
+                        approvalMeta.donor ? `，记录拟调出方 ${approvalMeta.donor.dept_name}，尚未发起调拨申请` : ""
                       }。`}
                       checks={approvalMeta.checks}
                       approveText="批准执行并同步患者小程序"
@@ -932,6 +946,9 @@ export default function HospitalView({
       {/* 视图 2：库存监测与 14 天智能备药 */}
       {activeNav === "inventory" && (
         <Space orientation="vertical" size={16} style={{ width: "100%" }}>
+          {invSum?.unconfirmed_count > 0 && (
+            <Alert type="warning" showIcon title={`${invSum.unconfirmed_count} 个品规的批次或效期数据待核，已暂缓备药测算。`} />
+          )}
           {invChartConfig && (
             <Card
               size="small"

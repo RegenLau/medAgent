@@ -3,11 +3,11 @@ import { App as AntdApp } from "antd";
 import antdZhCN from "antd/locale/zh_CN";
 import xZhCN from "@ant-design/x/locale/zh_CN";
 import { XProvider } from "@ant-design/x";
-import { api, streamAgentChat } from "./api";
+import { api, currentDemoTicket, downloadReport, streamAgentChat, setDemoTicket } from "./api";
 import { buildAppTheme } from "./theme";
 import MiniappView from "./components/MiniappView";
-import HospitalView from "./components/HospitalView";
-import CommissionView from "./components/CommissionView";
+const HospitalView = React.lazy(() => import("./components/HospitalView"));
+const CommissionView = React.lazy(() => import("./components/CommissionView"));
 import MonographDrawer from "./components/MonographDrawer";
 
 const MERGED_LOCALE = { ...antdZhCN, ...xZhCN };
@@ -23,6 +23,7 @@ function WorkbenchShell({ isDark, onToggleTheme }) {
   const { message } = AntdApp.useApp();
   const [route, setRoute] = useState(routeFromPath);
   const [boot, setBoot] = useState(null);
+  const [bootError, setBootError] = useState("");
   const [commissionScope, setCommissionScope] = useState("hubei");
   const [hospitalId, setHospitalId] = useState("hf_lead");
   const [month, setMonth] = useState("2026-11");
@@ -33,8 +34,25 @@ function WorkbenchShell({ isDark, onToggleTheme }) {
   // 全局共享多轮对话列表（左侧 Conversations 实时同步，跨视图不断线）
   const [threads, setThreads] = useState([]);
   const [activeThreadId, setActiveThreadId] = useState(null);
-  const [runningChat, setRunningChat] = useState(false);
-  const abortRef = useRef(null);
+  const updates = useRef(null);
+  useEffect(() => {
+    const refresh = () => setRefreshKey((k) => k + 1);
+    const channel = typeof BroadcastChannel === "function" ? new BroadcastChannel("dsh-data") : null;
+    if (channel) channel.onmessage = ({ data }) => {
+      if (data === "reset") {
+        setThreads([]);
+        setActiveThreadId(null);
+      }
+      refresh();
+    };
+    updates.current = channel;
+    window.addEventListener("focus", refresh);
+    return () => { channel?.close(); window.removeEventListener("focus", refresh); };
+  }, []);
+  const refreshData = (event = "updated") => {
+    setRefreshKey((k) => k + 1);
+    updates.current?.postMessage(event);
+  };
 
   const showToast = (content, kind = "info") => {
     if (kind === "error") message.error(content);
@@ -51,11 +69,17 @@ function WorkbenchShell({ isDark, onToggleTheme }) {
 
   useEffect(() => {
     const targetScope = route === "hospital" ? hospitalId : commissionScope;
-    api
-      .setSession(targetScope)
-      .then(() => api.bootstrap(targetScope))
-      .then((res) => setBoot(res))
-      .catch((e) => showToast(e.message, "error"));
+    let active = true;
+    setBootError("");
+    const setup = route === "miniapp" ? Promise.resolve({ ticket: "" }) : api.setSession(targetScope);
+    setup.then((session) => {
+      if (!active) return;
+      setDemoTicket(session.ticket);
+      return api.bootstrap();
+    })
+      .then((res) => active && setBoot(res))
+      .catch((e) => { if (active) { setBootError(e.message); showToast(e.message, "error"); } });
+    return () => { active = false; };
   }, [route, hospitalId, commissionScope]);
 
   const navigate = (nextRoute, nextHospitalId) => {
@@ -83,7 +107,9 @@ function WorkbenchShell({ isDark, onToggleTheme }) {
     setResetting(true);
     try {
       await api.resetDemo();
-      setRefreshKey((k) => k + 1);
+      setThreads([]);
+      setActiveThreadId(null);
+      refreshData("reset");
       showToast("演示数据已恢复至初始状态（含 3 份预置红头样稿）。", "success");
     } catch (e) {
       showToast(e.message, "error");
@@ -128,21 +154,14 @@ function WorkbenchShell({ isDark, onToggleTheme }) {
       return null;
     }
 
-    abortRef.current?.abort();
-    const ctrl = new AbortController();
-    abortRef.current = ctrl;
 
     const effectiveScope = targetScope || (route === "hospital" ? hospitalId : commissionScope);
     const timeLabel = new Date().toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit", hour12: false });
     const turnId = `turn-${Date.now()}`;
 
     let threadId = activeThreadId;
-    let prevContext = "";
-    const existing = threads.find((t) => t.id === threadId);
-    if (existing && existing.turns.length > 0) {
-      const lastQ = existing.turns[existing.turns.length - 1].question;
-      prevContext = `（承接上文问题：${lastQ.slice(0, 80)}）`;
-    }
+    const existing = visibleThreads.find((t) => t.id === threadId);
+    const prior = existing?.turns.findLast((t) => t.result)?.result;
 
     const newTurn = {
       id: turnId,
@@ -166,6 +185,7 @@ function WorkbenchShell({ isDark, onToggleTheme }) {
         id: threadId,
         title,
         scope: effectiveScope,
+        portal: route,
         month,
         updatedAt: timeLabel,
         turns: [newTurn],
@@ -182,12 +202,6 @@ function WorkbenchShell({ isDark, onToggleTheme }) {
       );
     }
 
-    const wireQuestion = prevContext
-      ? `${prevContext} ${cleanQ}`.slice(0, 580)
-      : cleanQ.slice(0, 580);
-
-    setRunningChat(true);
-
     // 当调用「月度供需报告」技能（monthly-redhead-report）时，直接在当前智能体会话流内生成五段报告并挂载普通 Word 版 .docx
     if (skillId === "monthly-redhead-report") {
       try {
@@ -196,6 +210,7 @@ function WorkbenchShell({ isDark, onToggleTheme }) {
           statusMsg: "正在锁定统计快照、执行数字白名单核验并生成 Word 报告...",
         }));
         const templateType = effectiveScope === "hubei" ? "provincial_monthly" : "hospital_monthly";
+        const jobTicket = currentDemoTicket();
         const { id: jobId } = await api.createMonthlyReport({
           scope: effectiveScope,
           month,
@@ -203,19 +218,10 @@ function WorkbenchShell({ isDark, onToggleTheme }) {
         });
 
         let det = null;
-        while (!ctrl.signal.aborted) {
-          det = await api.reportDetail(jobId, effectiveScope);
+        while (true) {
+          det = await api.reportDetail(jobId, effectiveScope, jobTicket);
           if (det.status === "ready" || det.status === "failed") break;
           await new Promise((r) => setTimeout(r, 1500));
-        }
-
-        if (ctrl.signal.aborted) {
-          updateTurnInThread(threadId, turnId, (tr) => ({
-            ...tr,
-            running: false,
-            error: "已停止本次报告生成。",
-          }));
-          return threadId;
         }
 
         if (det?.status === "failed") {
@@ -232,16 +238,16 @@ function WorkbenchShell({ isDark, onToggleTheme }) {
           `#### 五、数据质量体检与下阶段跟进清单\n${d.followup_actions || ""}`,
         ].join("\n\n");
 
-        const toolEvents = (det.tools_used || ["get_locked_monthly_facts"]).map((t) => ({
+        const toolEvents = (det.tools_used || []).map((t) => ({
           tool: t,
-          label: "读取并核验月度锁定事实快照",
-          summary: "数字白名单与去标识化口径核验通过",
+          label: t === "get_locked_monthly_facts" ? "读取月度锁定事实快照" : t,
+          summary: "已读取统计快照，正文待人工复核",
         }));
 
         updateTurnInThread(threadId, turnId, (tr) => ({
           ...tr,
           running: false,
-          statusMsg: "核验完成",
+          statusMsg: "分析完成，正文待复核",
           toolEvents,
           exportedDoc: {
             id: det.id,
@@ -252,7 +258,7 @@ function WorkbenchShell({ isDark, onToggleTheme }) {
             question: cleanQ,
             skill: skillId,
             answer: mdAnswer,
-            tools_used: det.tools_used || ["get_locked_monthly_facts"],
+            tools_used: det.tools_used || [],
             monograph_citations: [],
             model: det.model || boot?.llm?.model || "deepseek-flash",
             scope: effectiveScope,
@@ -267,8 +273,6 @@ function WorkbenchShell({ isDark, onToggleTheme }) {
           error: e.message,
         }));
         showToast(e.message, "error");
-      } finally {
-        setRunningChat(false);
       }
       return threadId;
     }
@@ -276,7 +280,7 @@ function WorkbenchShell({ isDark, onToggleTheme }) {
     let receivedTerminal = false;
     try {
       await streamAgentChat(
-        { scope: effectiveScope, month, skill_hint: skillId, question: wireQuestion },
+        { scope: effectiveScope, month, skill_hint: skillId, question: cleanQ, previous_turn_id: prior?.turn_id || "" },
         (ev) => {
           if (ev.type === "status") {
             updateTurnInThread(threadId, turnId, (tr) => ({ ...tr, statusMsg: ev.message }));
@@ -301,7 +305,7 @@ function WorkbenchShell({ isDark, onToggleTheme }) {
               ...tr,
               running: false,
               result: ev.result,
-              statusMsg: "核验完成",
+              statusMsg: "分析完成，正文待复核",
             }));
           } else if (ev.type === "error") {
             receivedTerminal = true;
@@ -313,7 +317,6 @@ function WorkbenchShell({ isDark, onToggleTheme }) {
             showToast(ev.message, "error");
           }
         },
-        ctrl.signal
       );
 
       if (!receivedTerminal) {
@@ -339,8 +342,6 @@ function WorkbenchShell({ isDark, onToggleTheme }) {
         }));
         showToast(e.message, "error");
       }
-    } finally {
-      setRunningChat(false);
     }
 
     return threadId;
@@ -349,21 +350,18 @@ function WorkbenchShell({ isDark, onToggleTheme }) {
   const handleExportTurnBrief = async (turn) => {
     const res = turn?.result;
     if (!res) return;
-    if (turn.exportedDoc?.download_url) {
-      const dl = turn.exportedDoc.download_url;
-      const sep = dl.includes("?") ? "&" : "?";
-      window.location.href = `${dl}${sep}scope=${encodeURIComponent(res.scope || commissionScope)}`;
-      return;
-    }
     try {
+      if (turn.exportedDoc?.download_url) {
+        const dl = turn.exportedDoc.download_url;
+        const sep = dl.includes("?") ? "&" : "?";
+        await downloadReport(`${dl}${sep}scope=${encodeURIComponent(res.scope || commissionScope)}`, turn.exportedDoc.title);
+        return;
+      }
       const out = await api.exportTopicBrief({
+        turn_id: res.turn_id,
         scope: res.scope || commissionScope,
         month: res.month || month,
         title: `${(res.month || month).replace("-", "年")}月药事数据分析报告`,
-        question: turn.question,
-        answer: res.answer,
-        tools_used: res.tools_used,
-        monograph_citations: res.monograph_citations,
       });
       if (activeThreadId) {
         updateTurnInThread(activeThreadId, turn.id, (tr) => ({
@@ -372,7 +370,7 @@ function WorkbenchShell({ isDark, onToggleTheme }) {
         }));
       }
       showToast("Word 分析报告已生成并附在当前消息内，正在下载...", "success");
-      window.location.href = `${out.download_url}?scope=${encodeURIComponent(res.scope || commissionScope)}`;
+      await downloadReport(`${out.download_url}?scope=${encodeURIComponent(res.scope || commissionScope)}`, out.title);
     } catch (e) {
       showToast(e.message, "error");
     }
@@ -392,7 +390,11 @@ function WorkbenchShell({ isDark, onToggleTheme }) {
   };
 
   const handleCancelChat = () => {
-    abortRef.current?.abort();
+    if (runningChat) {
+      setActiveThreadId(null);
+      showToast("任务仍在后台运行，可在「最近」查看结果。", "info");
+      return;
+    }
     if (!activeThreadId) return;
     setThreads((prev) =>
       prev.map((t) =>
@@ -406,25 +408,30 @@ function WorkbenchShell({ isDark, onToggleTheme }) {
     );
   };
 
-  const activeThread = useMemo(
-    () => threads.find((t) => t.id === activeThreadId) || null,
-    [threads, activeThreadId]
+  const visibleScope = route === "hospital" ? hospitalId : commissionScope;
+  const visibleThreads = useMemo(
+    () => threads.filter((t) => t.scope === visibleScope && t.month === month && t.portal === route),
+    [threads, visibleScope, month, route]
   );
+  const activeThread = visibleThreads.find((t) => t.id === activeThreadId) || null;
+  const runningChat = Boolean(activeThread?.turns.some((turn) => turn.running));
 
+  const waiting = <p role="status">正在打开工作台…</p>;
+  if (route !== "miniapp" && boot?.current_scope !== visibleScope) {
+    return bootError ? <p role="alert">工作台打开失败：{bootError}。<button onClick={() => window.location.reload()}>重试</button></p> : waiting;
+  }
   return (
-    <>
+    <React.Suspense fallback={waiting}>
       {route === "miniapp" && (
         <MiniappView
           orgs={orgs}
           refreshKey={refreshKey}
-          resetting={resetting}
           isDark={isDark}
           onToggleTheme={onToggleTheme}
-          onResetDemo={handleResetDemo}
           onOpenMonograph={setDrawerDrugId}
           onGoHospital={(org) => navigate("hospital", org)}
           onGoCommission={() => navigate("commission")}
-          onDataChanged={() => setRefreshKey((k) => k + 1)}
+          onDataChanged={refreshData}
           onToast={showToast}
         />
       )}
@@ -448,9 +455,9 @@ function WorkbenchShell({ isDark, onToggleTheme }) {
           isDark={isDark}
           onToggleTheme={onToggleTheme}
           onOpenMonograph={setDrawerDrugId}
-          onDataChanged={() => setRefreshKey((k) => k + 1)}
+          onDataChanged={refreshData}
           onToast={showToast}
-          threads={threads}
+          threads={visibleThreads}
           activeThread={activeThread}
           activeThreadId={activeThreadId}
           runningChat={runningChat}
@@ -486,7 +493,7 @@ function WorkbenchShell({ isDark, onToggleTheme }) {
           onOpenMonograph={setDrawerDrugId}
           onDrillHospital={(org) => navigate("hospital", org)}
           onToast={showToast}
-          threads={threads}
+          threads={visibleThreads}
           activeThread={activeThread}
           activeThreadId={activeThreadId}
           runningChat={runningChat}
@@ -502,7 +509,7 @@ function WorkbenchShell({ isDark, onToggleTheme }) {
       )}
 
       <MonographDrawer drugId={drawerDrugId} onClose={() => setDrawerDrugId(null)} />
-    </>
+    </React.Suspense>
   );
 }
 

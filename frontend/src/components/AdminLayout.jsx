@@ -428,9 +428,9 @@ export default function AdminLayout({
                     aria-label="患者小程序"
                   />
                 </Tooltip>
-                <Popconfirm
+                {portal === "commission" && activeScopeKey === "hubei" && <Popconfirm
                   title="恢复初始演示数据？"
-                  description="将重置本轮新增的缺药登记与审批状态，并刷新 3 份样稿。"
+                  description="将清空本轮登记、审批、会话和报告台账。已导出的 Word 保留在本机报告目录。"
                   okText="确认复位"
                   cancelText="取消"
                   onConfirm={onResetDemo}
@@ -444,7 +444,7 @@ export default function AdminLayout({
                       aria-label="复位演示"
                     />
                   </Tooltip>
-                </Popconfirm>
+                </Popconfirm>}
               </Space>
             </Flex>
           )}

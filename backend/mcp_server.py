@@ -26,6 +26,7 @@ from backend.analytics import (
     get_prescription_audit_summary,
     get_shortage_substitution_check,
     get_surplus_matching,
+    month_bounds,
     list_drugs,
     list_patient_shortages,
     run_data_quality_check,
@@ -35,6 +36,10 @@ from backend.config import DEFAULT_MONTH, MONTHS
 SCOPE = sys.argv[1] if len(sys.argv) > 1 else "hubei"
 TRACE_FILE = Path(sys.argv[2]) if len(sys.argv) > 2 else None
 LOCKED_FACTS_FILE = Path(sys.argv[3]) if len(sys.argv) > 3 and sys.argv[3] else None
+
+# 模型省略月份时，沿用当前任务的截止日。
+if LOCKED_FACTS_FILE and LOCKED_FACTS_FILE.is_file():
+    DEFAULT_MONTH = json.loads(LOCKED_FACTS_FILE.read_text(encoding="utf-8"))["month"]
 
 TOOL_LABELS = {
     "get_locked_monthly_facts": "读取本期锁定月度事实快照",
@@ -104,15 +109,12 @@ def query_supply_shortage(month: str = DEFAULT_MONTH, status: str = "") -> dict[
         "monthly_shortage_trend": facts["monthly_shortage_trend"],
         "recent_requests": [
             {
-                "request_no": r["request_no"],
                 "hospital": r["dept_name"],
                 "drug": f"{r['common_name']}({r['spec']})",
                 "age_group": r["age_group"],
                 "source_channel": r["source_channel"],
                 "verify_type": r["verify_type"],
                 "status": r["status"],
-                "resolution_note": r["resolution_note"],
-                "created_at": r["created_at"],
             }
             for r in rows[:15]
         ],
@@ -129,8 +131,9 @@ def query_supply_shortage(month: str = DEFAULT_MONTH, status: str = "") -> dict[
 @server.tool()
 def query_inventory_forecast(query: str = "", risk_filter: str = "") -> dict[str, Any]:
     """查询实时库存、近效期批次、预计可撑天数、未来 14 天需求预测、建议备药量及跨院余缺撮合清单。"""
-    fc = get_inventory_and_forecast(SCOPE, query=query, risk_filter=risk_filter)
-    matching = get_surplus_matching(SCOPE)
+    cutoff = month_bounds(DEFAULT_MONTH)[1]
+    fc = get_inventory_and_forecast(SCOPE, query=query, risk_filter=risk_filter, as_of=cutoff)
+    matching = get_surplus_matching(SCOPE, as_of=cutoff)
     result = {
         "scope_name": fc["scope_name"],
         "as_of": fc["as_of"],
@@ -193,7 +196,8 @@ def lookup_drug_monograph(
             ],
         }
 
-    detail = get_monograph_detail(target_id)
+    cutoff = month_bounds(DEFAULT_MONTH)[1]
+    detail = get_monograph_detail(target_id, cutoff)
     # 聚焦核心临床字段 + 标注完整 37 项已齐备
     key_fields = {
         f["key"]: {"label": f["label"], "value": f["value"]}
@@ -219,7 +223,7 @@ def lookup_drug_monograph(
     if not org_for_check and SCOPE != "hubei" and not SCOPE.startswith("YGT_"):
         org_for_check = SCOPE
     if org_for_check:
-        res["substitution_safety_card"] = get_shortage_substitution_check(target_id, org_for_check)
+        res["substitution_safety_card"] = get_shortage_substitution_check(target_id, org_for_check, as_of=cutoff)
 
     _record_trace(
         "lookup_drug_monograph",

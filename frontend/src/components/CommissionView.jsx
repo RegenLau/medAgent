@@ -65,12 +65,15 @@ export default function CommissionView({
   const { token } = theme.useToken();
 
   useEffect(() => {
-    Promise.all([api.overview(scope, month), api.matching(scope)])
+    let active = true;
+    Promise.all([api.overview(scope, month), api.matching(scope, month)])
       .then(([ov, mt]) => {
+        if (!active) return;
         setOverview(ov);
         setMatching(mt);
       })
-      .catch((e) => onToast?.(e.message, "error"));
+      .catch((e) => active && onToast?.(e.message, "error"));
+    return () => { active = false; };
   }, [scope, month, refreshKey]);
 
   // 组装「省—医共体—单院」范围选项（复用后端原生支持的 scope 体系）
@@ -347,7 +350,7 @@ export default function CommissionView({
       render: (v) => <span className="tabular-nums">{v} 笔</span>,
     },
     {
-      title: "待处理",
+      title: "未满足",
       dataIndex: "pending",
       key: "pending",
       align: "right",
@@ -510,7 +513,7 @@ export default function CommissionView({
                 <Flex justify="space-between" style={{ marginTop: 8, fontSize: 12, color: token.colorTextTertiary }}>
                   <span>涉 {kpi?.varieties ?? 0} 品规</span>
                   <span style={{ color: (kpi?.pending ?? 0) > 0 ? token.colorError : token.colorTextTertiary }}>
-                    待处理 {kpi?.pending ?? 0} 笔
+                    未满足 {kpi?.pending ?? 0} 笔
                   </span>
                 </Flex>
               </Card>
@@ -522,9 +525,9 @@ export default function CommissionView({
                 size="small"
                 onClick={() => setActiveNav("matching")}
               >
-                <Statistic title="14 天断货高危品规" value={inv?.high_risk_count ?? 0} suffix="条" />
+                <Statistic title="14 天断货高危品规" value={inv?.high_risk_count ?? 0} formatter={inv?.snapshot_available ? undefined : () => "缺数"} suffix={inv?.snapshot_available ? "条" : undefined} />
                 <Flex justify="space-between" style={{ marginTop: 8, fontSize: 12, color: token.colorTextTertiary }}>
-                  <span>临期批次 {inv?.near_expiry_count ?? 0}</span>
+                  <span>临期批次 {inv?.snapshot_available ? inv.near_expiry_count : "—"}</span>
                   <span style={{ color: token.colorPrimary }}>可撮合 {matching?.matches?.length ?? 0} 组 →</span>
                 </Flex>
               </Card>
@@ -552,7 +555,7 @@ export default function CommissionView({
               >
                 <Statistic title="8 表数据质量体检" value={dq?.issue_count ?? 0} suffix="项待核" />
                 <Flex justify="space-between" style={{ marginTop: 8, fontSize: 12, color: token.colorTextTertiary }}>
-                  <span>37 字段映射 100%</span>
+                  <span>说明书映射 {dq?.mapping_pct != null ? `${dq.mapping_pct}%` : "待核"}</span>
                   <span style={{ color: token.colorPrimary }}>查看详情 →</span>
                 </Flex>
               </Card>
@@ -569,14 +572,14 @@ export default function CommissionView({
                   <DualAxes key={`trend-${isDark ? "dark" : "light"}`} {...trendChartConfig} />
                 )}
                 <Text type="secondary" style={{ display: "block", marginTop: 8, fontSize: 12 }}>
-                  11 月儿童门急诊处方量较 9 月翻倍，同步拉高儿科退热与呼吸系统品种缺药登记。
+                  {overview?.as_of && `截至 ${overview.as_of}，柱形按发药包装数量汇总，折线按患者登记笔数汇总。`}
                 </Text>
               </Card>
             </Col>
 
             <Col xs={24} lg={12}>
               <Card
-                title="按治疗领域（14 西药 + 11 中成药）处方分布"
+                title="各治疗领域发药量（包装单位）"
                 extra={<Tag variant="filled">单归属不重复累加</Tag>}
               >
                 {categoryChartConfig && (

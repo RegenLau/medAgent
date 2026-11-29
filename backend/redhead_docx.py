@@ -408,11 +408,13 @@ def _render_monthly_report(
 
     kpi_rows = [
         ["监测维度", "核心指标", "本期数值", "口径与说明"],
-        ["患者缺药闭环", "新增患者缺药登记 / 已满足", f"{kpi['registered']} 笔 / {kpi['resolved']} 笔（满足率 {kpi['resolve_rate']}%）", f"待处理 {kpi['pending']} 笔，涉及 {kpi['varieties']} 个品规"],
+        ["患者缺药闭环", "新增患者缺药登记 / 已满足", f"{kpi['registered']} 笔 / {kpi['resolved']} 笔（满足率 {kpi['resolve_rate']}%）", f"未满足 {kpi['pending']} 笔，涉及 {kpi['varieties']} 个品规"],
         ["重点人群需求", "儿童 / 老年患者缺药登记", f"儿童 {kpi['pediatric_requests']} 笔 / 老年 {kpi['elderly_requests']} 笔", "独立建账，与机构余缺报缺不重复累加"],
         ["院内库存风险", "断货高危 / 库存预警 / 临期批次", f"{inv['high_risk_count']} 条 / {inv['medium_risk_count']} 条 / {inv['near_expiry_count']} 条", f"其中零库存 {inv['zero_stock_count']} 条，冷链风险 {inv['cold_chain_alert_count']} 条"],
         ["审方中心运行", "门急诊总处方 / 处方合格率", f"{audit['total_cnt']} 张 / {audit['ok_rate']}%", f"系统不合理率 {audit['sys_bad_rate']}%，药师干预有效率 {audit['phar_fix_ok_rate']}%（重算）"],
     ]
+    if not inv.get("snapshot_available", True):
+        kpi_rows[3][2:] = ["缺少库存快照", "本期未计算库存风险和调剂建议"]
     _add_data_table(doc, kpi_rows, [3.0, 4.2, 4.4, 4.0], center_from=2)
 
     with TemporaryDirectory(prefix="dsh-charts-") as tmp:
@@ -517,7 +519,7 @@ def _render_monthly_report(
     # 附表页
     doc.add_page_break()
     _add_h1(doc, "附表一　各接入医疗机构缺药登记与处置对照表")
-    cov_rows = [["医疗机构", "所属医共体", "等级", "登记(笔)", "已满足", "待处理", "涉及品规", "满足率"]]
+    cov_rows = [["医疗机构", "所属医共体", "等级", "登记(笔)", "已满足", "未满足", "涉及品规", "满足率"]]
     for c in facts.get("coverage", []):
         cov_rows.append(
             [
@@ -546,7 +548,7 @@ def _render_monthly_report(
     _add_data_table(doc, cov_rows, [3.3, 2.5, 1.3, 1.6, 1.6, 1.6, 1.8, 1.9], center_from=2, bold_last=True)
 
     _add_h1(doc, "附表二　本期缺药品规明细（按标准品规去重合并）")
-    item_rows = [["标准品规", "规格", "治疗领域", "储运", "登记", "已满足", "待处理", "涉及医院"]]
+    item_rows = [["标准品规", "规格", "治疗领域", "储运", "登记", "已满足", "未满足", "涉及医院"]]
     for it in facts.get("shortage_items", []):
         item_rows.append(
             [
@@ -567,7 +569,7 @@ def _render_monthly_report(
     _add_body(
         doc,
         f"1. 数据来源：{facts.get('source_note', '')}。\n"
-        f"2. 隐私与本地合规：审方明细 idCardNo 已全部执行不可逆去标识化，仅保留年龄段与性别；所有分析与正文数字均通过药事智能体快照白名单一致性核验。\n"
+        f"2. 隐私与本地合规：审方明细 idCardNo 已全部执行不可逆去标识化，仅保留年龄段与性别；表内指标由统计快照生成，分析正文须经药师复核。\n"
         f"3. 临床边界：预测备药量为近90日样本基线测算，临床备选与跨院调剂建议须经医疗机构医师及药师评估复核后执行。",
         indent=False,
         color=MUTED_RGB,
@@ -727,8 +729,8 @@ def _render_plain_report(
     _add_h2(doc, "附注：数据口径与安全说明")
     _add_body(
         doc,
-        f"本报告由药事智能体基于只读工具（{'、'.join(tools_used) if tools_used else '药事统计与说明书工具'}）生成；"
-        "审方明细身份证号已脱敏；临床备选与跨院调剂建议须经医疗机构医师与药师评估确认。",
+        ("记录的只读工具：" + "、".join(tools_used) + "。" if tools_used else "手工草稿，无工具执行回执。")
+        + "表内指标取自统计快照，分析正文待人工复核。审方明细身份证号已脱敏；临床备选与跨院调剂建议须经医疗机构医师与药师评估确认。",
         indent=False,
         color=MUTED_RGB,
         size=10.0,

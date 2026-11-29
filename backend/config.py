@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 DATA_DIR = Path(os.environ.get("PHARMACY_DATA_DIR", ROOT / ".local")).resolve()
 DB_PATH = DATA_DIR / "pharmacy_dsh.sqlite3"
 REPORTS_DIR = DATA_DIR / "reports"
-SAMPLES_DIR = ROOT / "样例"
+SAMPLES_DIR = Path(os.environ.get("PHARMACY_SAMPLES_DIR", ROOT / "样例")).resolve()
 SKILLS_DIR = ROOT / ".dsh" / "skills"
 STATIC_DIR = ROOT / "backend" / "static"
 

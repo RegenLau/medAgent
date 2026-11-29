@@ -12,6 +12,7 @@ from pathlib import Path
 # 强制使用独立临时数据目录，避免污染本机演示库
 _TMP_DIR = tempfile.TemporaryDirectory(prefix="pharmacy-dsh-test-")
 os.environ["PHARMACY_DATA_DIR"] = _TMP_DIR.name
+os.environ["PHARMACY_SAMPLES_DIR"] = str(Path(_TMP_DIR.name) / "samples")
 
 from fastapi.testclient import TestClient
 
@@ -119,6 +120,7 @@ class PharmacyWorkbenchTests(unittest.TestCase):
             self.assertEqual(len(boot["orgs"]), 4)
             self.assertEqual(len(boot["dsh_skills"]), 5)
 
+            self.assertEqual(client.post("/api/session", json={"scope": "hf_lead"}).status_code, 200)
             before = client.get("/api/overview?scope=hf_lead&month=2026-11").json()["shortage_kpi"]["registered"]
             # 1. 患者端提交缺药单
             res_sub = client.post(
@@ -154,7 +156,9 @@ class PharmacyWorkbenchTests(unittest.TestCase):
             self.assertEqual(upd.status_code, 200)
             self.assertEqual(upd.json()["item"]["status"], "已满足")
 
-            # 4. 专题红头专报导出并验证下载
+            self.assertEqual(client.post("/api/demo/reset").status_code, 403)
+            self.assertEqual(client.post("/api/session", json={"scope": "hubei"}).status_code, 200)
+            # 4. 专题 Word 导出并验证下载
             exp = client.post(
                 "/api/reports/topic-brief",
                 json={
@@ -197,10 +201,12 @@ class PharmacyWorkbenchTests(unittest.TestCase):
                 "scope_name": "湖北省",
                 "month": month,
                 "can_export_brief": True,
+                "_facts": analytics.build_monthly_facts(scope, month),
             }
 
         with patch.object(main, "run_workbuddy_chat", side_effect=fake_chat):
             with TestClient(main.app) as client:
+                client.post("/api/session", json={"scope": "hubei"})
                 with client.stream(
                     "POST",
                     "/api/agent/chat/stream",
@@ -214,6 +220,7 @@ class PharmacyWorkbenchTests(unittest.TestCase):
 
     def test_09_agent_exported_word_is_plain_report_without_redhead(self) -> None:
         with TestClient(main.app) as client:
+            client.post("/api/session", json={"scope": "hubei"})
             exp = client.post(
                 "/api/reports/topic-brief",
                 json={
@@ -234,6 +241,110 @@ class PharmacyWorkbenchTests(unittest.TestCase):
             self.assertIn("药事数据分析报告", xml)
             self.assertNotIn("thickThinSmallGap", xml)
             self.assertNotIn("鄂药监专", xml)
+
+    def test_10_matching_respects_expiry_and_shared_batch_quantity(self):
+        self.addCleanup(seed_data.seed_all, force_reset=True)
+        totals = {}
+        for match in analytics.get_surplus_matching("hubei")["matches"]:
+            key = (match["donor_org_id"], match["std_drug_id"], match["donor_batch_no"])
+            totals[key] = totals.get(key, 0) + match["suggested_transfer_qty"]
+            self.assertLessEqual(totals[key], match["donor_surplus"])
+        key = ("tc_lead", "YP-1003", "B20250803")
+        self.assertIn(key, totals)
+        with db.get_conn() as conn:
+            conn.execute("""UPDATE his_hos_drug_inventory SET expire_date='2026-11-27'
+                         WHERE std_org_id=? AND std_drug_id=? AND batch_no=?""", key)
+        matches = analytics.get_surplus_matching("hubei")["matches"]
+        self.assertFalse(any((m["donor_org_id"], m["std_drug_id"], m["donor_batch_no"]) == key for m in matches))
+        sources = analytics.get_shortage_substitution_check("YP-1003", "hf_lead")["same_drug_transfer_sources"]
+        self.assertFalse(any(s["std_org_id"] == key[0] for s in sources))
+
+    def test_11_monthly_cutoff_and_inventory_snapshot(self):
+        self.addCleanup(seed_data.seed_all, force_reset=True)
+        sept = analytics.build_monthly_facts("hf_lead", "2026-09")
+        self.assertFalse(sept["inventory_summary"]["snapshot_available"])
+        self.assertEqual([r["month"] for r in sept["monthly_pres_trend"]], ["2026-09"])
+        self.assertEqual([r["month"] for r in sept["monthly_shortage_trend"]], ["2026-09"])
+        initial = analytics.get_inventory_and_forecast("hf_lead")["items"]
+        with db.get_conn() as conn:
+            row = dict(conn.execute("""SELECT * FROM his_hos_drug_inventory
+                WHERE std_org_id='hf_lead' AND std_drug_id='YP-1001'""").fetchone())
+            row.update(id="test-earlier", inventory_date="2026-11-27", inventory_num=999)
+            conn.execute(f"INSERT INTO his_hos_drug_inventory({','.join(row)}) VALUES({','.join('?' for _ in row)})",
+                         tuple(row.values()))
+        self.assertEqual(analytics.get_inventory_and_forecast("hf_lead")["items"], initial)
+        self.assertEqual(analytics.build_monthly_facts("hf_lead", "2026-09"), sept)
+
+    def test_12_patient_receipts_and_patient_notes(self):
+        from backend import mcp_server
+        self.addCleanup(seed_data.seed_all, force_reset=True)
+        with TestClient(main.app) as alice, TestClient(main.app) as bob:
+            progress = "/api/miniapp/shortages?org_id=hf_lead"
+            self.assertEqual(alice.get(progress).json()["items"], [])
+            data = {"std_org_id": "hf_lead", "std_drug_id": "YP-1001", "age_group": "成人"}
+            submitted = alice.post("/api/miniapp/shortages", json=data).json()["item"]
+            self.assertEqual([i["id"] for i in alice.get(progress).json()["items"]], [submitted["id"]])
+            self.assertEqual(bob.get(progress).json()["items"], [])
+            self.assertEqual(alice.post("/api/demo/reset").status_code, 403)
+            analytics.update_patient_shortage(submitted["id"], scope="hf_lead", verify_type="临时断货",
+                                              status="处理中", resolution_note="仅患者可见的测试备注")
+            self.assertEqual(alice.get(progress).json()["items"][0]["resolution_note"], "仅患者可见的测试备注")
+            from unittest.mock import patch
+            with patch.object(mcp_server, "SCOPE", "hf_lead"), patch.object(mcp_server, "TRACE_FILE", None):
+                self.assertNotIn("仅患者可见的测试备注", str(mcp_server.query_supply_shortage()))
+
+    def test_13_report_counts_and_server_side_turn(self):
+        self.addCleanup(seed_data.seed_all, force_reset=True)
+        facts = analytics.build_monthly_facts("hubei")
+        for claim in ("本期患者缺药登记100笔", "登记 100 笔"):
+            self.assertFalse(dsh_agent.verify_numbers_against_facts([claim], facts)[0])
+        source = {"scope": "hubei", "month": "2026-11", "question": "查本期登记",
+                  "answer": "使用原回答及其锁定的统计范围。", "tools_used": ["query_supply_shortage"],
+                  "monograph_citations": []}
+        turn_id = report_service.archive_answer(source, facts)
+        payload = {"scope": "hubei", "month": "2026-11", "title": "核对", "question": "查本期登记",
+                   "answer": "本期患者缺药登记为999999笔。", "tools_used": ["未执行的工具"], "monograph_citations": []}
+        with self.assertRaisesRegex(ValueError, "登记数"):
+            report_service.export_topic_brief(**payload)
+        out = report_service.export_topic_brief(**payload, turn_id=turn_id)
+        with TestClient(main.app) as client:
+            client.post("/api/session", json={"scope": "hubei"})
+            archived = client.post("/api/reports/topic-brief", json={"scope": "hubei", "turn_id": turn_id})
+            self.assertEqual(archived.status_code, 201)
+        row = report_service.get_report(out["id"], "hubei")
+        self.assertEqual(row["verified_numbers"], 0)
+        self.assertEqual(row["tools_used"], source["tools_used"])
+        self.assertEqual(row["draft"]["answer"], source["answer"])
+        self.assertEqual(row["facts"], facts)
+        with self.assertRaises(ValueError):
+            report_service.read_answer(turn_id, "hf_lead", "2026-11")
+
+    def test_14_quality_coverage_and_review_guard(self):
+        self.addCleanup(seed_data.seed_all, force_reset=True)
+        with db.get_conn() as conn:
+            conn.execute("DELETE FROM drug_monographs WHERE std_drug_id='YP-1001'")
+            conn.execute("UPDATE drug_monographs SET dosage='' WHERE std_drug_id='YP-1002'")
+        quality = analytics.run_data_quality_check("hubei")
+        self.assertEqual(quality["mapping_pct"], 95)
+        incomplete = next(i for i in quality["issues"] if i["code"] == "DQ_MONOGRAPH_FIELDS")
+        self.assertIn("18/19", incomplete["title"])
+        self.assertIn("YP-1002（dosage）", incomplete["detail"])
+        self.assertIn("DQ_MONOGRAPH_COVERAGE", [issue["code"] for issue in quality["issues"]])
+        self.assertFalse(any("19/20" in text for text in quality["passed_checks"]))
+        row = next(r for r in analytics.list_patient_shortages("hf_lead") if r["std_drug_id"] == "YP-1001")
+        with self.assertRaisesRegex(ValueError, "说明书"):
+            analytics.update_patient_shortage(row["id"], scope="hf_lead", verify_type="临时断货", status="已满足")
+
+    def test_15_staff_scope_and_parallel_portals(self):
+        with TestClient(main.app) as client:
+            self.assertEqual(client.get("/api/shortages").status_code, 403)
+            selected = client.post("/api/session", json={"scope": "hf_lead"}).json()
+            hospital_tab = {"x-dsh-session": selected["ticket"]}
+            client.post("/api/session", json={"scope": "hubei"})
+            self.assertEqual(client.get("/api/shortages?scope=hf_lead", headers=hospital_tab).status_code, 200)
+            self.assertEqual(client.get("/api/shortages?scope=hubei", headers=hospital_tab).status_code, 403)
+            self.assertEqual(client.post("/api/demo/reset", headers=hospital_tab).status_code, 403)
+            self.assertEqual(client.get("/api/shortages?scope=hubei").status_code, 200)
 
 
 if __name__ == "__main__":

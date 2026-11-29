@@ -36,7 +36,10 @@ from .config import (
 )
 from .dsh_agent import friendly_agent_error, run_workbuddy_chat
 from .seed_data import seed_all
+from .db import get_conn
 
+DEMO_LOCK = threading.RLock()
+ACTIVE_CHATS: set[str] = set()
 COOKIE_NAME = "pharmacy_dsh_session"
 SIGNING_KEY = secrets.token_bytes(32)
 
@@ -87,15 +90,26 @@ def _valid_identities() -> set[str]:
 
 
 def current_actor(req: Request) -> str:
-    raw = req.cookies.get(COOKIE_NAME, "")
+    raw = req.headers.get("x-dsh-session", req.cookies.get(COOKIE_NAME, ""))
     identity = raw.partition(".")[0]
     if identity and identity in _valid_identities() and secrets.compare_digest(raw.encode(), _sign(identity).encode()):
         return identity
-    # 若前端通过 header 指定了演示身份（首次打开页面时平滑回落到默认或请求身份）
-    header_scope = req.headers.get("x-dsh-scope", "").strip()
-    if header_scope and header_scope in _valid_identities():
-        return header_scope
-    return PROVINCE_SCOPE
+    return "patient"
+
+
+def staff_scope(actor: str, requested: str | None) -> str:
+    if actor == "patient":
+        raise HTTPException(403, "请先选择工作台演示身份。")
+    target = requested or actor
+    if target == actor:
+        return target
+    if target not in _valid_identities():
+        raise HTTPException(422, "所选统计范围无效。")
+    if actor == PROVINCE_SCOPE:
+        return target
+    if any(org["ygt_id"] == actor and org["std_org_id"] == target for org in analytics.list_orgs()):
+        return target
+    raise HTTPException(403, "当前演示身份不能访问该机构。")
 
 
 # ---------------- Request Models ----------------
@@ -109,7 +123,7 @@ class PatientShortageCreate(BaseModel):
     std_org_id: str
     std_drug_id: str
     patient_alias: str = Field(default="李**", max_length=20)
-    age_group: Literal["儿童", "成人", "老年"] = "儿童"
+    age_group: Literal["儿童", "成人", "老年"]
     source_channel: Literal["拍药盒OCR", "扫69码", "搜索选药", "处方码识别"] = "拍药盒OCR"
     requested_qty: int = Field(default=1, ge=1, le=20)
     expected_date: str = "2026-11-30"
@@ -130,6 +144,7 @@ class MonthlyReportCreate(BaseModel):
 
 
 class AgentChatRequest(BaseModel):
+    previous_turn_id: str = ""
     scope: str | None = None
     month: str = DEFAULT_MONTH
     skill_hint: str = "adhoc-topic-report"
@@ -137,11 +152,12 @@ class AgentChatRequest(BaseModel):
 
 
 class TopicExportRequest(BaseModel):
+    turn_id: str = ""
     scope: str | None = None
     month: str = DEFAULT_MONTH
     title: str = Field(default="", max_length=120)
-    question: str = Field(min_length=2, max_length=600)
-    answer: str = Field(min_length=10, max_length=8000)
+    question: str = Field(default="", max_length=600)
+    answer: str = Field(default="", max_length=8000)
     tools_used: list[str] = Field(default_factory=list)
     monograph_citations: list[dict[str, Any]] = Field(default_factory=list)
 
@@ -186,15 +202,21 @@ def set_session(body: SessionSelect, response: Response):
     if body.scope not in _valid_identities():
         raise HTTPException(422, "所选演示身份范围无效。")
     response.set_cookie(COOKIE_NAME, _sign(body.scope), httponly=True, samesite="strict")
-    return {"scope": body.scope}
+    return {"scope": body.scope, "ticket": _sign(body.scope)}
 
 
 @app.post("/api/demo/reset")
-def reset_demo():
-    """演示老手配件：1 秒恢复全部初始剧情数据，便于下一场向领导演示。"""
-    counts = seed_all(force_reset=True)
-    samples = report_service.generate_takeaway_samples()
-    return {"ok": True, "counts": counts, "samples_refreshed": len(samples)}
+def reset_demo(actor: str = Depends(current_actor)):
+    if actor != PROVINCE_SCOPE:
+        raise HTTPException(403, "请在省级演示管理入口复位。")
+    with DEMO_LOCK:
+        with get_conn() as conn:
+            busy = conn.execute("SELECT 1 FROM reports WHERE status IN ('queued','running') LIMIT 1").fetchone()
+        if ACTIVE_CHATS or busy:
+            raise HTTPException(409, "仍有任务正在生成，请在完成后复位。")
+        counts = seed_all(force_reset=True)
+        samples = report_service.generate_takeaway_samples(force=False)
+    return {"ok": True, "counts": counts, "sample_count": len(samples)}
 
 
 # ---------------- Drug Catalog & 37-Field Monograph APIs ----------------
@@ -214,7 +236,8 @@ def monograph_detail(std_drug_id: str):
 
 
 @app.get("/api/substitution/{std_drug_id}")
-def substitution_card(std_drug_id: str, org_id: str = Query(default="hf_lead")):
+def substitution_card(std_drug_id: str, org_id: str = Query(default="hf_lead"), actor: str = Depends(current_actor)):
+    staff_scope(actor, org_id)
     try:
         return analytics.get_shortage_substitution_check(std_drug_id, org_id)
     except ValueError as exc:
@@ -258,7 +281,7 @@ def get_shortages(
     status: str = "",
     actor: str = Depends(current_actor),
 ):
-    target_scope = scope or actor
+    target_scope = staff_scope(actor, scope)
     try:
         items = analytics.list_patient_shortages(target_scope, month=month, status=status)
     except ValueError as exc:
@@ -266,8 +289,27 @@ def get_shortages(
     return {"scope": target_scope, "items": items}
 
 
+def patient_owner(req: Request, response: Response) -> str:
+    token = req.cookies.get("dsh_patient_receipt", "")
+    if len(token) != 64:
+        token = secrets.token_hex(32)
+        response.set_cookie("dsh_patient_receipt", token, httponly=True, samesite="strict", path="/api/miniapp")
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+@app.get("/api/miniapp/shortages")
+def patient_progress(org_id: str, owner: str = Depends(patient_owner)):
+    try:
+        rows = analytics.list_patient_shortages(org_id, owner_hash=owner)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
+    fields = ("id", "request_no", "common_name", "requested_qty", "requested_unit",
+              "source_channel", "created_at", "status", "resolution_note")
+    return {"items": [{key: row[key] for key in fields} for row in rows]}
+
+
 @app.post("/api/miniapp/shortages", status_code=201)
-def submit_patient_shortage(body: PatientShortageCreate):
+def submit_patient_shortage(body: PatientShortageCreate, owner: str = Depends(patient_owner)):
     try:
         created = analytics.create_patient_shortage(
             std_org_id=body.std_org_id,
@@ -277,6 +319,7 @@ def submit_patient_shortage(body: PatientShortageCreate):
             source_channel=body.source_channel,
             requested_qty=body.requested_qty,
             expected_date=body.expected_date,
+            owner_hash=owner,
         )
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from None
@@ -285,7 +328,7 @@ def submit_patient_shortage(body: PatientShortageCreate):
 
 @app.patch("/api/shortages/{req_id}")
 def resolve_patient_shortage(req_id: str, body: ShortageUpdate, scope: str | None = None, actor: str = Depends(current_actor)):
-    target_scope = scope or actor
+    target_scope = staff_scope(actor, scope)
     try:
         updated = analytics.update_patient_shortage(
             req_id,
@@ -310,7 +353,7 @@ def overview(
     month: str = DEFAULT_MONTH,
     actor: str = Depends(current_actor),
 ):
-    target_scope = scope or actor
+    target_scope = staff_scope(actor, scope)
     try:
         return analytics.build_monthly_facts(target_scope, month)
     except ValueError as exc:
@@ -325,7 +368,7 @@ def inventory_forecast(
     category: str = "",
     actor: str = Depends(current_actor),
 ):
-    target_scope = scope or actor
+    target_scope = staff_scope(actor, scope)
     try:
         return analytics.get_inventory_and_forecast(
             target_scope, query=query, risk_filter=risk_filter, category=category
@@ -335,10 +378,10 @@ def inventory_forecast(
 
 
 @app.get("/api/matching")
-def surplus_matching(scope: str | None = None, actor: str = Depends(current_actor)):
-    target_scope = scope or actor
+def surplus_matching(scope: str | None = None, actor: str = Depends(current_actor), month: str = DEFAULT_MONTH):
+    target_scope = staff_scope(actor, scope)
     try:
-        return analytics.get_surplus_matching(target_scope)
+        return analytics.get_surplus_matching(target_scope, as_of=analytics.month_bounds(month)[1])
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from None
 
@@ -349,7 +392,7 @@ def prescription_audit(
     month: str = DEFAULT_MONTH,
     actor: str = Depends(current_actor),
 ):
-    target_scope = scope or actor
+    target_scope = staff_scope(actor, scope)
     try:
         return analytics.get_prescription_audit_summary(target_scope, month=month)
     except ValueError as exc:
@@ -362,7 +405,7 @@ def data_quality(
     month: str = DEFAULT_MONTH,
     actor: str = Depends(current_actor),
 ):
-    target_scope = scope or actor
+    target_scope = staff_scope(actor, scope)
     try:
         return analytics.run_data_quality_check(target_scope, month=month)
     except ValueError as exc:
@@ -375,30 +418,51 @@ def data_quality(
 @app.post("/api/agent/chat/stream")
 async def agent_chat_stream(body: AgentChatRequest, actor: str = Depends(current_actor)):
     """药事智能体 DSH 流式问数接口（SSE 实时推送工具调用过程、核查摘要与最终结论）。"""
-    target_scope = body.scope or actor
-    if target_scope not in _valid_identities():
-        raise HTTPException(422, "未知的统计范围。")
+    target_scope = staff_scope(actor, body.scope)
     if body.month not in MONTHS:
         raise HTTPException(422, "不支持的统计月份。")
 
+    previous = None
+    if body.previous_turn_id:
+        try:
+            previous, _ = report_service.read_answer(body.previous_turn_id, target_scope, body.month)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from None
+    prompt = body.question
+    if previous:
+        prompt = (f"上轮问题：{previous['question']}\n上轮回答：{previous['answer'][:4000]}\n"
+                  f"本轮问题：{body.question}")
+
+    run_id = secrets.token_hex(16)
     ev_q: queue.Queue[dict[str, Any] | None] = queue.Queue()
 
     def worker():
         try:
             res = run_workbuddy_chat(
                 target_scope,
-                body.question,
+                prompt,
                 skill_hint=body.skill_hint,
                 month=body.month,
                 on_event=lambda e: ev_q.put(e),
             )
+            res["question"] = body.question
+            facts = res.pop("_facts")
+            res["turn_id"] = report_service.archive_answer(res, facts)
             ev_q.put({"type": "done", "result": res})
         except Exception as exc:
             ev_q.put({"type": "error", "message": friendly_agent_error(exc)})
         finally:
+            with DEMO_LOCK:
+                ACTIVE_CHATS.discard(run_id)
             ev_q.put(None)
 
-    threading.Thread(target=worker, daemon=True).start()
+    with DEMO_LOCK:
+        ACTIVE_CHATS.add(run_id)
+        try:
+            threading.Thread(target=worker, daemon=True).start()
+        except RuntimeError:
+            ACTIVE_CHATS.discard(run_id)
+            raise
 
     async def event_gen():
         while True:
@@ -416,44 +480,47 @@ async def agent_chat_stream(body: AgentChatRequest, actor: str = Depends(current
 
 @app.get("/api/reports")
 def list_reports(scope: str | None = None, actor: str = Depends(current_actor)):
-    target_scope = scope or actor
+    target_scope = staff_scope(actor, scope)
     return {"items": report_service.list_reports(target_scope)}
 
 
 @app.post("/api/reports", status_code=202)
 def create_monthly_report(body: MonthlyReportCreate, req: Request, actor: str = Depends(current_actor)):
-    target_scope = body.scope or actor
+    target_scope = staff_scope(actor, body.scope)
     if body.month not in MONTHS:
         raise HTTPException(422, "不支持的统计月份。")
     if not get_llm_settings()["key_configured"]:
         raise HTTPException(409, "请先在项目根目录 .env 填写 DEEPSEEK_API_KEY 后再生成月报。")
     template = "provincial_monthly" if target_scope == PROVINCE_SCOPE else body.template_type
-    job_id, is_new = report_service.create_monthly_job(target_scope, body.month, template)
-    if is_new:
-        req.app.state.pool.submit(report_service.run_monthly_job, job_id)
+    with DEMO_LOCK:
+        job_id, is_new = report_service.create_monthly_job(target_scope, body.month, template)
+        if is_new:
+            req.app.state.pool.submit(report_service.run_monthly_job, job_id)
     return {"id": job_id, "queued": is_new}
 
 
 @app.post("/api/reports/topic-brief", status_code=201)
 def create_topic_brief(body: TopicExportRequest, actor: str = Depends(current_actor)):
-    target_scope = body.scope or actor
+    target_scope = staff_scope(actor, body.scope)
     try:
-        return report_service.export_topic_brief(
-            scope=target_scope,
-            month=body.month,
-            title=body.title,
-            question=body.question,
-            answer=body.answer,
-            tools_used=body.tools_used,
-            monograph_citations=body.monograph_citations,
-        )
+        with DEMO_LOCK:
+            return report_service.export_topic_brief(
+                scope=target_scope,
+                month=body.month,
+                title=body.title,
+                turn_id=body.turn_id,
+                question=body.question,
+                answer=body.answer,
+                tools_used=body.tools_used,
+                monograph_citations=body.monograph_citations,
+            )
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from None
 
 
 @app.get("/api/reports/{job_id}")
 def get_report_detail(job_id: str, scope: str | None = None, actor: str = Depends(current_actor)):
-    target_scope = scope or actor
+    target_scope = staff_scope(actor, scope)
     row = report_service.get_report(job_id, target_scope)
     if not row:
         raise HTTPException(404, "未找到该报告记录。")
@@ -462,7 +529,7 @@ def get_report_detail(job_id: str, scope: str | None = None, actor: str = Depend
 
 @app.get("/api/reports/{job_id}/word")
 def download_report_word(job_id: str, scope: str | None = None, actor: str = Depends(current_actor)):
-    target_scope = scope or actor
+    target_scope = staff_scope(actor, scope)
     row = report_service.get_report(job_id, target_scope)
     if not row:
         raise HTTPException(404, "未找到该报告记录。")

@@ -121,6 +121,25 @@ def _extract_json_object(raw: str) -> str:
     return text
 
 
+def conflicting_report_counts(text: str, facts: dict[str, Any]) -> list[str]:
+    """核对明确标为本期或汇总的登记数。分院、分品规等明细要按对应范围核验。"""
+    kpi = facts["shortage_kpi"]
+    metrics = (
+        (r"(?:患者)?(?:缺药登记|登记缺药|登记)", "笔", kpi["registered"]),
+        (r"(?:缺药登记)?已满足", "笔", kpi["resolved"]),
+        (r"(?:患者)?未满足", "笔", kpi["pending"]),
+        (r"(?:患者)?待处理", "笔", kpi["open_requests"]),
+        (r"(?:门急诊)?总处方", "张", facts["audit_kpis"]["total_cnt"]),
+    )
+    conflicts = []
+    for label, unit, expected in metrics:
+        pattern = rf"(?:^|本期|本月|合计|共)\s*(?:全省|全院|试点)?(?:新增)?{label}(?:数|为|共|合计|：|\s)*([\d,]+)\s*{unit}"
+        for number in re.findall(pattern, text):
+            if int(number.replace(",", "")) != expected:
+                conflicts.append(number)
+    return conflicts
+
+
 def verify_numbers_against_facts(text_blocks: list[str], facts: dict[str, Any]) -> tuple[bool, list[str]]:
     """数字白名单防幻觉校验：确认正文引用的关键数字均可回溯到事实快照或固定药学常数。"""
     num_re = re.compile(r"\d+(?:\.\d+)?")
@@ -140,6 +159,7 @@ def verify_numbers_against_facts(text_blocks: list[str], facts: dict[str, Any]) 
         val = Decimal(token)
         if val not in permitted and token not in unknown:
             unknown.append(token)
+    unknown.extend(n for n in conflicting_report_counts(combined, facts) if n not in unknown)
     return len(unknown) == 0, unknown
 
 
@@ -209,7 +229,7 @@ def run_monthly_report_skill(
             raise RuntimeError(f"药事智能体未完成执行：{result.final_response or result.finish_reason}")
 
         traces = _read_trace(trace_file)
-        if not traces:
+        if not any(t["tool"] == "get_locked_monthly_facts" for t in traces):
             raise ValueError("药事智能体未调用只读数据快照工具，已中止出稿以防幻觉。")
 
         raw_json = _extract_json_object(result.final_response or "")
@@ -229,7 +249,7 @@ def run_monthly_report_skill(
             "draft": draft.model_dump(),
             "tools_used": [t["tool"] for t in traces],
             "trace_steps": traces,
-            "verified_numbers": True,
+            "verified_numbers": False,  # 自由文本仅通过数值筛查，仍需人工复核。
             "model": str(cfg["model"]),
         }
 
@@ -247,6 +267,8 @@ def run_workbuddy_chat(
     if not cfg["key_configured"]:
         raise RuntimeError("未检测到 DEEPSEEK_API_KEY，请在本机 .env 中配置后重试。")
 
+    facts = build_monthly_facts(scope, month)
+
     def emit(ev: dict[str, Any]) -> None:
         if on_event:
             on_event(ev)
@@ -257,8 +279,10 @@ def run_workbuddy_chat(
         workspace = _prepare_workspace(job_dir, SKILL_LIST)
         trace_file = job_dir / "trace.jsonl"
         patch_file = job_dir / "sandbox.patch.json"
+        facts_file = job_dir / "locked_facts.json"
+        facts_file.write_text(json.dumps(facts, ensure_ascii=False), encoding="utf-8")
         patch_file.write_text(
-            json.dumps(build_sandbox_patch(scope, trace_file, None), ensure_ascii=False),
+            json.dumps(build_sandbox_patch(scope, trace_file, facts_file), ensure_ascii=False),
             encoding="utf-8",
         )
 
@@ -289,18 +313,15 @@ def run_workbuddy_chat(
 
         def handle_notification(note) -> None:
             flush_new_traces()
-            method = getattr(note, "method", "")
-            payload = getattr(note, "payload", {}) or {}
-            # 将 SDK 原生工具开始 / 思考状态转换为干净的中文前端事件
-            p_str = json.dumps(payload, ensure_ascii=False)
-            if "tool" in method.lower() or "mcp__pharmacy__" in p_str:
-                m_tool = re.search(r"mcp__pharmacy__([a-z_]+)", p_str)
-                if m_tool:
-                    emit({"type": "tool_call", "tool": m_tool.group(1), "method": method})
-            elif "text" in method.lower() or "delta" in method.lower():
-                delta = payload.get("delta") or payload.get("text")
-                if isinstance(delta, str) and delta:
-                    emit({"type": "token", "text": delta})
+            if note.method != "session.event":
+                return
+            event = note.payload.get("event", {})
+            if event.get("type") != "assistant/message":
+                return
+            message = event.get("data", {}).get("message", {})
+            for block in message.get("content", []):
+                if block.get("type") == "text" and block.get("text") and seen_trace_count:
+                    emit({"type": "token", "text": block["text"]})
 
         skill_prefix = f"/{skill_hint} " if skill_hint in SKILL_LIST else "/adhoc-topic-report "
         full_prompt = (
@@ -335,8 +356,20 @@ def run_workbuddy_chat(
 
         answer = (result.final_response or "").strip()
         traces = _read_trace(trace_file)
-        citations = extract_referenced_drugs(answer)
-        facts = build_monthly_facts(scope, month)
+        required_tools = {
+            "data-quality-check": "check_data_quality",
+            "shortage-substitution": "lookup_drug_monograph",
+            "restock-dispatch": "query_inventory_forecast",
+            "audit-evidence": "query_prescription_audit",
+        }
+        actual_tools = {t["tool"] for t in traces}
+        required = required_tools.get(skill_hint)
+        if not actual_tools or (required and required not in actual_tools):
+            raise ValueError("缺少该项分析所需的数据查询回执，请重新核查。")
+        cited_ids = {
+            t["args"].get("std_drug_id") for t in traces if t["tool"] == "lookup_drug_monograph"
+        }
+        citations = [d for d in extract_referenced_drugs(answer) if d["std_drug_id"] in cited_ids]
 
         return {
             "question": question,
@@ -353,6 +386,7 @@ def run_workbuddy_chat(
             "scope_name": facts["scope_name"],
             "month": month,
             "can_export_brief": True,
+            "_facts": facts,
         }
 
 

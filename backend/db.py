@@ -150,6 +150,13 @@ CREATE TABLE IF NOT EXISTS patient_shortage_requests (
     resolved_at TEXT DEFAULT ''
 );
 
+-- 患者演示浏览器与登记回执关联。只保存随机凭据摘要。
+CREATE TABLE IF NOT EXISTS patient_receipts (
+    request_id TEXT PRIMARY KEY REFERENCES patient_shortage_requests(id) ON DELETE CASCADE,
+    owner_hash TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_receipt_owner ON patient_receipts(owner_hash);
+
 -- 8. 云药房 2.4 余缺药品登记表 (ygt_hos_drug_dir_surplus_detail)
 CREATE TABLE IF NOT EXISTS ygt_surplus_detail (
     id TEXT PRIMARY KEY,

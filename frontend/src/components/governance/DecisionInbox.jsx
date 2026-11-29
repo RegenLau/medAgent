@@ -280,7 +280,7 @@ export default function DecisionInbox({
                       37字段说明书
                     </Button>
 
-                    {item.status === "处理中" && onQuickResolve && (
+                    {item.status === "处理中" && Boolean(item.pharmacist_reviewed) && onQuickResolve && (
                       <Button
                         size="small"
                         icon={<CheckOutlined />}

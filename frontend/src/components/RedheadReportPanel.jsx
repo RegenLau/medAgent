@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import { Alert, Button, Card, Col, Flex, Row, Space, Spin, Tag, Typography, theme } from "antd";
 import { DownloadOutlined, FileTextOutlined } from "@ant-design/icons";
 import { FileCard } from "@ant-design/x";
-import { api } from "../api";
+import { api, downloadReport } from "../api";
 import ApprovalCard from "./governance/ApprovalCard";
 
 const { Text } = Typography;
@@ -100,6 +100,8 @@ export default function RedheadReportPanel({ scope, month, templateType, overvie
     return hospSamples.length > 0 ? hospSamples : samples;
   }, [samples, isProv]);
 
+  const download = (url, title) => downloadReport(url, title).catch((e) => onToast?.(e.message, "error"));
+
   const handleApproveSignoff = () => {
     if (!activeJob) return;
     const nowStr = new Date().toLocaleTimeString("zh-CN", { hour12: false });
@@ -108,12 +110,12 @@ export default function RedheadReportPanel({ scope, month, templateType, overvie
       [activeJob.id]: {
         action: "已人工清稿核发",
         timestamp: nowStr,
-        note: `${activeJob.title}（数字白名单与脱敏口径已核验）`,
+        note: `${activeJob.title}（本页已人工确认）`,
       },
     }));
     onToast?.("清稿核发已留痕，正在下载红头 Word...", "success");
     if (downloadUrl) {
-      window.location.href = downloadUrl;
+      download(downloadUrl, activeJob.title);
     }
   };
 
@@ -126,7 +128,7 @@ export default function RedheadReportPanel({ scope, month, templateType, overvie
           extra={
             activeJob?.status === "ready" ? (
               currentStamp ? (
-                <Button size="small" type="primary" icon={<DownloadOutlined />} href={downloadUrl}>
+                <Button size="small" type="primary" icon={<DownloadOutlined />} onClick={() => download(downloadUrl, activeJob.title)}>
                   下载 .docx 清稿
                 </Button>
               ) : (
@@ -311,7 +313,7 @@ export default function RedheadReportPanel({ scope, month, templateType, overvie
               riskLabel="出稿人工把关"
               summary={`待核发：${activeJob.title}.docx（覆盖 ${overview?.hospital_count || 1} 家机构，截至 ${overview?.as_of || "2026-11-28"}）`}
               checks={[
-                { label: "数字白名单核验通过：正文指标与只读快照逐项一致", status: "ok" },
+                { label: "请逐项核对正文指标、机构、月份与对应事实快照", status: "warn" },
                 { label: "审方身份证号已脱敏，正文仅呈现群体汇总指标", status: "ok" },
                 { label: "已附试点样本范围及「处方诊断不等同发病率」口径提示", status: "warn" },
               ]}
@@ -359,7 +361,7 @@ export default function RedheadReportPanel({ scope, month, templateType, overvie
                         const det = await api.reportDetail(r.id, scope);
                         setActiveJob(det);
                         if (r.status === "ready" && approved) {
-                          window.location.href = `/api/reports/${r.id}/word?scope=${encodeURIComponent(scope)}`;
+                          download(`/api/reports/${r.id}/word?scope=${encodeURIComponent(scope)}`, r.title);
                         }
                       }}
                     />

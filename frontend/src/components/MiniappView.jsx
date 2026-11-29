@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   Alert,
   Button,
@@ -26,7 +26,6 @@ import {
   MedicineBoxOutlined,
   MoonOutlined,
   QrcodeOutlined,
-  ReloadOutlined,
   SearchOutlined,
   SunOutlined,
 } from "@ant-design/icons";
@@ -39,8 +38,6 @@ export default function MiniappView({
   onOpenMonograph,
   onGoHospital,
   onGoCommission,
-  onResetDemo,
-  resetting,
   isDark,
   onToggleTheme,
   onToast,
@@ -57,20 +54,27 @@ export default function MiniappView({
   const [sourceChannel, setSourceChannel] = useState("拍药盒OCR");
 
   const [patientAlias, setPatientAlias] = useState("陈**");
-  const [ageGroup, setAgeGroup] = useState("儿童");
+  const [ageGroup, setAgeGroup] = useState(null);
+  const selectionVersion = useRef(0);
   const [qty, setQty] = useState(1);
   const [expectedDate, setExpectedDate] = useState("2026-11-30");
   const [submitting, setSubmitting] = useState(false);
 
-  const [myRequests, setMyRequests] = useState([]);
+  const [progress, setProgress] = useState(null);
+  const receiptReady = progress?.org === selectedOrg;
+  const myRequests = receiptReady ? progress.items : [];
   const { token } = theme.useToken();
 
   useEffect(() => {
-    api.drugs(query).then((res) => setDrugResults(res.items || [])).catch(() => {});
+    let active = true;
+    api.drugs(query).then((res) => active && setDrugResults(res.items || [])).catch(() => active && setDrugResults([]));
+    return () => { active = false; };
   }, [query]);
 
   useEffect(() => {
-    api.shortages(selectedOrg, "2026-11").then((res) => setMyRequests(res.items || [])).catch(() => {});
+    let active = true;
+    api.patientProgress(selectedOrg).then((res) => active && setProgress({ org: selectedOrg, items: res.items })).catch((e) => active && onToast?.(e.message, "error"));
+    return () => { active = false; };
   }, [selectedOrg, refreshKey]);
 
   useEffect(() => {
@@ -78,24 +82,30 @@ export default function MiniappView({
   }, []);
 
   const handleRecognize = async (mode) => {
+    const version = ++selectionVersion.current;
+    setSelectedDrug(null);
+    setBriefCard(null);
     try {
       const res = await api.miniappRecognize(mode);
+      if (version !== selectionVersion.current) return;
       setSelectedDrug(res.drug);
       setBriefCard(res.brief_card);
       setRecNote(res.recognition_note);
       setSourceChannel(res.source_channel);
-      setAgeGroup(res.drug.pediatric_tag === "适用" && res.drug.std_drug_id !== "YP-1010" ? "儿童" : "老年");
     } catch (e) {
       onToast?.(e.message, "error");
     }
   };
 
   const handlePickDrug = async (drug) => {
+    const version = ++selectionVersion.current;
+    setBriefCard(null);
     setSelectedDrug(drug);
     setSourceChannel("搜索选药");
-    setRecNote(`已从 28.5 万药品库精准匹配标准品规（批准文号：${drug.license_info}）`);
+    setRecNote(`已选中试点目录品规（批准文号：${drug.license_info}）`);
     try {
       const det = await api.monograph(drug.std_drug_id);
+      if (version !== selectionVersion.current) return;
       const fmap = Object.fromEntries(det.fields_37.map((f) => [f.key, f.value]));
       setBriefCard({
         indication_label: det.display_indication_label,
@@ -106,14 +116,14 @@ export default function MiniappView({
         storage: fmap.storage || "",
         amend_date: det.master.amend_date,
       });
-    } catch {
-      setBriefCard(null);
+    } catch (e) {
+      if (version === selectionVersion.current) onToast?.(e.message, "error");
     }
   };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!selectedDrug) return;
+    if (!selectedDrug || !briefCard || !ageGroup || !receiptReady) return;
     setSubmitting(true);
     try {
       const { item } = await api.submitShortage({
@@ -127,7 +137,7 @@ export default function MiniappView({
       });
       onDataChanged?.();
       setPhoneTab("progress");
-      onToast?.(`患者缺药单 ${item.request_no} 已提交至${item.dept_name}，医院端收件箱已实时 +1。`, "success");
+      onToast?.(`患者缺药单 ${item.request_no} 已提交至${item.dept_name}，药师可在收件箱查看。`, "success");
     } catch (err) {
       onToast?.(err.message, "error");
     } finally {
@@ -135,14 +145,15 @@ export default function MiniappView({
     }
   };
 
-  const pendingCount = myRequests.filter((r) => r.status !== "已满足").length;
+  const pendingCount = myRequests.filter((r) => ["待核实", "处理中"].includes(r.status)).length;
 
   return (
     <div style={{ minHeight: "100vh", background: token.colorBgLayout, color: token.colorText }}>
       <header
         style={{
-          height: 54,
-          padding: "0 24px",
+          minHeight: 54,
+          flexWrap: "wrap",
+          padding: "8px 16px",
           display: "flex",
           alignItems: "center",
           justifyContent: "space-between",
@@ -170,9 +181,6 @@ export default function MiniappView({
           </Button>
           <Button size="small" type="primary" icon={<BankOutlined />} onClick={onGoCommission}>
             返回省卫健委端
-          </Button>
-          <Button size="small" icon={<ReloadOutlined spin={resetting} />} loading={resetting} onClick={onResetDemo}>
-            复位演示
           </Button>
           <Tooltip title={isDark ? "切换浅色模式" : "切换深色模式"}>
             <Button size="small" icon={isDark ? <SunOutlined /> : <MoonOutlined />} onClick={onToggleTheme} />
@@ -358,6 +366,7 @@ export default function MiniappView({
                             </Text>
                             <Select
                               size="small"
+                              placeholder="请选择用药人群"
                               value={ageGroup}
                               onChange={setAgeGroup}
                               style={{ width: "100%", marginTop: 4 }}
@@ -399,7 +408,7 @@ export default function MiniappView({
                           htmlType="submit"
                           block
                           loading={submitting}
-                          disabled={!selectedDrug}
+                          disabled={!selectedDrug || !briefCard || !ageGroup || !receiptReady}
                           style={{ marginTop: 12 }}
                         >
                           {submitting ? "正在提交..." : "一键带药提交缺药登记"}
@@ -409,7 +418,9 @@ export default function MiniappView({
                   </Space>
                 ) : (
                   <Space orientation="vertical" size={8} style={{ width: "100%" }}>
-                    {myRequests.slice(0, 8).map((r) => (
+                    {!receiptReady && <Text type="secondary">等待读取登记回执</Text>}
+                    {receiptReady && !myRequests.length && <Text type="secondary">本浏览器在该院暂无登记。</Text>}
+                    {myRequests.map((r) => (
                       <Card key={r.id} size="small">
                         <Flex justify="space-between" align="center" gap={8}>
                           <Text strong style={{ fontSize: 13 }}>
@@ -458,7 +469,7 @@ export default function MiniappView({
                 <Row gutter={12} style={{ marginBottom: 16 }}>
                   <Col xs={24} sm={12}>
                     <Card size="small" style={{ background: token.colorFillAlter }}>
-                      <Statistic title="当前所选医院本月登记" value={myRequests.length} suffix="笔" />
+                      <Statistic title="本浏览器在该院的登记" value={myRequests.length} suffix="笔" />
                     </Card>
                   </Col>
                   <Col xs={24} sm={12}>

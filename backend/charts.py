@@ -244,7 +244,8 @@ def render_risk_restock_chart(facts: dict[str, Any], out_path: Path) -> Path:
         lines2, labels2 = ax2.get_legend_handles_labels()
         ax1.legend(lines1 + lines2, labels1 + labels2, loc="upper right", frameon=False, fontsize=8)
     else:
-        ax1.text(0.5, 0.5, "本期无断货高危品规", ha="center", va="center", fontsize=11, color=COLOR_SLATE)
+        empty_label = "本期无断货高危品规" if facts["inventory_summary"].get("snapshot_available", True) else "本期缺少库存快照"
+        ax1.text(0.5, 0.5, empty_label, ha="center", va="center", fontsize=11, color=COLOR_SLATE)
         ax1.axis("off")
 
     ax1.set_title("高危与预警品规预计可撑天数及建议备药测算（红柱为不足5天高危）", fontsize=10.5, fontweight="bold", color="#0F172A", pad=10)

@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { Alert, Dropdown, Flex, Space, Typography, theme } from "antd";
+import { Alert, Button, Dropdown, Flex, Space, Typography, theme } from "antd";
 import {
   ArrowUpOutlined,
   CalendarOutlined,
@@ -214,7 +214,7 @@ export default function AgentChatPane({
   );
 
   const recommendedPrompts = useMemo(() => {
-    if (scope !== "hubei" && !scope.startsWith("ygt_")) {
+    if (scope !== "hubei" && !scope.startsWith("YGT_")) {
       return [
         `盘点${currentScopeLabel}当前待处理的患者缺药登记及跨院可调剂余量`,
         `核查${currentScopeLabel}未来 14 天断货高危品规与补货测算依据`,
@@ -235,7 +235,7 @@ export default function AgentChatPane({
 
   const turns = thread?.turns || [];
   const isAnyRevealing = useMemo(
-    () => turns.some((tr) => !tr.revealDone && (tr.running || Boolean(tr.result?.answer || tr.streamText))),
+    () => turns.some((tr) => !tr.error && !tr.revealDone && (tr.running || Boolean(tr.result?.answer || tr.streamText))),
     [turns]
   );
 
@@ -314,7 +314,7 @@ export default function AgentChatPane({
             }
             suffix={false}
             footer={(_, { components }) => {
-              const { SendButton, LoadingButton } = components;
+              const { SendButton } = components;
               return (
                 <Flex justify="space-between" align="center" gap={8} wrap="wrap">
                   <Space size={8} wrap>
@@ -331,7 +331,7 @@ export default function AgentChatPane({
                       {modelName}
                     </Text>
                     {senderBusy ? (
-                      <LoadingButton type="default" style={{ borderRadius: 999 }} />
+                      <Button size="small" onClick={onCancelRun}>{running ? "停止等待" : "显示全文"}</Button>
                     ) : (
                       <SendButton type="primary" shape="circle" />
                     )}
@@ -594,11 +594,7 @@ export default function AgentChatPane({
                 name={`${turn.exportedDoc.title}.docx`}
                 description="普通 Word 版分析报告 · 点击下载 .docx"
                 style={{ maxWidth: 420, cursor: "pointer" }}
-                onClick={() => {
-                  const dl = turn.exportedDoc.download_url;
-                  const sep = dl.includes("?") ? "&" : "?";
-                  window.location.href = `${dl}${sep}scope=${encodeURIComponent(res?.scope || scope)}`;
-                }}
+                onClick={() => onExportTurnBrief?.(turn)}
               />
             </div>
           )}

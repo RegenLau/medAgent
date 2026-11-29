@@ -11,7 +11,7 @@ from uuid import uuid4
 from .analytics import build_monthly_facts, get_monograph_detail
 from .config import DEFAULT_MONTH, PROVINCE_SCOPE, REPORTS_DIR, SAMPLES_DIR, get_llm_settings
 from .db import get_conn
-from .dsh_agent import friendly_agent_error, run_monthly_report_skill
+from .dsh_agent import conflicting_report_counts, friendly_agent_error, run_monthly_report_skill
 from .redhead_docx import render_redhead_docx
 
 
@@ -107,6 +107,30 @@ def run_monthly_job(job_id: str) -> None:
         report_file_path(job_id).with_suffix(".partial.docx").unlink(missing_ok=True)
 
 
+def archive_answer(result: dict[str, Any], facts: dict[str, Any]) -> str:
+    turn_id = uuid4().hex
+    now = datetime.now().astimezone().isoformat(timespec="seconds")
+    with get_conn() as conn:
+        conn.execute(
+            """INSERT INTO agent_sessions (id,scope,title,created_at,updated_at,messages_json,last_facts_json)
+               VALUES (?,?,?,?,?,?,?)""",
+            (turn_id, result["scope"], result["question"], now, now,
+             json.dumps([result], ensure_ascii=False), json.dumps(facts, ensure_ascii=False)),
+        )
+    return turn_id
+
+
+def read_answer(turn_id: str, scope: str, month: str) -> tuple[dict, dict]:
+    with get_conn() as conn:
+        row = conn.execute("SELECT * FROM agent_sessions WHERE id=? AND scope=?", (turn_id, scope)).fetchone()
+    if not row:
+        raise ValueError("找不到当前范围的回答。")
+    result = json.loads(row["messages_json"])[-1]
+    if result["month"] != month:
+        raise ValueError("原回答与当前统计月份不一致。")
+    return result, json.loads(row["last_facts_json"])
+
+
 def export_topic_brief(
     *,
     scope: str,
@@ -116,9 +140,23 @@ def export_topic_brief(
     answer: str,
     tools_used: list[str],
     monograph_citations: list[dict[str, Any]],
+    turn_id: str = "",
 ) -> dict[str, Any]:
     """将「药事智能体 DSH」单次专题对话一键调用专属红头工具导出为可清稿 Word 专报。"""
-    facts = build_monthly_facts(scope, month)
+    if turn_id:
+        source, facts = read_answer(turn_id, scope, month)
+        question, answer = source["question"], source["answer"]
+        tools_used = source["tools_used"]
+        monograph_citations = source["monograph_citations"]
+    else:
+        # 兼容手工输入的草稿，客户端自报的调用记录不能作为核查凭据。
+        if len(question.strip()) < 2 or len(answer.strip()) < 10:
+            raise ValueError("请填写完整的专题问题与正文。")
+        facts = build_monthly_facts(scope, month)
+        tools_used = []
+        monograph_citations = []
+    if conflicting_report_counts(answer, facts):
+        raise ValueError("正文登记数与该机构、该月份的事实快照不一致。")
     job_id = f"TOPIC-{uuid4().hex[:10].upper()}"
     out_path = report_file_path(job_id)
 
@@ -146,9 +184,9 @@ def export_topic_brief(
         "title": title.strip() or f"{facts['scope_name']}药事数据分析报告",
         "question": question,
         "answer": answer,
-        "tools_used": tools_used or ["query_supply_shortage", "lookup_drug_monograph"],
+        "tools_used": tools_used,
         "key_metrics": [
-            {"label": "本期患者缺药登记", "value": f"{kpi['registered']} 笔（待处理 {kpi['pending']} 笔，儿童 {kpi['pediatric_requests']} 笔）", "source": "患者缺药闭环台账"},
+            {"label": "本期患者缺药登记", "value": f"{kpi['registered']} 笔（未满足 {kpi['pending']} 笔，儿童 {kpi['pediatric_requests']} 笔）", "source": "患者缺药闭环台账"},
             {"label": "库存高危 / 临期批次", "value": f"高危 {inv['high_risk_count']} 条 / 预警 {inv['medium_risk_count']} 条 / 临期 {inv['near_expiry_count']} 条", "source": "HIS库存 + 14天预测引擎"},
             {"label": "门急诊重算审方合格率", "value": f"{audit['ok_rate']}%（总处方 {audit['total_cnt']} 张，干预有效率 {audit['phar_fix_ok_rate']}%）", "source": "脱敏审方中心分子分母重算"},
         ],
@@ -156,6 +194,8 @@ def export_topic_brief(
         "recommendations": "请各相关医疗机构药剂科结合临床实际复核本报告涉及的备选品规、冷链与效期条件后，通过医共体余缺调度或采购流程执行。",
     }
 
+    if not inv.get("snapshot_available", True):
+        draft["key_metrics"][1]["value"] = "本期缺少库存快照"
     render_redhead_docx(out_path, facts, draft, template_type="plain_report")
 
     with get_conn() as conn:
@@ -164,7 +204,7 @@ def export_topic_brief(
             INSERT INTO reports(
                 id, scope, template_type, month, title, created_at, status,
                 facts_json, draft_json, docx_path, model, tools_used_json, verified_numbers
-            ) VALUES (?,?,?,?,?,?,'ready',?,?,?,?,?,1)
+            ) VALUES (?,?,?,?,?,?,'ready',?,?,?,?,?,0)
             """,
             (
                 job_id,
@@ -238,7 +278,7 @@ def generate_takeaway_samples(*, force: bool = True) -> list[str]:
     pa = prov_facts["audit_kpis"]
     pi = prov_facts["inventory_summary"]
     prov_draft = {
-        "overview": f"2026年11月1日至11月28日，本次纳入试点监测的{prov_facts['hospital_count']}家医疗机构（鹤峰中心医院、鹤峰县容美镇中心卫生院、通城县人民医院、通城县隽水镇社区卫生服务中心）共新增患者缺药登记{pk['registered']}笔，涉及{pk['varieties']}个标准品规；截至11月28日已满足{pk['resolved']}笔，满足率{pk['resolve_rate']}%，待处理{pk['pending']}笔。其中儿童用药需求{pk['pediatric_requests']}笔、老年用药需求{pk['elderly_requests']}笔，缺药压力集中于儿童退热与呼吸品种。",
+        "overview": f"2026年11月1日至11月28日，本次纳入试点监测的{prov_facts['hospital_count']}家医疗机构（鹤峰中心医院、鹤峰县容美镇中心卫生院、通城县人民医院、通城县隽水镇社区卫生服务中心）共新增患者缺药登记{pk['registered']}笔，涉及{pk['varieties']}个标准品规；截至11月28日已满足{pk['resolved']}笔，满足率{pk['resolve_rate']}%，未满足{pk['pending']}笔。其中儿童用药需求{pk['pediatric_requests']}笔、老年用药需求{pk['elderly_requests']}笔，缺药压力集中于儿童退热与呼吸品种。",
         "disease_population_analysis": f"结合审方中心去标识化门急诊处方数据，11月急性上呼吸道感染、肺炎支原体肺炎及支气管哮喘相关处方量较9月显著抬升，带动全身用抗感染药、解热镇痛与呼吸系统用药需求走高。统计按AI数智人药师单归属治疗大类汇总，不重复累加；处方诊断变化仅反映门急诊用药需求结构，不等同于区域疾病发病率。",
         "forecast_and_matching": f"融合近14天门急诊处方趋势与患者未满足缺药修正，试点机构共有断货高危品规{pi['high_risk_count']}条、库存预警{pi['medium_risk_count']}条、临期批次{pi['near_expiry_count']}条。容美镇中心卫生院布洛芬混悬液、鹤峰中心医院孟鲁司特钠咀嚼片及隽水镇社区卫生服务中心盐酸二甲双胍片处于断货高危，建议优先通过医共体内及跨医共体余缺撮合调剂；预混胰岛素调剂须全程核查2-8℃冷链温控记录，二甲双胍不同规格及缓释片须严守剂型与换算红线。",
         "audit_and_safety": f"本期按原始分子分母重算4家医院门急诊总处方{pa['total_cnt']}张，处方合格率{pa['ok_rate']}%，系统审核不合理率{pa['sys_bad_rate']}%，药师干预有效率{pa['phar_fix_ok_rate']}%。高风险审方警示主要集中在复方感冒药与对乙酰氨基酚混悬液重复用药、苯溴马隆合用华法林出血风险及缓释片掰开服用提示，已全部关联37字段说明书原文依据交药师复核。",
@@ -253,7 +293,7 @@ def generate_takeaway_samples(*, force: bool = True) -> list[str]:
     hk = hf_facts["shortage_kpi"]
     ha = hf_facts["audit_kpis"]
     hf_draft = {
-        "overview": f"2026年11月1日至11月28日，鹤峰中心医院共受理患者缺药登记{hk['registered']}笔，涉及{hk['varieties']}个标准品规，截至11月28日已满足{hk['resolved']}笔，待处理{hk['pending']}笔，其中儿童患者登记占主导。本院缺药闭环与医共体余缺报缺独立建账，避免重复统计。",
+        "overview": f"2026年11月1日至11月28日，鹤峰中心医院共受理患者缺药登记{hk['registered']}笔，涉及{hk['varieties']}个标准品规，截至11月28日已满足{hk['resolved']}笔，未满足{hk['pending']}笔，其中儿童患者登记占主导。本院缺药闭环与医共体余缺报缺独立建账，避免重复统计。",
         "disease_population_analysis": "本月门急诊处方数据显示，儿科急性上呼吸道感染、肺炎支原体肺炎及支气管哮喘相关处方需求较9月持续攀升，导致布洛芬混悬液、孟鲁司特钠咀嚼片及阿奇霉素干混悬剂周转明显加快。",
         "forecast_and_matching": "预测引擎显示本院孟鲁司特钠咀嚼片已零库存、布洛芬混悬液预计可撑不足1天，须优先落实已发起的跨院调拨及紧急补货；同时本院预混30R胰岛素存在近效期余量，可在核验2-8℃冷链条件下定向调剂支援容美镇中心卫生院；院内清热解毒合剂库存充裕，可作为本院合规临床补充。",
         "audit_and_safety": f"本院11月重算总处方{ha['total_cnt']}张，处方合格率{ha['ok_rate']}%，药师干预有效率{ha['phar_fix_ok_rate']}%。对布洛芬混悬液缺货期间经医师评估改用对乙酰氨基酚混悬液的患儿，须在发药与审方环节严防与小儿氨酚黄那敏颗粒重复用药。",
