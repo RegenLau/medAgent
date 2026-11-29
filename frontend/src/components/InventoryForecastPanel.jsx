@@ -20,8 +20,10 @@ import {
   theme,
 } from "antd";
 import {
+  AlertOutlined,
   ArrowRightOutlined,
   CalculatorOutlined,
+  InboxOutlined,
   LineChartOutlined,
   MedicineBoxOutlined,
   PlusOutlined,
@@ -294,9 +296,9 @@ export default function InventoryForecastPanel({
         cursor: "pointer",
         fill: (d) => {
           const isSelected = activeItem && d.id === activeItem.id;
-          if (d.risk_level === "high") return isSelected ? "#B91C1C" : isDark ? "#EF4444" : "#DC2626";
-          if (d.risk_level === "medium") return isSelected ? "#B45309" : isDark ? "#F59E0B" : "#D97706";
-          return isDark ? "#3B82F6" : "#1677FF";
+          if (d.risk_level === "high") return isSelected ? "#BE123C" : isDark ? "#FB7185" : "#E11D48";
+          if (d.risk_level === "medium") return isSelected ? "#B45309" : isDark ? "#FBBF24" : "#D97706";
+          return isDark ? "#2DD4BF" : "#0D9488";
         },
       },
       axis: {
@@ -361,9 +363,9 @@ export default function InventoryForecastPanel({
       );
     }
 
-    const planColor = isDark ? "#3B82F6" : "#1677FF";
-    const noActColor = isDark ? "#EF4444" : "#DC2626";
-    const threshColor = isDark ? "#71717A" : "#9CA3AF";
+    const planColor = isDark ? "#2DD4BF" : "#0D9488";
+    const noActColor = isDark ? "#FB7185" : "#E11D48";
+    const threshColor = isDark ? "#64748B" : "#94A3B8";
 
     return {
       data,
@@ -663,13 +665,22 @@ export default function InventoryForecastPanel({
   };
 
   if (!snapshotAvailable) {
+    const emptyMeta = [
+      { title: "14 天断货高危品规", tone: "danger", icon: <AlertOutlined /> },
+      { title: "14 天建议备药总量", tone: "blue", icon: <LineChartOutlined /> },
+      { title: "跨院余量可调剂覆盖", tone: "teal", icon: <SwapOutlined /> },
+      { title: "净采购补货缺口", tone: "amber", icon: <InboxOutlined /> },
+    ];
     return (
       <Space orientation="vertical" size={16} style={{ width: "100%" }}>
         <Row gutter={[14, 14]}>
-          {["14 天断货高危品规", "14 天建议备药总量", "跨院余量可调剂覆盖", "净采购补货缺口"].map((t) => (
-            <Col xs={24} sm={12} lg={6} key={t}>
-              <Card className="dsh-kpi-card" size="small">
-                <Statistic title={t} value={0} formatter={() => "缺数"} />
+          {emptyMeta.map((m) => (
+            <Col xs={24} sm={12} lg={6} key={m.title}>
+              <Card className={`dsh-kpi-card dsh-kpi-card--${m.tone}`} size="small">
+                <Flex align="flex-start" justify="space-between" gap={10}>
+                  <Statistic title={m.title} value={0} formatter={() => "缺数"} />
+                  <span className="dsh-kpi-icon" aria-hidden="true">{m.icon}</span>
+                </Flex>
                 <Flex justify="space-between" style={{ marginTop: 8, fontSize: 12, color: token.colorTextTertiary }}>
                   <span>当期暂无库存快照</span>
                   <span>—</span>
@@ -749,20 +760,25 @@ export default function InventoryForecastPanel({
       <Row gutter={[14, 14]}>
         <Col xs={24} sm={12} lg={6}>
           <Card
-            className="dsh-kpi-card is-clickable"
+            className={`dsh-kpi-card dsh-kpi-card--danger is-clickable ${pillFilter === "high" || pillFilter === "escalated" ? "is-selected" : ""}`}
             size="small"
             onClick={() => toggleCardFilter(isSimulated && (summary?.escalated_count ?? 0) > 0 ? "escalated" : "high")}
           >
-            <Statistic
-              title="14 天断货高危品规"
-              value={summary?.high_risk_count ?? 0}
-              suffix="条"
-            />
+            <Flex align="flex-start" justify="space-between" gap={10}>
+              <Statistic
+                title="14 天断货高危品规"
+                value={summary?.high_risk_count ?? 0}
+                suffix="条"
+              />
+              <span className="dsh-kpi-icon" aria-hidden="true">
+                <AlertOutlined />
+              </span>
+            </Flex>
             <Flex justify="space-between" style={{ marginTop: 8, fontSize: 12, color: token.colorTextTertiary }}>
               <span>
                 零库存 {summary?.zero_stock_count ?? 0} · 预警 {summary?.medium_risk_count ?? 0} 条
               </span>
-              <span style={{ color: isSimulated && (summary?.escalated_count ?? 0) > 0 ? token.colorError : token.colorPrimary }}>
+              <span style={{ fontWeight: 500, color: token.colorError }}>
                 {isSimulated && (summary?.escalated_count ?? 0) > 0
                   ? `风险升级 +${summary.escalated_count} 条 →`
                   : "筛选高危 →"}
@@ -773,18 +789,23 @@ export default function InventoryForecastPanel({
 
         <Col xs={24} sm={12} lg={6}>
           <Card
-            className="dsh-kpi-card is-clickable"
+            className={`dsh-kpi-card dsh-kpi-card--blue is-clickable ${pillFilter === "all" ? "is-selected" : ""}`}
             size="small"
             onClick={() => setPillFilter("all")}
           >
-            <Statistic
-              title="14 天建议备药总量"
-              value={summary?.total_restock_qty ?? 0}
-              suffix="单位"
-            />
+            <Flex align="flex-start" justify="space-between" gap={10}>
+              <Statistic
+                title="14 天建议备药总量"
+                value={summary?.total_restock_qty ?? 0}
+                suffix="单位"
+              />
+              <span className="dsh-kpi-icon" aria-hidden="true">
+                <LineChartOutlined />
+              </span>
+            </Flex>
             <Flex justify="space-between" style={{ marginTop: 8, fontSize: 12, color: token.colorTextTertiary }}>
               <span>涉 {summary?.restock_variety_count ?? 0} 个品规</span>
-              <span style={{ color: isSimulated && (summary?.delta_restock_qty ?? 0) > 0 ? token.colorWarning : token.colorTextTertiary }}>
+              <span style={{ fontWeight: 500, color: isSimulated && (summary?.delta_restock_qty ?? 0) > 0 ? token.colorWarning : token.colorPrimary }}>
                 {isSimulated && (summary?.delta_restock_qty ?? 0) > 0
                   ? `较基线 +${summary.delta_restock_qty}`
                   : `14天预测 ${summary?.total_forecast_14d_qty ?? 0}`}
@@ -795,18 +816,23 @@ export default function InventoryForecastPanel({
 
         <Col xs={24} sm={12} lg={6}>
           <Card
-            className="dsh-kpi-card is-clickable"
+            className={`dsh-kpi-card dsh-kpi-card--teal is-clickable ${pillFilter === "transferable" ? "is-selected" : ""}`}
             size="small"
             onClick={() => toggleCardFilter("transferable")}
           >
-            <Statistic
-              title="跨院余量可调剂覆盖"
-              value={summary?.total_transfer_cover_qty ?? 0}
-              suffix="单位"
-            />
+            <Flex align="flex-start" justify="space-between" gap={10}>
+              <Statistic
+                title="跨院余量可调剂覆盖"
+                value={summary?.total_transfer_cover_qty ?? 0}
+                suffix="单位"
+              />
+              <span className="dsh-kpi-icon" aria-hidden="true">
+                <SwapOutlined />
+              </span>
+            </Flex>
             <Flex justify="space-between" style={{ marginTop: 8, fontSize: 12, color: token.colorTextTertiary }}>
               <span>占备药缺口 {summary?.transfer_cover_rate ?? 0}%</span>
-              <span style={{ color: token.colorPrimary }}>
+              <span style={{ fontWeight: 500, color: token.colorSuccess }}>
                 可调 {summary?.transfer_cover_item_count ?? 0} 条 →
               </span>
             </Flex>
@@ -815,18 +841,23 @@ export default function InventoryForecastPanel({
 
         <Col xs={24} sm={12} lg={6}>
           <Card
-            className="dsh-kpi-card is-clickable"
+            className={`dsh-kpi-card dsh-kpi-card--amber is-clickable ${pillFilter === "procure_needed" ? "is-selected" : ""}`}
             size="small"
             onClick={() => toggleCardFilter("procure_needed")}
           >
-            <Statistic
-              title="净采购补货缺口"
-              value={summary?.total_net_procure_qty ?? 0}
-              suffix="单位"
-            />
+            <Flex align="flex-start" justify="space-between" gap={10}>
+              <Statistic
+                title="净采购补货缺口"
+                value={summary?.total_net_procure_qty ?? 0}
+                suffix="单位"
+              />
+              <span className="dsh-kpi-icon" aria-hidden="true">
+                <InboxOutlined />
+              </span>
+            </Flex>
             <Flex justify="space-between" style={{ marginTop: 8, fontSize: 12, color: token.colorTextTertiary }}>
               <span>涉 {summary?.procure_variety_count ?? 0} 个品规</span>
-              <span style={{ color: token.colorPrimary }}>
+              <span style={{ fontWeight: 500, color: token.colorWarning }}>
                 需补采 {summary?.procure_item_count ?? 0} 条 →
               </span>
             </Flex>

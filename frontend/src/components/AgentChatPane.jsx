@@ -1338,7 +1338,7 @@ export default function AgentChatPane({
               style: { maxWidth: 820, marginInline: "auto", width: "100%" },
               styles: {
                 content: {
-                  background: isDark ? "#27272D" : "#F3F4F6",
+                  background: isDark ? "#222E42" : "#F1F5F9",
                   color: token.colorText,
                   borderRadius: 16,
                   padding: "10px 15px",
@@ -1375,7 +1375,7 @@ export default function AgentChatPane({
         style={{
           flexShrink: 0,
           padding: "8px 24px 14px",
-          background: token.colorBgLayout,
+          background: "transparent",
         }}
       >
         <div style={{ maxWidth: 820, margin: "0 auto" }}>{renderComposer(true)}</div>

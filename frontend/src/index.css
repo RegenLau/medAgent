@@ -21,8 +21,14 @@ body,
   font-variant-numeric: tabular-nums;
 }
 
-/* WorkBuddy 桌面客户端双栏骨架 */
+/* 双栏工作台骨架：侧边栏保持克制无渐变纯色与中性图标，主画布保留医疗蓝青层次 */
 .wb-shell {
+  --wb-accent: #1677ff;
+  --wb-accent-soft: rgba(22, 119, 255, 0.08);
+  --wb-accent-border: rgba(22, 119, 255, 0.24);
+  --wb-stage-glow: rgba(22, 119, 255, 0.05);
+  --wb-card-head-tint: rgba(22, 119, 255, 0.035);
+
   display: flex;
   width: 100%;
   height: 100vh;
@@ -31,19 +37,51 @@ body,
   color: var(--ant-color-text);
 }
 
+.wb-shell[data-portal="hospital"] {
+  --wb-accent: #0d9488;
+  --wb-accent-soft: rgba(13, 148, 136, 0.09);
+  --wb-accent-border: rgba(13, 148, 136, 0.26);
+  --wb-stage-glow: rgba(13, 148, 136, 0.055);
+  --wb-card-head-tint: rgba(13, 148, 136, 0.04);
+}
+
+.wb-shell[data-portal="admin"] {
+  --wb-accent: #0284c7;
+  --wb-accent-soft: rgba(2, 132, 199, 0.09);
+  --wb-accent-border: rgba(2, 132, 199, 0.25);
+  --wb-stage-glow: rgba(2, 132, 199, 0.05);
+  --wb-card-head-tint: rgba(2, 132, 199, 0.038);
+}
+
+.wb-dark.wb-shell {
+  --wb-accent: #38bdf8;
+  --wb-accent-soft: rgba(56, 189, 248, 0.13);
+  --wb-accent-border: rgba(56, 189, 248, 0.32);
+  --wb-stage-glow: rgba(56, 189, 248, 0.06);
+  --wb-card-head-tint: rgba(56, 189, 248, 0.055);
+}
+
+.wb-dark.wb-shell[data-portal="hospital"] {
+  --wb-accent: #2dd4bf;
+  --wb-accent-soft: rgba(45, 212, 191, 0.13);
+  --wb-accent-border: rgba(45, 212, 191, 0.32);
+  --wb-stage-glow: rgba(45, 212, 191, 0.06);
+  --wb-card-head-tint: rgba(45, 212, 191, 0.055);
+}
+
 .wb-sidebar {
   display: flex;
   flex-direction: column;
   flex-shrink: 0;
   height: 100vh;
-  background: #f7f7f8;
+  background: #f7f8fa;
   border-right: 1px solid var(--ant-color-border-secondary);
   transition: width 0.2s cubic-bezier(0.2, 0, 0, 1);
   user-select: none;
 }
 
 .wb-dark .wb-sidebar {
-  background: #141417;
+  background: #121824;
 }
 
 .wb-sidebar-scroll {
@@ -58,11 +96,77 @@ body,
 }
 
 .wb-sidebar-scroll::-webkit-scrollbar-thumb {
-  background: rgba(120, 120, 128, 0.2);
+  background: rgba(100, 116, 139, 0.22);
   border-radius: 99px;
 }
 
-/* 左侧操作栏导航项（复刻 WorkBuddy 柔和无彩度灰胶囊选中态） */
+/* 新建任务按钮：干净纯白细描边，无渐变、无刺眼色块 */
+.wb-new-task-btn {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 9px;
+  width: 100%;
+  height: 36px;
+  padding: 0 10px;
+  margin-bottom: 6px;
+  border-radius: 9px;
+  border: 1px solid #dfe5ec;
+  background: #ffffff;
+  color: #1e293b;
+  font-size: 13.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.wb-new-task-btn .anticon {
+  color: #475569;
+  transition: color 0.15s ease;
+}
+
+.wb-dark .wb-new-task-btn {
+  background: #1a2333;
+  border-color: #29364d;
+  color: #e2e8f0;
+}
+
+.wb-dark .wb-new-task-btn .anticon {
+  color: #94a3b8;
+}
+
+.wb-new-task-btn:hover {
+  background: #f1f5f9;
+  border-color: #cbd5e1;
+}
+
+.wb-dark .wb-new-task-btn:hover {
+  background: #212d42;
+  border-color: #364763;
+}
+
+.wb-new-task-btn.is-active {
+  background: #e8eef5;
+  border-color: #cfd8e3;
+  color: #0f172a;
+  font-weight: 600;
+}
+
+.wb-new-task-btn.is-active .anticon {
+  color: #0f172a;
+}
+
+.wb-dark .wb-new-task-btn.is-active {
+  background: #243247;
+  border-color: #384b68;
+  color: #f8fafc;
+}
+
+.wb-dark .wb-new-task-btn.is-active .anticon {
+  color: #f8fafc;
+}
+
+/* 左侧操作栏业务模块导航项（干净柔和纯色选中胶囊 + 沉稳石板灰图标） */
 .wb-nav-item {
   display: flex;
   align-items: center;
@@ -74,7 +178,7 @@ body,
   border: 0;
   border-radius: 9px;
   background: transparent;
-  color: var(--ant-color-text);
+  color: #334155;
   font-size: 13.5px;
   font-weight: 400;
   text-align: left;
@@ -82,21 +186,50 @@ body,
   transition: background-color 0.15s ease, color 0.15s ease;
 }
 
+.wb-dark .wb-nav-item {
+  color: #cbd5e1;
+}
+
 .wb-nav-item:hover {
-  background: rgba(0, 0, 0, 0.045);
+  background: rgba(15, 23, 42, 0.045);
+  color: #0f172a;
 }
 
 .wb-dark .wb-nav-item:hover {
-  background: rgba(255, 255, 255, 0.06);
+  background: rgba(148, 163, 184, 0.08);
+  color: #f8fafc;
 }
 
 .wb-nav-item.is-active {
-  background: #eaeaec;
+  background: #e7edf4;
+  color: #0f172a;
   font-weight: 600;
 }
 
 .wb-dark .wb-nav-item.is-active {
-  background: #27272d;
+  background: #233044;
+  color: #f8fafc;
+}
+
+.wb-nav-item .wb-nav-icon {
+  font-size: 15px;
+  display: inline-flex;
+  color: #64748b;
+  transition: color 0.15s ease;
+}
+
+.wb-dark .wb-nav-item .wb-nav-icon {
+  color: #94a3b8;
+}
+
+.wb-nav-item:hover .wb-nav-icon,
+.wb-nav-item.is-active .wb-nav-icon {
+  color: #0f172a;
+}
+
+.wb-dark .wb-nav-item:hover .wb-nav-icon,
+.wb-dark .wb-nav-item.is-active .wb-nav-icon {
+  color: #f8fafc;
 }
 
 .wb-nav-section-label {
@@ -106,7 +239,7 @@ body,
   color: var(--ant-color-text-tertiary);
 }
 
-/* Ant Design X Conversations 融入左侧浅灰侧栏 */
+/* Ant Design X Conversations 融入左侧纯色侧栏 */
 .wb-conversations.ant-conversations {
   padding: 0;
   background: transparent;
@@ -120,15 +253,17 @@ body,
 }
 
 .wb-conversations .ant-conversations-item-active {
-  background: #eaeaec !important;
+  background: #e7edf4 !important;
+  color: #0f172a !important;
   font-weight: 500;
 }
 
 .wb-dark .wb-conversations .ant-conversations-item-active {
-  background: #27272d !important;
+  background: #233044 !important;
+  color: #f8fafc !important;
 }
 
-/* 右侧主内容与对话工作区（严格上下分层：内容在上滚动，Sender 永远在底部） */
+/* 右侧主内容与对话工作区 */
 .wb-main {
   flex: 1;
   min-width: 0;
@@ -136,6 +271,26 @@ body,
   display: flex;
   flex-direction: column;
   background: var(--ant-color-bg-layout);
+}
+
+.wb-main.is-chat {
+  background: #ffffff;
+}
+
+.wb-dark .wb-main.is-chat {
+  background: #141b27;
+}
+
+.wb-main.is-chat .wb-topbar {
+  background: #ffffff;
+}
+
+.wb-dark .wb-main.is-chat .wb-topbar {
+  background: #141b27;
+}
+
+.wb-main.is-chat .wb-scroll-stage {
+  background: transparent;
 }
 
 .wb-topbar {
@@ -146,27 +301,37 @@ body,
   align-items: center;
   justify-content: space-between;
   gap: 12px;
+  background: rgba(255, 255, 255, 0.86);
+  backdrop-filter: blur(10px);
   border-bottom: 1px solid var(--ant-color-border-secondary);
+  z-index: 10;
+}
+
+.wb-dark .wb-topbar {
+  background: rgba(19, 28, 43, 0.86);
 }
 
 .wb-topbar.is-borderless {
   border-bottom-color: transparent;
 }
 
-/* 顶栏主标题级页签（复刻 WorkBuddy 极简纯文字双态 Tab） */
+/* 顶栏主标题级页签（带底部医疗蓝青渐变指示条） */
 .wb-header-tabs {
   display: inline-flex;
   align-items: center;
-  gap: 20px;
+  gap: 22px;
+  height: 52px;
 }
 
 .wb-header-tab {
-  padding: 2px 0;
+  position: relative;
+  height: 52px;
+  padding: 0 2px;
   border: 0;
   background: transparent;
-  font-size: 16px;
-  line-height: 1.4;
-  font-weight: 400;
+  font-size: 15.5px;
+  line-height: 52px;
+  font-weight: 500;
   color: var(--ant-color-text-tertiary);
   cursor: pointer;
   transition: color 0.15s ease;
@@ -181,50 +346,68 @@ body,
   color: var(--ant-color-text);
 }
 
+.wb-header-tab.is-active::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  border-radius: 2px 2px 0 0;
+  background: var(--wb-accent);
+}
+
 .wb-header-tab:focus-visible {
   outline: 2px solid var(--ant-color-primary);
-  outline-offset: 4px;
+  outline-offset: -4px;
   border-radius: 4px;
 }
 
-/* 二级轻量胶囊筛选条（复刻 WorkBuddy 列表顶部筛选态） */
+/* 二级轻量胶囊筛选轨道（带微浮起纯白选中胶囊） */
 .wb-filter-pills {
   display: inline-flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 4px;
+  gap: 3px;
+  padding: 3px;
+  border-radius: 10px;
+  background: #e6eef6;
+  border: 1px solid rgba(203, 213, 225, 0.55);
+}
+
+.wb-dark .wb-filter-pills {
+  background: #192538;
+  border-color: #25354e;
 }
 
 .wb-filter-pill {
-  padding: 5px 12px;
+  padding: 4px 12px;
   border: 0;
-  border-radius: 8px;
+  border-radius: 7px;
   background: transparent;
-  font-size: 13px;
-  line-height: 1.4;
-  font-weight: 400;
+  font-size: 12.5px;
+  line-height: 1.45;
+  font-weight: 500;
   color: var(--ant-color-text-secondary);
   cursor: pointer;
-  transition: background-color 0.15s ease, color 0.15s ease;
+  transition: background-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
 }
 
 .wb-filter-pill:hover {
-  background: rgba(0, 0, 0, 0.04);
   color: var(--ant-color-text);
-}
-
-.wb-dark .wb-filter-pill:hover {
-  background: rgba(255, 255, 255, 0.06);
 }
 
 .wb-filter-pill.is-active {
-  background: #efefef;
+  background: #ffffff;
   font-weight: 600;
-  color: var(--ant-color-text);
+  color: var(--wb-accent);
+  box-shadow: 0 1px 3px rgba(15, 38, 72, 0.08);
 }
 
 .wb-dark .wb-filter-pill.is-active {
-  background: #27272d;
+  background: #283a55;
+  color: #f8fafc;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
 }
 
 .wb-scroll-stage {
@@ -232,11 +415,48 @@ body,
   min-height: 0;
   overflow-y: auto;
   overflow-x: hidden;
+  background:
+    radial-gradient(ellipse 68% 24% at 50% 0%, var(--wb-stage-glow), transparent 76%),
+    var(--ant-color-bg-layout);
 }
 
-/* WorkBuddy 标志性双层圆角对话框托盘（白底 Sender 嵌在浅灰扩展托盘内） */
+/* 业务工作台卡片与表头统一医疗专业质感 */
+.wb-scroll-stage .ant-card {
+  box-shadow: 0 2px 10px rgba(15, 38, 72, 0.036);
+}
+
+.wb-dark .wb-scroll-stage .ant-card {
+  box-shadow: 0 4px 14px rgba(2, 8, 23, 0.34);
+}
+
+.wb-scroll-stage .ant-card:not(.dsh-kpi-card) > .ant-card-head {
+  background: linear-gradient(90deg, var(--wb-card-head-tint) 0%, transparent 68%);
+  border-bottom-color: var(--ant-color-border-secondary);
+}
+
+/* 顶栏紧凑临床指标徽标 */
+.wb-metric-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 9px;
+  border-radius: 999px;
+  background: var(--ant-color-fill-alter);
+  border: 1px solid var(--ant-color-border-secondary);
+  font-size: 12px;
+  color: var(--ant-color-text-secondary);
+  white-space: nowrap;
+}
+
+.wb-metric-chip strong {
+  color: var(--ant-color-text);
+  font-weight: 600;
+}
+
+/* 对话框托盘（白底 Sender 嵌在浅冷灰蓝扩展托盘内） */
 .wb-composer-tray {
-  background: #f3f4f6;
+  background: #eef3f9;
   border: 1px solid var(--ant-color-border-secondary);
   border-radius: 18px;
   padding: 4px;
@@ -244,12 +464,12 @@ body,
 }
 
 .wb-dark .wb-composer-tray {
-  background: #222227;
+  background: #192436;
 }
 
 .wb-composer-tray:focus-within {
-  border-color: var(--ant-color-border);
-  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.05);
+  border-color: var(--wb-accent-border);
+  box-shadow: 0 6px 22px rgba(22, 119, 255, 0.08);
 }
 
 .wb-composer-tray .ant-sender {
@@ -293,8 +513,8 @@ body,
   height: 32px;
   padding: 0 14px;
   border-radius: 999px;
-  border: 1px solid transparent;
-  background: #f4f4f5;
+  border: 1px solid rgba(203, 213, 225, 0.55);
+  background: #edf3fa;
   color: var(--ant-color-text);
   font-size: 13px;
   white-space: nowrap;
@@ -303,15 +523,17 @@ body,
 }
 
 .wb-dark .wb-scene-pill {
-  background: #25252b;
+  background: #1a273b;
+  border-color: #283a54;
 }
 
 .wb-scene-pill:hover {
-  background: #ebebee;
+  background: #e2ecf8;
+  border-color: var(--wb-accent-border);
 }
 
 .wb-dark .wb-scene-pill:hover {
-  background: #2f2f37;
+  background: #22334d;
 }
 
 .wb-scene-pill.is-selected {
@@ -343,7 +565,7 @@ body,
   padding: 0 4px 0 9px;
   border-radius: 999px;
   border: 1px solid var(--ant-color-border-secondary);
-  background: #f2f3f5;
+  background: #edf3fa;
   color: var(--ant-color-text);
   font-size: 13px;
   line-height: 1;
@@ -351,7 +573,7 @@ body,
 }
 
 .wb-dark .wb-input-skill-tag {
-  background: #2a2a32;
+  background: #213047;
 }
 
 .wb-input-skill-remove {
@@ -457,7 +679,7 @@ body,
   filter: invert(1) brightness(1.1);
 }
 
-/* 左上角工作台品牌标题按钮（点击返回默认首页） */
+/* 左上角工作台品牌标题按钮（纯文字干净排布，点击返回默认首页） */
 .wb-brand-btn {
   display: block;
   min-width: 0;
@@ -479,11 +701,11 @@ body,
 }
 
 .wb-brand-btn:hover {
-  background: rgba(0, 0, 0, 0.05);
+  background: rgba(15, 23, 42, 0.05);
 }
 
 .wb-dark .wb-brand-btn:hover {
-  background: rgba(255, 255, 255, 0.08);
+  background: rgba(148, 163, 184, 0.1);
 }
 
 .wb-brand-btn:focus-visible {
@@ -491,36 +713,157 @@ body,
   outline-offset: 2px;
 }
 
-/* 左侧栏底部组织切换入口悬停态 */
+/* 左侧栏底部角色与组织身份切换卡（无渐变、浅底纯色角标） */
 .wb-org-trigger {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 9px;
   min-width: 0;
   flex: 1;
-  padding: 5px 8px;
-  margin-left: -6px;
-  border: 0;
+  padding: 6px 9px;
+  border: 1px solid var(--ant-color-border-secondary);
   border-radius: 9px;
-  background: transparent;
+  background: #ffffff;
   color: var(--ant-color-text);
   cursor: pointer;
   text-align: left;
-  transition: background-color 0.15s ease;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.wb-dark .wb-org-trigger {
+  background: #182233;
 }
 
 .wb-org-trigger:hover {
-  background: rgba(0, 0, 0, 0.05);
+  background: #f1f5f9;
+  border-color: #cbd5e1;
 }
 
 .wb-dark .wb-org-trigger:hover {
-  background: rgba(255, 255, 255, 0.07);
+  background: #202d42;
+  border-color: #364763;
 }
 
-/* KPI 指标卡：克制边框，可点击钻取 */
+.wb-role-avatar {
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  background: #e8eef5;
+  color: #334155;
+  font-size: 12px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.wb-dark .wb-role-avatar {
+  background: #25344b;
+  color: #e2e8f0;
+}
+
+/* 医疗蓝青语义 KPI 指标卡（带顶部色条、柔和角标光晕与微浮起反馈） */
 .dsh-kpi-card {
+  --kpi-color: #1677ff;
+  --kpi-bg: rgba(22, 119, 255, 0.10);
+  --kpi-glow: rgba(22, 119, 255, 0.08);
+  --kpi-border-hover: rgba(22, 119, 255, 0.42);
+
+  position: relative;
   height: 100%;
-  transition: border-color 0.16s ease, background-color 0.16s ease;
+  overflow: hidden;
+  background-image: radial-gradient(140px 90px at 100% 0%, var(--kpi-glow), transparent 76%) !important;
+  transition: transform 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.dsh-kpi-card::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 3px;
+  background: var(--kpi-color);
+  opacity: 0.88;
+}
+
+.dsh-kpi-card--blue {
+  --kpi-color: #1677ff;
+  --kpi-bg: rgba(22, 119, 255, 0.10);
+  --kpi-glow: rgba(22, 119, 255, 0.09);
+  --kpi-border-hover: rgba(22, 119, 255, 0.45);
+}
+
+.dsh-kpi-card--teal {
+  --kpi-color: #0d9488;
+  --kpi-bg: rgba(13, 148, 136, 0.11);
+  --kpi-glow: rgba(13, 148, 136, 0.10);
+  --kpi-border-hover: rgba(13, 148, 136, 0.45);
+}
+
+.dsh-kpi-card--cyan {
+  --kpi-color: #0284c7;
+  --kpi-bg: rgba(2, 132, 199, 0.11);
+  --kpi-glow: rgba(2, 132, 199, 0.09);
+  --kpi-border-hover: rgba(2, 132, 199, 0.45);
+}
+
+.dsh-kpi-card--amber {
+  --kpi-color: #d97706;
+  --kpi-bg: rgba(217, 119, 6, 0.12);
+  --kpi-glow: rgba(245, 158, 11, 0.11);
+  --kpi-border-hover: rgba(217, 119, 6, 0.48);
+}
+
+.dsh-kpi-card--danger {
+  --kpi-color: #e11d48;
+  --kpi-bg: rgba(225, 29, 72, 0.11);
+  --kpi-glow: rgba(244, 63, 94, 0.11);
+  --kpi-border-hover: rgba(225, 29, 72, 0.48);
+}
+
+.wb-dark .dsh-kpi-card--blue {
+  --kpi-color: #38bdf8;
+  --kpi-bg: rgba(56, 189, 248, 0.15);
+  --kpi-glow: rgba(56, 189, 248, 0.12);
+}
+
+.wb-dark .dsh-kpi-card--teal {
+  --kpi-color: #2dd4bf;
+  --kpi-bg: rgba(45, 212, 191, 0.15);
+  --kpi-glow: rgba(45, 212, 191, 0.12);
+}
+
+.wb-dark .dsh-kpi-card--cyan {
+  --kpi-color: #38bdf8;
+  --kpi-bg: rgba(56, 189, 248, 0.15);
+  --kpi-glow: rgba(56, 189, 248, 0.12);
+}
+
+.wb-dark .dsh-kpi-card--amber {
+  --kpi-color: #fbbf24;
+  --kpi-bg: rgba(251, 191, 36, 0.15);
+  --kpi-glow: rgba(251, 191, 36, 0.12);
+}
+
+.wb-dark .dsh-kpi-card--danger {
+  --kpi-color: #fb7185;
+  --kpi-bg: rgba(251, 113, 133, 0.16);
+  --kpi-glow: rgba(251, 113, 133, 0.13);
+}
+
+.dsh-kpi-icon {
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  background: var(--kpi-bg);
+  color: var(--kpi-color);
+  font-size: 16px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
 }
 
 .dsh-kpi-card.is-clickable {
@@ -528,8 +871,28 @@ body,
 }
 
 .dsh-kpi-card.is-clickable:hover {
-  border-color: var(--ant-color-text-quaternary);
-  background: var(--ant-color-fill-alter);
+  transform: translateY(-1.5px);
+  border-color: var(--kpi-border-hover) !important;
+  box-shadow: 0 6px 18px rgba(15, 38, 72, 0.07) !important;
+}
+
+.dsh-kpi-card.is-selected {
+  border-color: var(--kpi-color) !important;
+  box-shadow: 0 0 0 1px var(--kpi-color), 0 6px 18px rgba(15, 38, 72, 0.08) !important;
+}
+
+/* 运营演示步骤卡与药师人工签批卡 */
+.dsh-step-card {
+  position: relative;
+  height: 100%;
+  overflow: hidden;
+  border-top: 3px solid var(--step-color, #1677ff) !important;
+}
+
+.dsh-approval-card {
+  position: relative;
+  overflow: hidden;
+  border-left: 3.5px solid var(--approval-accent, #0d9488) !important;
 }
 
 /* 红头公文仿真 A4 纸面（白纸黑字，深色模式下外围台面平滑过渡为暗底消除眩光） */
@@ -672,6 +1035,9 @@ body,
   .wb-composer-skill-btn,
   .wb-input-skill-remove,
   .wb-scroll-bottom-btn,
+  .wb-new-task-btn,
+  .wb-org-trigger,
+  .wb-filter-pill,
   .dsh-kpi-card,
   .gov-decision-row {
     transition: none;

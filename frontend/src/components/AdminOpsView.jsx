@@ -677,54 +677,99 @@ export default function AdminOpsView({
         <Flex vertical gap={16}>
           <Row gutter={[14, 14]}>
             <Col xs={24} sm={12} lg={6}>
-              <Card size="small">
-                <Statistic
-                  title="启用账号"
-                  value={kpi?.accounts_active ?? 0}
-                  suffix={`/ ${kpi?.accounts_total ?? 0}`}
-                />
-                <Text type="secondary" style={{ fontSize: 12 }}>
+              <Card
+                size="small"
+                className="dsh-kpi-card dsh-kpi-card--blue is-clickable"
+                onClick={() => canManageAccounts && setActiveNav("accounts")}
+              >
+                <Flex align="flex-start" justify="space-between" gap={10}>
+                  <Statistic
+                    title="启用账号"
+                    value={kpi?.accounts_active ?? 0}
+                    suffix={`/ ${kpi?.accounts_total ?? 0}`}
+                  />
+                  <span className="dsh-kpi-icon" aria-hidden="true">
+                    <TeamOutlined />
+                  </span>
+                </Flex>
+                <div style={{ marginTop: 8, fontSize: 12, color: token.colorTextTertiary }}>
                   覆盖 {kpi?.roles_total ?? 0} 类 RBAC 角色
-                </Text>
+                </div>
               </Card>
             </Col>
             <Col xs={24} sm={12} lg={6}>
-              <Card size="small">
-                <Statistic
-                  title="已上线药事技能"
-                  value={kpi?.skills_enabled ?? 0}
-                  suffix={`/ ${kpi?.skills_total ?? 0}`}
-                />
-                <Text type="secondary" style={{ fontSize: 12 }}>
+              <Card
+                size="small"
+                className="dsh-kpi-card dsh-kpi-card--teal is-clickable"
+                onClick={() => canManageSkills && setActiveNav("skills")}
+              >
+                <Flex align="flex-start" justify="space-between" gap={10}>
+                  <Statistic
+                    title="已上线药事技能"
+                    value={kpi?.skills_enabled ?? 0}
+                    suffix={`/ ${kpi?.skills_total ?? 0}`}
+                  />
+                  <span className="dsh-kpi-icon" aria-hidden="true">
+                    <AppstoreOutlined />
+                  </span>
+                </Flex>
+                <div style={{ marginTop: 8, fontSize: 12, color: token.colorTextTertiary }}>
                   绑定 {mcpTools.length || 5} 个只读 MCP 工具
-                </Text>
+                </div>
               </Card>
             </Col>
             <Col xs={24} sm={12} lg={6}>
-              <Card size="small">
-                <Statistic
-                  title="三源映射机构"
-                  value={kpi?.orgs_total ?? 0}
-                  suffix="家"
-                />
-                <Text type="secondary" style={{ fontSize: 12 }}>
+              <Card
+                size="small"
+                className="dsh-kpi-card dsh-kpi-card--cyan is-clickable"
+                onClick={() => {
+                  if (canManageAccounts) {
+                    setActiveNav("accounts");
+                    setAccountsTab("orgs");
+                  }
+                }}
+              >
+                <Flex align="flex-start" justify="space-between" gap={10}>
+                  <Statistic
+                    title="三源映射机构"
+                    value={kpi?.orgs_total ?? 0}
+                    suffix="家"
+                  />
+                  <span className="dsh-kpi-icon" aria-hidden="true">
+                    <ApiOutlined />
+                  </span>
+                </Flex>
+                <div style={{ marginTop: 8, fontSize: 12, color: token.colorTextTertiary }}>
                   归属 {kpi?.ygt_total ?? 0} 个试点医共体
-                </Text>
+                </div>
               </Card>
             </Col>
             <Col xs={24} sm={12} lg={6}>
-              <Card size="small">
-                <Statistic
-                  title="审计留痕"
-                  value={kpi?.audit_total ?? 0}
-                  suffix="条"
-                />
-                <Text
-                  type={kpi?.audit_blocked > 0 ? "warning" : "secondary"}
-                  style={{ fontSize: 12 }}
+              <Card
+                size="small"
+                className={`dsh-kpi-card ${kpi?.audit_blocked > 0 ? "dsh-kpi-card--amber" : "dsh-kpi-card--blue"} is-clickable`}
+                onClick={() => canViewAudit && setActiveNav("audit")}
+              >
+                <Flex align="flex-start" justify="space-between" gap={10}>
+                  <Statistic
+                    title="审计留痕"
+                    value={kpi?.audit_total ?? 0}
+                    suffix="条"
+                  />
+                  <span className="dsh-kpi-icon" aria-hidden="true">
+                    <AuditOutlined />
+                  </span>
+                </Flex>
+                <div
+                  style={{
+                    marginTop: 8,
+                    fontSize: 12,
+                    fontWeight: kpi?.audit_blocked > 0 ? 500 : 400,
+                    color: kpi?.audit_blocked > 0 ? token.colorWarning : token.colorTextTertiary,
+                  }}
                 >
                   含越权 / 停用拦截 {kpi?.audit_blocked ?? 0} 次
-                </Text>
+                </div>
               </Card>
             </Col>
           </Row>
@@ -743,7 +788,8 @@ export default function AdminOpsView({
               <Col xs={24} md={8}>
                 <Card
                   size="small"
-                  style={{ height: "100%", background: token.colorFillAlter }}
+                  className="dsh-step-card"
+                  style={{ "--step-color": "#1677ff", background: token.colorFillAlter }}
                   styles={{ body: { display: "flex", flexDirection: "column", justifyContent: "space-between", height: "100%", gap: 12 } }}
                 >
                   <div>
@@ -769,11 +815,12 @@ export default function AdminOpsView({
               <Col xs={24} md={8}>
                 <Card
                   size="small"
-                  style={{ height: "100%", background: token.colorFillAlter }}
+                  className="dsh-step-card"
+                  style={{ "--step-color": "#0d9488", background: token.colorFillAlter }}
                   styles={{ body: { display: "flex", flexDirection: "column", justifyContent: "space-between", height: "100%", gap: 12 } }}
                 >
                   <div>
-                    <Tag color="geekblue" style={{ marginBottom: 8 }}>步骤 2 · 技能热更新</Tag>
+                    <Tag color="cyan" style={{ marginBottom: 8 }}>步骤 2 · 技能热更新</Tag>
                     <div style={{ fontWeight: 600, marginBottom: 4 }}>启停或新建药事智能体技能</div>
                     <Text type="secondary" style={{ fontSize: 12.5 }}>
                       关闭某个技能、限制适用端或新建自定义技能，切回省级/医院对话栏即可看到技能菜单同步变化。
@@ -795,7 +842,8 @@ export default function AdminOpsView({
               <Col xs={24} md={8}>
                 <Card
                   size="small"
-                  style={{ height: "100%", background: token.colorFillAlter }}
+                  className="dsh-step-card"
+                  style={{ "--step-color": "#d97706", background: token.colorFillAlter }}
                   styles={{ body: { display: "flex", flexDirection: "column", justifyContent: "space-between", height: "100%", gap: 12 } }}
                 >
                   <div>

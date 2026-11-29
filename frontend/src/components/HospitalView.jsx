@@ -1134,16 +1134,23 @@ export default function HospitalView({
             </Space>
           )}
           {!isChatView && activeNav === "shortages" && shortageTab === "patient" && kpi ? (
-            <Space size={12} className="tabular-nums" style={{ fontSize: 12, color: token.colorTextSecondary }}>
-              <span>本月登记 {kpi.registered} 笔</span>
-              <span>已满足 {kpi.resolved} 笔</span>
-              <span>满足率 {kpi.resolve_rate}%</span>
+            <Space size={6} className="tabular-nums" wrap>
+              <span className="wb-metric-chip">
+                本月登记 <strong>{kpi.registered}</strong> 笔
+              </span>
+              <span className="wb-metric-chip">
+                已满足 <strong style={{ color: token.colorSuccess }}>{kpi.resolved}</strong> 笔（{kpi.resolve_rate}%）
+              </span>
             </Space>
           ) : null}
           {!isChatView && activeNav === "shortages" && shortageTab === "surplus" ? (
-            <Space size={12} className="tabular-nums" style={{ fontSize: 12, color: token.colorTextSecondary }}>
-              <span>短缺报缺 {surplusSummary.shortage} 单</span>
-              <span>积压余量 {surplusSummary.overstock} 单</span>
+            <Space size={6} className="tabular-nums" wrap>
+              <span className="wb-metric-chip">
+                短缺报缺 <strong style={{ color: token.colorWarning }}>{surplusSummary.shortage}</strong> 单
+              </span>
+              <span className="wb-metric-chip">
+                积压余量 <strong style={{ color: token.colorPrimary }}>{surplusSummary.overstock}</strong> 单
+              </span>
             </Space>
           ) : null}
         </Space>
@@ -1312,10 +1319,15 @@ export default function HospitalView({
                                 <div
                                   key={cand.std_drug_id}
                                   style={{
-                                    padding: "8px 10px",
-                                    borderRadius: 8,
-                                    background: token.colorFillAlter,
-                                    border: `1px solid ${picked ? token.colorPrimary : token.colorBorderSecondary}`,
+                                    padding: "9px 11px",
+                                    borderRadius: 9,
+                                    background: picked
+                                      ? isDark
+                                        ? "rgba(45, 212, 191, 0.1)"
+                                        : "rgba(13, 148, 136, 0.06)"
+                                      : token.colorFillAlter,
+                                    border: `1px solid ${picked ? token.colorSuccess : token.colorBorderSecondary}`,
+                                    transition: "border-color 0.15s ease, background-color 0.15s ease",
                                   }}
                                 >
                                   <Flex align="center" justify="space-between" wrap="wrap" gap={8}>

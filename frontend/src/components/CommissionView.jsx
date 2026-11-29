@@ -18,13 +18,16 @@ import {
   theme,
 } from "antd";
 import {
+  AlertOutlined,
   ArrowRightOutlined,
+  ClockCircleOutlined,
   DashboardOutlined,
   DatabaseOutlined,
   MedicineBoxOutlined,
   RadarChartOutlined,
   ReadOutlined,
   SearchOutlined,
+  SwapOutlined,
   UndoOutlined,
 } from "@ant-design/icons";
 import { Bar, DualAxes } from "@ant-design/plots";
@@ -254,9 +257,9 @@ export default function CommissionView({
         shortageCount: short.find((s) => s.month === p.month)?.registered ?? 0,
       });
     }
-    const pedColor = isDark ? "#3B82F6" : "#1677FF";
-    const otherColor = isDark ? "#1E3A8A" : "#BFDBFE";
-    const lineColor = isDark ? "#EF4444" : "#DC2626";
+    const pedColor = isDark ? "#38BDF8" : "#1677FF";
+    const otherColor = isDark ? "#115E59" : "#5EEAD4";
+    const lineColor = isDark ? "#FB7185" : "#E11D48";
 
     return {
       xField: "month",
@@ -381,11 +384,11 @@ export default function CommissionView({
         fill: (d) =>
           d.isTop
             ? isDark
-              ? "#3B82F6"
-              : "#1677FF"
+              ? "#2DD4BF"
+              : "#0D9488"
             : isDark
-            ? "#1E40AF"
-            : "#60A5FA",
+            ? "#0284C7"
+            : "#3B82F6",
       },
       axis: {
         x: {
@@ -1086,14 +1089,19 @@ export default function CommissionView({
           <Row gutter={[14, 14]}>
             <Col xs={24} sm={12} lg={6}>
               <Card
-                className="dsh-kpi-card is-clickable"
+                className="dsh-kpi-card dsh-kpi-card--blue is-clickable"
                 size="small"
                 onClick={() => openShortageDetails("all", "all")}
               >
-                <Statistic title="新增患者缺药登记" value={kpi?.registered ?? 0} suffix="笔" />
+                <Flex align="flex-start" justify="space-between" gap={10}>
+                  <Statistic title="新增患者缺药登记" value={kpi?.registered ?? 0} suffix="笔" />
+                  <span className="dsh-kpi-icon" aria-hidden="true">
+                    <MedicineBoxOutlined />
+                  </span>
+                </Flex>
                 <Flex justify="space-between" style={{ marginTop: 8, fontSize: 12, color: token.colorTextTertiary }}>
                   <span>涉 {kpi?.varieties ?? 0} 品规</span>
-                  <span style={{ color: (kpi?.pending ?? 0) > 0 ? token.colorError : token.colorPrimary }}>
+                  <span style={{ fontWeight: 500, color: (kpi?.pending ?? 0) > 0 ? token.colorError : token.colorPrimary }}>
                     {(kpi?.pending ?? 0) > 0 ? `未满足 ${kpi.pending} 笔 →` : "查看明细 →"}
                   </span>
                 </Flex>
@@ -1102,57 +1110,72 @@ export default function CommissionView({
 
             <Col xs={24} sm={12} lg={6}>
               <Card
-                className="dsh-kpi-card is-clickable"
+                className="dsh-kpi-card dsh-kpi-card--danger is-clickable"
                 size="small"
                 onClick={() => openInventoryNav("high")}
               >
-                <Statistic
-                  title="14 天断货高危品规"
-                  value={inv?.high_risk_count ?? 0}
-                  formatter={inv?.snapshot_available ? undefined : () => "缺数"}
-                  suffix={inv?.snapshot_available ? "条" : undefined}
-                />
+                <Flex align="flex-start" justify="space-between" gap={10}>
+                  <Statistic
+                    title="14 天断货高危品规"
+                    value={inv?.high_risk_count ?? 0}
+                    formatter={inv?.snapshot_available ? undefined : () => "缺数"}
+                    suffix={inv?.snapshot_available ? "条" : undefined}
+                  />
+                  <span className="dsh-kpi-icon" aria-hidden="true">
+                    <AlertOutlined />
+                  </span>
+                </Flex>
                 <Flex justify="space-between" style={{ marginTop: 8, fontSize: 12, color: token.colorTextTertiary }}>
                   <span>零库存 {inv?.snapshot_available ? inv.zero_stock_count : "—"} 条</span>
-                  <span style={{ color: token.colorPrimary }}>智能库管 →</span>
+                  <span style={{ fontWeight: 500, color: token.colorError }}>智能库管 →</span>
                 </Flex>
               </Card>
             </Col>
 
             <Col xs={24} sm={12} lg={6}>
               <Card
-                className="dsh-kpi-card is-clickable"
+                className="dsh-kpi-card dsh-kpi-card--amber is-clickable"
                 size="small"
                 onClick={() => openTransferTab("priority", "cold_near")}
               >
-                <Statistic
-                  title="近效期预警批次"
-                  value={inv?.near_expiry_count ?? 0}
-                  formatter={inv?.snapshot_available ? undefined : () => "缺数"}
-                  suffix={inv?.snapshot_available ? "批" : undefined}
-                />
+                <Flex align="flex-start" justify="space-between" gap={10}>
+                  <Statistic
+                    title="近效期预警批次"
+                    value={inv?.near_expiry_count ?? 0}
+                    formatter={inv?.snapshot_available ? undefined : () => "缺数"}
+                    suffix={inv?.snapshot_available ? "批" : undefined}
+                  />
+                  <span className="dsh-kpi-icon" aria-hidden="true">
+                    <ClockCircleOutlined />
+                  </span>
+                </Flex>
                 <Flex justify="space-between" style={{ marginTop: 8, fontSize: 12, color: token.colorTextTertiary }}>
                   <span>冷链风险 {inv?.snapshot_available ? inv.cold_chain_alert_count : "—"} 条</span>
-                  <span style={{ color: token.colorPrimary }}>冷链/临期把关 →</span>
+                  <span style={{ fontWeight: 500, color: token.colorWarning }}>冷链/临期把关 →</span>
                 </Flex>
               </Card>
             </Col>
 
             <Col xs={24} sm={12} lg={6}>
               <Card
-                className="dsh-kpi-card is-clickable"
+                className="dsh-kpi-card dsh-kpi-card--teal is-clickable"
                 size="small"
                 onClick={() => openTransferTab("priority", "all")}
               >
-                <Statistic
-                  title="跨院可调剂建议"
-                  value={matching?.matches?.length ?? 0}
-                  formatter={inv?.snapshot_available ? undefined : () => "缺数"}
-                  suffix={inv?.snapshot_available ? "组" : undefined}
-                />
+                <Flex align="flex-start" justify="space-between" gap={10}>
+                  <Statistic
+                    title="跨院可调剂建议"
+                    value={matching?.matches?.length ?? 0}
+                    formatter={inv?.snapshot_available ? undefined : () => "缺数"}
+                    suffix={inv?.snapshot_available ? "组" : undefined}
+                  />
+                  <span className="dsh-kpi-icon" aria-hidden="true">
+                    <SwapOutlined />
+                  </span>
+                </Flex>
                 <Flex justify="space-between" style={{ marginTop: 8, fontSize: 12, color: token.colorTextTertiary }}>
                   <span>在途调拨 {matching?.active_dispatches?.length ?? 0} 单</span>
-                  <span style={{ color: token.colorPrimary }}>进入跨院调剂 →</span>
+                  <span style={{ fontWeight: 500, color: token.colorSuccess }}>进入跨院调剂 →</span>
                 </Flex>
               </Card>
             </Col>

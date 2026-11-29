@@ -645,7 +645,7 @@ export default function App() {
 
   useEffect(() => {
     document.documentElement.style.colorScheme = isDark ? "dark" : "light";
-    document.body.style.backgroundColor = isDark ? "#18181B" : "#FFFFFF";
+    document.body.style.backgroundColor = isDark ? "#0F1623" : "#F2F6FA";
   }, [isDark]);
 
   const toggleTheme = () => {

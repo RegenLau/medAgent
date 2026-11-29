@@ -158,8 +158,17 @@ export default function AdminLayout({
     };
   }, [orgs, portal, activeScopeKey, onSwitchOrganization, onSwitchPortal]);
 
+  const roleSubLabel =
+    portal === "admin"
+      ? "平台安全与治理"
+      : portal === "hospital"
+        ? "临床药学工作站"
+        : activeScopeKey === "hubei"
+          ? "省级药政统筹监管"
+          : "医共体药事统筹";
+
   return (
-    <div className={`wb-shell ${isDark ? "wb-dark" : ""}`}>
+    <div className={`wb-shell ${isDark ? "wb-dark" : ""}`} data-portal={portal}>
       {/* 左侧操作与对话一体侧栏 */}
       <aside className="wb-sidebar" style={{ width: collapsed ? 64 : 264 }}>
         {/* 1. 顶部单行栏（高 52px，工作台标题与右侧搜索/主题/收起图标严格水平对齐） */}
@@ -225,8 +234,8 @@ export default function AdminLayout({
             <Tooltip title="新建对话任务" placement="right">
               <button
                 type="button"
-                className={`wb-nav-item ${isNewChatActive ? "is-active" : ""}`}
-                style={{ justifyContent: "center", marginBottom: 4 }}
+                className={`wb-new-task-btn ${isNewChatActive ? "is-active" : ""}`}
+                style={{ justifyContent: "center", padding: 0 }}
                 onClick={onNewChatTask}
               >
                 <PlusCircleOutlined style={{ fontSize: 16 }} />
@@ -235,14 +244,11 @@ export default function AdminLayout({
           ) : (
             <button
               type="button"
-              className={`wb-nav-item ${isNewChatActive ? "is-active" : ""}`}
-              style={{ marginBottom: 4 }}
+              className={`wb-new-task-btn ${isNewChatActive ? "is-active" : ""}`}
               onClick={onNewChatTask}
             >
-              <Flex align="center" gap={9}>
-                <PlusCircleOutlined style={{ fontSize: 15 }} />
-                <span>新建任务</span>
-              </Flex>
+              <PlusCircleOutlined style={{ fontSize: 15 }} />
+              <span>新建任务</span>
             </button>
           ))}
 
@@ -265,7 +271,7 @@ export default function AdminLayout({
                       onClick={() => onSelectNav?.(item.key)}
                     >
                       <Badge dot={Boolean(hasBadge && item.urgent)} offset={[2, -2]}>
-                        <span style={{ fontSize: 16, display: "inline-flex" }}>{item.icon}</span>
+                        <span className="wb-nav-icon" style={{ fontSize: 16 }}>{item.icon}</span>
                       </Badge>
                     </button>
                   </Tooltip>
@@ -280,9 +286,7 @@ export default function AdminLayout({
                   onClick={() => onSelectNav?.(item.key)}
                 >
                   <Flex align="center" gap={9} style={{ minWidth: 0 }}>
-                    <span style={{ fontSize: 15, display: "inline-flex", color: token.colorTextSecondary }}>
-                      {item.icon}
-                    </span>
+                    <span className="wb-nav-icon">{item.icon}</span>
                     <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                       {item.label}
                     </span>
@@ -367,7 +371,7 @@ export default function AdminLayout({
         <div
           style={{
             flexShrink: 0,
-            padding: collapsed ? "10px 8px" : "8px 10px 10px 14px",
+            padding: collapsed ? "10px 8px" : "9px 10px 11px",
             borderTop: `1px solid ${token.colorBorderSecondary}`,
           }}
         >
@@ -400,35 +404,36 @@ export default function AdminLayout({
                   className="wb-org-trigger"
                   aria-label="切换组织与工作台"
                 >
-                  <span
-                    style={{
-                      width: 26,
-                      height: 26,
-                      borderRadius: "50%",
-                      background: token.colorFillSecondary,
-                      color: token.colorText,
-                      fontSize: 12,
-                      fontWeight: 600,
-                      display: "inline-flex",
-                      alignItems: "center",
-                      justifyContent: "center",
-                      flexShrink: 0,
-                    }}
-                  >
+                  <span className="wb-role-avatar">
                     {portal === "admin" ? "运" : portal === "commission" ? "省" : "院"}
                   </span>
-                  <span
-                    style={{
-                      fontSize: 12.5,
-                      fontWeight: 600,
-                      overflow: "hidden",
-                      textOverflow: "ellipsis",
-                      whiteSpace: "nowrap",
-                      flex: 1,
-                    }}
-                  >
-                    {boot?.actor?.is_simulated_account ? boot.actor.display_name : actorLabel}
-                  </span>
+                  <div style={{ minWidth: 0, flex: 1 }}>
+                    <div
+                      style={{
+                        fontSize: 12.5,
+                        fontWeight: 600,
+                        lineHeight: 1.3,
+                        overflow: "hidden",
+                        textOverflow: "ellipsis",
+                        whiteSpace: "nowrap",
+                      }}
+                    >
+                      {boot?.actor?.is_simulated_account ? boot.actor.display_name : actorLabel}
+                    </div>
+                    <div
+                      style={{
+                        fontSize: 11,
+                        lineHeight: 1.25,
+                        marginTop: 1,
+                        color: token.colorTextTertiary,
+                        overflow: "hidden",
+                        textOverflow: "ellipsis",
+                        whiteSpace: "nowrap",
+                      }}
+                    >
+                      {roleSubLabel}
+                    </div>
+                  </div>
                   <SwapOutlined style={{ fontSize: 11, color: token.colorTextTertiary, flexShrink: 0 }} />
                 </button>
               </Dropdown>
@@ -469,8 +474,8 @@ export default function AdminLayout({
         </div>
       </aside>
 
-      {/* 右侧纯白主内容与对话画布 */}
-      <main className="wb-main">
+      {/* 右侧主内容与对话画布 */}
+      <main className={`wb-main ${isChatView ? "is-chat" : ""}`}>
         {!isNewChatActive && (
           <header className="wb-topbar">
             <Flex align="center" gap={10} style={{ minWidth: 0, flex: 1 }}>
@@ -499,17 +504,16 @@ export default function AdminLayout({
                   options={months.map((m) => ({ value: m, label: m }))}
                 />
               ) : !isChatView ? (
-                <span
-                  className="tabular-nums"
-                  style={{
-                    fontSize: 12,
-                    color: token.colorTextTertiary,
-                    padding: "2px 8px",
-                    borderRadius: 6,
-                    background: token.colorFillAlter,
-                  }}
-                >
-                  实时快照 · {boot?.snapshot_date || "2026-11-28"}
+                <span className="wb-metric-chip tabular-nums">
+                  <span
+                    style={{
+                      width: 6,
+                      height: 6,
+                      borderRadius: "50%",
+                      background: "var(--wb-accent)",
+                    }}
+                  />
+                  <span>实时快照 · {boot?.snapshot_date || "2026-11-28"}</span>
                 </span>
               ) : null}
             </Flex>

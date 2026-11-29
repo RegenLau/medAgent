@@ -20,6 +20,7 @@ import {
 } from "antd";
 import {
   ArrowRightOutlined,
+  ClockCircleOutlined,
   CloseOutlined,
   CopyOutlined,
   FileTextOutlined,
@@ -27,6 +28,7 @@ import {
   RobotOutlined,
   SafetyCertificateOutlined,
   SearchOutlined,
+  SendOutlined,
   SwapOutlined,
   UndoOutlined,
 } from "@ant-design/icons";
@@ -310,8 +312,6 @@ export default function TransferDispatchPanel({
     setSubFilter(targetSub);
   };
 
-  const statBorder = (active) => (active ? { borderColor: token.colorPrimary } : undefined);
-
   return (
     <Space orientation="vertical" size={14} style={{ width: "100%" }}>
       {/* 顶部 4 项紧凑状态卡（点击直达对应把关视图） */}
@@ -319,11 +319,15 @@ export default function TransferDispatchPanel({
         <Col xs={12} lg={6}>
           <Card
             size="small"
-            className="dsh-kpi-card is-clickable"
-            style={statBorder(view === "priority" && subFilter === "cross_alliance")}
+            className={`dsh-kpi-card dsh-kpi-card--blue is-clickable ${view === "priority" && subFilter === "cross_alliance" ? "is-selected" : ""}`}
             onClick={() => toggleStatFilter("priority", "cross_alliance")}
           >
-            <Statistic title="跨医共体协调" value={summary.cross_alliance_count} suffix="组" />
+            <Flex align="flex-start" justify="space-between" gap={10}>
+              <Statistic title="跨医共体协调" value={summary.cross_alliance_count} suffix="组" />
+              <span className="dsh-kpi-icon" aria-hidden="true">
+                <SwapOutlined />
+              </span>
+            </Flex>
             <div style={{ marginTop: 6, fontSize: 12, color: token.colorTextTertiary }}>
               医共体内常规 {summary.same_alliance_count} 组
             </div>
@@ -332,11 +336,15 @@ export default function TransferDispatchPanel({
         <Col xs={12} lg={6}>
           <Card
             size="small"
-            className="dsh-kpi-card is-clickable"
-            style={statBorder(view === "priority" && subFilter === "cold_near")}
+            className={`dsh-kpi-card dsh-kpi-card--amber is-clickable ${view === "priority" && subFilter === "cold_near" ? "is-selected" : ""}`}
             onClick={() => toggleStatFilter("priority", "cold_near")}
           >
-            <Statistic title="冷链与临期把关" value={coldOrNearCount} suffix="组" />
+            <Flex align="flex-start" justify="space-between" gap={10}>
+              <Statistic title="冷链与临期把关" value={coldOrNearCount} suffix="组" />
+              <span className="dsh-kpi-icon" aria-hidden="true">
+                <ClockCircleOutlined />
+              </span>
+            </Flex>
             <div style={{ marginTop: 6, fontSize: 12, color: token.colorTextTertiary }}>
               2-8℃冷链 {summary.cold_chain_count} · 临期 {summary.near_expiry_count}
             </div>
@@ -345,15 +353,19 @@ export default function TransferDispatchPanel({
         <Col xs={12} lg={6}>
           <Card
             size="small"
-            className="dsh-kpi-card is-clickable"
-            style={statBorder(view === "alternatives")}
+            className={`dsh-kpi-card ${blockedRedlineCount > 0 ? "dsh-kpi-card--danger" : "dsh-kpi-card--cyan"} is-clickable ${view === "alternatives" ? "is-selected" : ""}`}
             onClick={() => {
               setView("alternatives");
               setSubFilter("all");
             }}
           >
-            <Statistic title="异规格与临床备选" value={altTotalCount} suffix="项" />
-            <div style={{ marginTop: 6, fontSize: 12, color: blockedRedlineCount > 0 ? token.colorError : token.colorTextTertiary }}>
+            <Flex align="flex-start" justify="space-between" gap={10}>
+              <Statistic title="异规格与临床备选" value={altTotalCount} suffix="项" />
+              <span className="dsh-kpi-icon" aria-hidden="true">
+                <SafetyCertificateOutlined />
+              </span>
+            </Flex>
+            <div style={{ marginTop: 6, fontSize: 12, fontWeight: blockedRedlineCount > 0 ? 500 : 400, color: blockedRedlineCount > 0 ? token.colorError : token.colorTextTertiary }}>
               含红线拦截/警示 {blockedRedlineCount} 项
             </div>
           </Card>
@@ -361,14 +373,18 @@ export default function TransferDispatchPanel({
         <Col xs={12} lg={6}>
           <Card
             size="small"
-            className="dsh-kpi-card is-clickable"
-            style={statBorder(view === "dispatches")}
+            className={`dsh-kpi-card dsh-kpi-card--teal is-clickable ${view === "dispatches" ? "is-selected" : ""}`}
             onClick={() => {
               setView("dispatches");
               setSubFilter("all");
             }}
           >
-            <Statistic title="云药房在途台账" value={summary.active_dispatch_count} suffix="单" />
+            <Flex align="flex-start" justify="space-between" gap={10}>
+              <Statistic title="云药房在途台账" value={summary.active_dispatch_count} suffix="单" />
+              <span className="dsh-kpi-icon" aria-hidden="true">
+                <SendOutlined />
+              </span>
+            </Flex>
             <div style={{ marginTop: 6, fontSize: 12, color: token.colorTextTertiary }}>
               截至 {matching.as_of}
             </div>

@@ -99,8 +99,9 @@ export default function DecisionInbox({
             const isBusy = busyId === item.id;
 
             const activeBorder = isSelected
-              ? `1.5px solid ${isDark ? "#E4E4E7" : "#18181B"}`
+              ? `1.5px solid var(--wb-accent)`
               : `1px solid ${token.colorBorderSecondary}`;
+            const selectedTint = isDark ? "rgba(45, 212, 191, 0.08)" : "rgba(13, 148, 136, 0.045)";
 
             if (isResolved && !isDoneOpen) {
               return (
@@ -112,7 +113,7 @@ export default function DecisionInbox({
                     cursor: "pointer",
                     borderRadius: 10,
                     padding: "9px 12px",
-                    background: isSelected ? token.colorBgContainer : token.colorFillAlter,
+                    background: isSelected ? selectedTint : token.colorFillAlter,
                     border: activeBorder,
                   }}
                 >
@@ -159,9 +160,9 @@ export default function DecisionInbox({
                   cursor: "pointer",
                   borderRadius: 11,
                   padding: "11px 13px",
-                  background: token.colorBgContainer,
+                  background: isSelected ? selectedTint : token.colorBgContainer,
                   border: activeBorder,
-                  boxShadow: isSelected ? "0 2px 8px rgba(0, 0, 0, 0.04)" : "none",
+                  boxShadow: isSelected ? "0 3px 10px rgba(13, 148, 136, 0.08)" : "none",
                 }}
               >
                 <Flex align="flex-start" justify="space-between" gap={8}>

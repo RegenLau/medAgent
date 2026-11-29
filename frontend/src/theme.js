@@ -1,41 +1,42 @@
 import { theme } from "antd";
 
 /**
- * Ant Design X 极简中性色设计系统配置（对齐 WorkBuddy 桌面客户端灰白克制质感）。
- * 原则：90% 纯白/中性灰与深炭黑文字，唯一品牌主色 #1677FF，高饱和语义色仅用于关键风险。
+ * 医疗蓝青色系设计系统配置（政务医疗蓝 #1677FF + 临床药学青 #0D9488）：
+ * - 画布采用清透冷灰蓝（#F2F6FA），与纯白业务卡片拉开清晰层次；
+ * - 正常/达标语义统一使用临床青绿，高危/红线使用克制珊瑚红，支持深浅色无缝切换。
  */
 export function buildAppTheme(isDark = false) {
   return {
     algorithm: isDark ? theme.darkAlgorithm : theme.defaultAlgorithm,
     token: {
-      colorPrimary: isDark ? "#3B82F6" : "#1677FF",
-      colorInfo: isDark ? "#3B82F6" : "#1677FF",
-      colorSuccess: isDark ? "#22C55E" : "#16A34A",
-      colorWarning: isDark ? "#F59E0B" : "#D97706",
-      colorError: isDark ? "#EF4444" : "#DC2626",
-      colorTextBase: isDark ? "#F4F4F5" : "#141414",
-      colorBgLayout: isDark ? "#18181B" : "#FFFFFF",
-      colorBgContainer: isDark ? "#1F1F23" : "#FFFFFF",
-      colorBgElevated: isDark ? "#27272C" : "#FFFFFF",
-      colorFillAlter: isDark ? "#242429" : "#F7F7F8",
-      colorFillSecondary: isDark ? "#2C2C32" : "#F2F3F5",
-      colorBorder: isDark ? "#323238" : "#E5E6EB",
-      colorBorderSecondary: isDark ? "#2A2A30" : "#ECECEE",
+      colorPrimary: isDark ? "#38BDF8" : "#1677FF",
+      colorInfo: isDark ? "#38BDF8" : "#0284C7",
+      colorSuccess: isDark ? "#2DD4BF" : "#0D9488",
+      colorWarning: isDark ? "#FBBF24" : "#D97706",
+      colorError: isDark ? "#FB7185" : "#E11D48",
+      colorTextBase: isDark ? "#F1F5F9" : "#0F172A",
+      colorBgLayout: isDark ? "#0F1623" : "#F2F6FA",
+      colorBgContainer: isDark ? "#172132" : "#FFFFFF",
+      colorBgElevated: isDark ? "#1E2B40" : "#FFFFFF",
+      colorFillAlter: isDark ? "#1B273B" : "#F6F9FC",
+      colorFillSecondary: isDark ? "#24334B" : "#EAF0F6",
+      colorBorder: isDark ? "#2E405B" : "#D5E0EC",
+      colorBorderSecondary: isDark ? "#233248" : "#E3EBF3",
       borderRadius: 10,
-      borderRadiusLG: 14,
+      borderRadiusLG: 13,
       borderRadiusSM: 8,
       fontSize: 14,
       fontFamily:
         '-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Segoe UI", Roboto, sans-serif',
       boxShadowTertiary: isDark
-        ? "0 1px 3px rgba(0, 0, 0, 0.36)"
-        : "0 1px 2px rgba(0, 0, 0, 0.03)",
+        ? "0 2px 10px rgba(2, 8, 23, 0.42)"
+        : "0 2px 10px rgba(15, 38, 72, 0.04)",
     },
     components: {
       Layout: {
-        siderBg: isDark ? "#141417" : "#F7F7F8",
-        headerBg: isDark ? "#18181B" : "#FFFFFF",
-        bodyBg: isDark ? "#18181B" : "#FFFFFF",
+        siderBg: isDark ? "#111927" : "#F6F9FD",
+        headerBg: isDark ? "#141D2D" : "#FFFFFF",
+        bodyBg: isDark ? "#0F1623" : "#F2F6FA",
       },
       Card: {
         headerFontSize: 14,
@@ -43,19 +44,19 @@ export function buildAppTheme(isDark = false) {
         paddingLG: 18,
       },
       Table: {
-        headerBg: isDark ? "#222227" : "#FAFAFB",
-        headerColor: isDark ? "#A1A1AA" : "#52525B",
-        rowHoverBg: isDark ? "#26262C" : "#F7F8FA",
-        borderColor: isDark ? "#2A2A30" : "#F0F0F2",
+        headerBg: isDark ? "#1B273B" : "#F4F8FC",
+        headerColor: isDark ? "#94A3B8" : "#475569",
+        rowHoverBg: isDark ? "#1F2E46" : "#F0F7FF",
+        borderColor: isDark ? "#223148" : "#E8EFF6",
         cellPaddingBlockSM: 10,
         cellPaddingInlineSM: 12,
       },
       Descriptions: {
-        labelBg: isDark ? "#222227" : "#FAFAFB",
+        labelBg: isDark ? "#1B273B" : "#F5F8FC",
       },
       Segmented: {
-        trackBg: isDark ? "#242429" : "#F2F3F5",
-        itemSelectedBg: isDark ? "#323238" : "#FFFFFF",
+        trackBg: isDark ? "#1B273B" : "#E7EEF6",
+        itemSelectedBg: isDark ? "#293B56" : "#FFFFFF",
       },
       Button: {
         defaultShadow: "none",
