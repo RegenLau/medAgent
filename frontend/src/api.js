@@ -98,14 +98,25 @@ export const api = {
   adminRuntime: () => request("/api/admin/runtime"),
   adminUpdateRuntime: (payload) =>
     request("/api/admin/runtime", { method: "PATCH", body: JSON.stringify(payload) }),
+  adminUpdateRuntimeSecret: (apiKey) =>
+    request("/api/admin/runtime/secret", { method: "PUT", body: JSON.stringify({ api_key: apiKey }) }),
+  adminClearRuntimeSecret: () =>
+    request("/api/admin/runtime/secret", { method: "DELETE" }),
   adminTestRuntime: () => request("/api/admin/runtime/test", { method: "POST" }),
   adminAuditLogs: ({ category = "", result = "", query = "", limit = 120 } = {}) =>
     request(
       `/api/admin/audit-logs?category=${encodeURIComponent(category)}&result=${encodeURIComponent(result)}&query=${encodeURIComponent(query)}&limit=${encodeURIComponent(limit)}`
     ),
 
-  drugs: (query = "", category = "") =>
-    request(`/api/drugs?query=${encodeURIComponent(query)}&category=${encodeURIComponent(category)}`),
+  drugs: (query = "", category = "", orgId = "", drugType = "") => {
+    const params = new URLSearchParams();
+    if (query) params.set("query", query);
+    if (category) params.set("category", category);
+    if (orgId) params.set("org_id", orgId);
+    if (drugType) params.set("drug_type", drugType);
+    const qs = params.toString();
+    return request(qs ? `/api/drugs?${qs}` : "/api/drugs");
+  },
   monograph: (drugId) => request(`/api/monographs/${encodeURIComponent(drugId)}`),
   substitution: (drugId, orgId) =>
     request(`/api/substitution/${encodeURIComponent(drugId)}?org_id=${encodeURIComponent(orgId)}`),
@@ -137,10 +148,33 @@ export const api = {
 
   overview: (scope, month) =>
     request(`/api/overview?scope=${encodeURIComponent(scope)}&month=${encodeURIComponent(month)}`),
-  inventory: (scope, query = "", riskFilter = "", category = "") =>
-    request(
-      `/api/inventory?scope=${encodeURIComponent(scope)}&query=${encodeURIComponent(query)}&risk_filter=${encodeURIComponent(riskFilter)}&category=${encodeURIComponent(category)}`
-    ),
+  inventory: (scope, queryOrOpts = "", riskFilter = "", category = "") => {
+    if (queryOrOpts && typeof queryOrOpts === "object") {
+      const {
+        month = "",
+        query = "",
+        riskFilter: rf = "",
+        category: cat = "",
+        scenario = "baseline",
+        surgePct,
+      } = queryOrOpts;
+      const params = new URLSearchParams({
+        scope: scope || "",
+        month,
+        query,
+        risk_filter: rf,
+        category: cat,
+        scenario,
+      });
+      if (surgePct !== undefined && surgePct !== null) {
+        params.set("surge_pct", String(surgePct));
+      }
+      return request(`/api/inventory?${params.toString()}`);
+    }
+    return request(
+      `/api/inventory?scope=${encodeURIComponent(scope)}&query=${encodeURIComponent(queryOrOpts)}&risk_filter=${encodeURIComponent(riskFilter)}&category=${encodeURIComponent(category)}`
+    );
+  },
   matching: (scope, month) => request(`/api/matching?scope=${encodeURIComponent(scope)}&month=${encodeURIComponent(month)}`),
 
   reports: (scope) => request(`/api/reports?scope=${encodeURIComponent(scope)}`),

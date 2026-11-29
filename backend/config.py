@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json
 import os
+import tempfile
 from pathlib import Path
 from dotenv import dotenv_values
 
@@ -10,6 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 DATA_DIR = Path(os.environ.get("PHARMACY_DATA_DIR", ROOT / ".local")).resolve()
 DB_PATH = DATA_DIR / "pharmacy_dsh.sqlite3"
 REPORTS_DIR = DATA_DIR / "reports"
+LLM_SECRETS_PATH = DATA_DIR / "llm_secrets.json"
 SAMPLES_DIR = Path(os.environ.get("PHARMACY_SAMPLES_DIR", ROOT / "样例")).resolve()
 SKILLS_DIR = ROOT / ".dsh" / "skills"
 STATIC_DIR = ROOT / "backend" / "static"
@@ -69,12 +72,94 @@ MONOGRAPH_37_FIELDS: tuple[tuple[str, str, str], ...] = (
 MONOGRAPH_FIELD_KEYS: tuple[str, ...] = tuple(k for k, _, _ in MONOGRAPH_37_FIELDS)
 
 
+def read_local_llm_secret() -> dict[str, str]:
+    """读取运营后台写入的本机密钥文件（位于 .local/ 下，不入库、已被 Git 忽略）。"""
+    if not LLM_SECRETS_PATH.is_file():
+        return {}
+    try:
+        raw = json.loads(LLM_SECRETS_PATH.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+    if not isinstance(raw, dict):
+        return {}
+    return {
+        "api_key": str(raw.get("api_key") or "").strip(),
+        "updated_at": str(raw.get("updated_at") or "").strip(),
+        "updated_by": str(raw.get("updated_by") or "").strip(),
+    }
+
+
+def write_local_llm_secret(api_key: str, *, updated_at: str, updated_by: str) -> None:
+    """以 0600 权限原子写入本机模型密钥文件。"""
+    DATA_DIR.mkdir(parents=True, exist_ok=True, mode=0o700)
+    try:
+        os.chmod(DATA_DIR, 0o700)
+    except OSError:
+        pass
+    payload = json.dumps(
+        {
+            "api_key": api_key.strip(),
+            "updated_at": updated_at,
+            "updated_by": updated_by,
+        },
+        ensure_ascii=False,
+        indent=2,
+    )
+    fd, tmp_name = tempfile.mkstemp(prefix=".llm_secrets.", suffix=".tmp", dir=str(DATA_DIR))
+    tmp_path = Path(tmp_name)
+    try:
+        os.chmod(tmp_path, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(payload + "\n")
+        os.replace(tmp_path, LLM_SECRETS_PATH)
+        os.chmod(LLM_SECRETS_PATH, 0o600)
+    except Exception:
+        try:
+            tmp_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
+
+
+def clear_local_llm_secret() -> bool:
+    """删除运营后台保存的本机密钥文件。"""
+    if not LLM_SECRETS_PATH.is_file():
+        return False
+    LLM_SECRETS_PATH.unlink()
+    return True
+
+
 def get_llm_settings() -> dict[str, str | bool]:
-    """实时读取环境变量与 .env 配置；环境变量优先。"""
+    """实时读取本机运营后台密钥、环境变量与 .env 配置。
+
+    密钥读取优先级：运营后台本机密钥文件 > 进程环境变量 > 项目根目录 .env。
+    """
     local = dotenv_values(ROOT / ".env") if (ROOT / ".env").is_file() else {}
-    api_key = (
-        os.environ.get("DEEPSEEK_API_KEY") or local.get("DEEPSEEK_API_KEY") or ""
-    ).strip()
+    local_secret = read_local_llm_secret()
+    secret_key = local_secret.get("api_key", "")
+    env_var_key = (os.environ.get("DEEPSEEK_API_KEY") or "").strip()
+    dotenv_key = (local.get("DEEPSEEK_API_KEY") or "").strip()
+
+    if secret_key:
+        api_key = secret_key
+        api_key_source = "admin_local"
+    elif env_var_key:
+        api_key = env_var_key
+        api_key_source = "env_var"
+    elif dotenv_key:
+        api_key = dotenv_key
+        api_key_source = "dotenv"
+    else:
+        api_key = ""
+        api_key_source = "none"
+
+    if env_var_key:
+        env_fallback_source = "env_var"
+    elif dotenv_key:
+        env_fallback_source = "dotenv"
+    else:
+        env_fallback_source = "none"
+
     model = (
         os.environ.get("DEEPSEEK_MODEL")
         or local.get("DEEPSEEK_MODEL")
@@ -92,6 +177,12 @@ def get_llm_settings() -> dict[str, str | bool]:
     return {
         "api_key": api_key,
         "key_configured": bool(api_key),
+        "api_key_source": api_key_source,
+        "has_local_secret": bool(secret_key),
+        "local_secret_updated_at": local_secret.get("updated_at", ""),
+        "local_secret_updated_by": local_secret.get("updated_by", ""),
+        "has_env_fallback": bool(env_var_key or dotenv_key),
+        "env_fallback_source": env_fallback_source,
         "model": model,
         "base_url": base_url,
         "deployment_mode": "省内私有本地算力" if is_local_endpoint else "DeepSeek API（支持一键切换省内本地算力）",

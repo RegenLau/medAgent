@@ -1,6 +1,11 @@
 .venv/
 .env
+.env.*
+!.env.example
 .local/
+*.secret.json
+*.secrets.json
+llm_secrets.json
 __pycache__/
 *.pyc
 .DS_Store

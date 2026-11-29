@@ -210,7 +210,7 @@ export default function MonographDrawer({ drugId, onClose }) {
                     {data.master.audit_status}
                   </Tag>
                   <Tag variant="filled" style={{ marginInlineEnd: 0 }}>
-                    {data.master.drug_type === "2" ? "中成药" : data.master.drug_type === "3" ? "院内制剂（禁跨院调剂）" : "西药"}
+                    {data.master.drug_type === "2" ? "中成药" : data.master.drug_type === "3" ? "中草药" : "西药"}
                   </Tag>
                   {data.master.storage_mode === "cold_chain" && (
                     <Tag color="error" style={{ marginInlineEnd: 0 }}>

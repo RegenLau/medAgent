@@ -134,17 +134,35 @@ def query_supply_shortage(month: str = DEFAULT_MONTH, status: str = "") -> dict[
 
 
 @_register_tool
-def query_inventory_forecast(query: str = "", risk_filter: str = "") -> dict[str, Any]:
-    """查询实时库存、近效期批次、预计可撑天数、未来 14 天需求预测、建议备药量及跨院余缺撮合清单。"""
+def query_inventory_forecast(
+    query: str = "",
+    risk_filter: str = "",
+    scenario: str = "baseline",
+    surge_pct: int = -1,
+) -> dict[str, Any]:
+    """查询实时库存、近效期批次、预计可撑天数、未来 14 天需求预测、情景推演（baseline/winter_respiratory/chronic_holiday/all_surge）、调剂与采购缺口拆分及跨院余缺撮合清单。"""
     cutoff = month_bounds(DEFAULT_MONTH)[1]
-    fc = get_inventory_and_forecast(SCOPE, query=query, risk_filter=risk_filter, as_of=cutoff)
+    eff_surge = None if surge_pct < 0 else surge_pct
+    fc = get_inventory_and_forecast(
+        SCOPE,
+        query=query,
+        risk_filter=risk_filter,
+        as_of=cutoff,
+        scenario=scenario,
+        surge_pct=eff_surge,
+    )
     matching = get_surplus_matching(SCOPE, as_of=cutoff)
+    compact_items = [
+        {k: v for k, v in item.items() if k != "projection_14d"}
+        for item in fc["items"][:12]
+    ]
     result = {
         "scope_name": fc["scope_name"],
         "as_of": fc["as_of"],
+        "scenario": fc["scenario"],
         "inventory_summary": fc["summary"],
         "matching_summary": matching["summary"],
-        "top_risk_items": fc["items"][:12],
+        "top_risk_items": compact_items,
         "matching_suggestions": [
             {k: v for k, v in m.items() if k != "counseling_pack"}
             for m in matching["matches"][:8]
@@ -160,10 +178,15 @@ def query_inventory_forecast(query: str = "", risk_filter: str = "") -> dict[str
         "spec_conversion_alerts": matching["spec_conversion_alerts"],
         "active_dispatches": matching["active_dispatches"][:6],
     }
+    scen_tag = (
+        f"［{fc['scenario']['label']}+{fc['scenario']['surge_pct']}%］"
+        if fc["scenario"]["id"] != "baseline"
+        else ""
+    )
     _record_trace(
         "query_inventory_forecast",
-        {"query": query, "risk_filter": risk_filter},
-        f"识别高危 {fc['summary']['high_risk_count']} 条、同品规调剂 {len(matching['matches'])} 对、异规格与备选 {len(matching['spec_alternatives']) + len(matching['therapeutic_backups'])} 项",
+        {"query": query, "risk_filter": risk_filter, "scenario": scenario, "surge_pct": eff_surge},
+        f"{scen_tag}识别高危 {fc['summary']['high_risk_count']} 条（可调剂覆盖 {fc['summary']['total_transfer_cover_qty']}、净需采购 {fc['summary']['total_net_procure_qty']}）、同品规调剂 {len(matching['matches'])} 对",
         result,
     )
     return result

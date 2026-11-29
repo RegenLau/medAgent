@@ -21,7 +21,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from .analytics import build_monthly_facts, list_drugs
 from .config import DATA_DIR, DEFAULT_MONTH, ROOT, SKILLS_DIR
-from .ops_service import get_effective_llm_settings, get_skill, list_skills
+from .ops_service import MCP_TOOL_CATALOG, get_effective_llm_settings, get_skill, list_skills
 
 DISABLED_BUILTIN_PLUGINS = (
     "tool-plugin-manager tool-working-directory tool-bash tool-pwsh tool-jobs tool-fs "
@@ -252,7 +252,7 @@ def run_monthly_report_skill(
     """触发药事智能体 DSH 的 /monthly-redhead-report 技能，生成经数字白名单核验的月报四段正文。"""
     cfg = get_effective_llm_settings()
     if not cfg["key_configured"]:
-        raise RuntimeError("未检测到 DEEPSEEK_API_KEY，请在本机 .env 中配置后重试。")
+        raise RuntimeError("未检测到模型密钥，请在运营后台「模型与密钥配置」填写或在本机 .env 中配置 DEEPSEEK_API_KEY 后重试。")
 
     monthly_skill = get_skill("monthly-redhead-report")
     if monthly_skill is not None and not monthly_skill["enabled"]:
@@ -321,6 +321,46 @@ def run_monthly_report_skill(
         }
 
 
+def _extract_stream_event(
+    event: dict[str, Any],
+    *,
+    tool_label_map: dict[str, str],
+    seen_trace_count: int,
+    emitted_text_started: bool,
+) -> dict[str, Any] | None:
+    """将 DSH session.event 映射为前端 SSE 事件；跳过含 tool_use 的中间过渡语句防闪跳。"""
+    ev_type = event.get("type")
+    if ev_type == "tool/call":
+        raw_name = str(event.get("data", {}).get("name") or "")
+        if raw_name.startswith("mcp__pharmacy__"):
+            short_name = raw_name.removeprefix("mcp__pharmacy__")
+            return {
+                "type": "tool_call",
+                "tool": short_name,
+                "label": tool_label_map.get(short_name, short_name),
+            }
+        return None
+    if ev_type != "assistant/message" or not seen_trace_count:
+        return None
+    message = event.get("data", {}).get("message", {})
+    blocks = message.get("content", [])
+    if not isinstance(blocks, list):
+        return None
+    if any(isinstance(b, dict) and b.get("type") == "tool_use" for b in blocks):
+        return None
+    text_parts = [
+        str(b.get("text") or "")
+        for b in blocks
+        if isinstance(b, dict) and b.get("type") == "text" and b.get("text")
+    ]
+    if not text_parts:
+        return None
+    chunk = "".join(text_parts)
+    if not emitted_text_started:
+        chunk = chunk.lstrip()
+    return {"type": "token", "text": chunk} if chunk else None
+
+
 def run_workbuddy_chat(
     scope: str,
     question: str,
@@ -333,7 +373,7 @@ def run_workbuddy_chat(
     """运行「药事智能体 DSH」对话问数与专题分析，支持单技能或多技能组合及实时推送工具调用轨迹。"""
     cfg = get_effective_llm_settings()
     if not cfg["key_configured"]:
-        raise RuntimeError("未检测到 DEEPSEEK_API_KEY，请在本机 .env 中配置后重试。")
+        raise RuntimeError("未检测到模型密钥，请在运营后台「模型与密钥配置」填写或在本机 .env 中配置 DEEPSEEK_API_KEY 后重试。")
 
     requested_ids = list(skill_hints) if skill_hints else ([skill_hint] if skill_hint else [])
     for sid in requested_ids:
@@ -397,17 +437,25 @@ def run_workbuddy_chat(
             while not stop_watch.wait(0.35):
                 flush_new_traces()
 
+        tool_label_map = {t["id"]: t["label"] for t in MCP_TOOL_CATALOG}
+        emitted_text_started = False
+
         def handle_notification(note) -> None:
+            nonlocal emitted_text_started
             flush_new_traces()
             if note.method != "session.event":
                 return
             event = note.payload.get("event", {})
-            if event.get("type") != "assistant/message":
-                return
-            message = event.get("data", {}).get("message", {})
-            for block in message.get("content", []):
-                if block.get("type") == "text" and block.get("text") and seen_trace_count:
-                    emit({"type": "token", "text": block["text"]})
+            mapped = _extract_stream_event(
+                event,
+                tool_label_map=tool_label_map,
+                seen_trace_count=seen_trace_count,
+                emitted_text_started=emitted_text_started,
+            )
+            if mapped:
+                if mapped["type"] == "token":
+                    emitted_text_started = True
+                emit(mapped)
 
         full_prompt = build_chat_prompt(active_skills, month, question)
 
@@ -475,7 +523,7 @@ def friendly_agent_error(exc: Exception) -> str:
     msg = str(exc)
     low = msg.lower()
     if any(k in low for k in ("401", "unauthorized", "invalid api key", "authentication_error")):
-        return "DeepSeek 未接受当前 API Key，请检查本机 .env 配置。"
+        return "模型接口未接受当前 API Key，请检查运营后台「模型与密钥配置」或本机 .env 配置。"
     if "402" in msg or "insufficient balance" in low:
         return "DeepSeek 账户余额不足，任务未完成。"
     if "429" in msg or "rate_limit" in low:

@@ -88,6 +88,7 @@ export default function TransferDispatchPanel({
   month,
   initialView = "priority",
   initialSubFilter = "all",
+  initialQuery = "",
   viewSyncKey = 0,
   onOpenMonograph,
   onOpenShortages,
@@ -97,7 +98,7 @@ export default function TransferDispatchPanel({
   const { token } = theme.useToken();
   const [view, setView] = useState(initialView);
   const [subFilter, setSubFilter] = useState(initialSubFilter);
-  const [query, setQuery] = useState("");
+  const [query, setQuery] = useState(initialQuery || "");
   const [drawerItem, setDrawerItem] = useState(null);
   const [prevSyncKey, setPrevSyncKey] = useState(viewSyncKey);
 
@@ -105,6 +106,7 @@ export default function TransferDispatchPanel({
     setPrevSyncKey(viewSyncKey);
     setView(initialView);
     setSubFilter(initialSubFilter);
+    setQuery(initialQuery || "");
   }
 
   const matches = matching?.matches || [];

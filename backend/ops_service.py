@@ -11,7 +11,15 @@ from typing import Any
 from urllib.parse import urlsplit
 from uuid import uuid4
 
-from .config import PROVINCE_NAME, PROVINCE_SCOPE, ROOT, SKILLS_DIR, get_llm_settings
+from .config import (
+    PROVINCE_NAME,
+    PROVINCE_SCOPE,
+    ROOT,
+    SKILLS_DIR,
+    clear_local_llm_secret,
+    get_llm_settings,
+    write_local_llm_secret,
+)
 from .db import get_conn
 
 SKILL_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{1,38}$")
@@ -52,7 +60,7 @@ ALL_PERMISSIONS: tuple[dict[str, str], ...] = (
         "key": "manage_skills",
         "label": "管理技能与模型算力",
         "group": "平台治理",
-        "description": "编辑或新建药事技能、配置绑定工具与切换模型算力端点。",
+        "description": "编辑或新建药事技能、配置绑定工具、维护模型密钥与切换推理算力端点。",
     },
     {
         "key": "view_audit_log",
@@ -104,7 +112,7 @@ RUNTIME_PRESETS: tuple[dict[str, str], ...] = (
         "label": "DeepSeek 官方接口（当前演示默认）",
         "base_url": "https://api.deepseek.com/anthropic",
         "model": "deepseek-flash",
-        "note": "适合外网演示环境，使用本机 .env 中的 DEEPSEEK_API_KEY。",
+        "note": "适合外网演示环境，优先读取运营后台本机密钥，未配置时回退 .env 中的 DEEPSEEK_API_KEY。",
     },
     {
         "id": "hubei-local-example",
@@ -284,7 +292,7 @@ BUILTIN_SKILLS_META: tuple[dict[str, Any], ...] = (
         "skill_id": "shortage-substitution",
         "name": "缺药替代安全核查",
         "category": "chat",
-        "description": "结合库存、院内制剂、37 字段说明书与 DDI 库输出带合规红线的临床备选参考卡。",
+        "description": "结合库存、37 字段说明书与 DDI 库输出带合规红线的临床备选参考卡。",
         "prompt_template": "鹤峰中心医院布洛芬混悬液告急、隽水镇社区卫生服务中心二甲双胍0.5g零库存，请结合37字段说明书和DDI库给出带合规红线的临床备选参考。",
         "allowed_portals": ["commission", "hospital"],
         "allowed_tools": [
@@ -436,6 +444,8 @@ def _mask_api_key(raw: str) -> str:
         return "未配置"
     if len(clean) <= 8:
         return "已配置（已脱敏）"
+    if len(clean) <= 12:
+        return f"{clean[:2]}****{clean[-2:]}"
     return f"{clean[:4]}****{clean[-4:]}"
 
 
@@ -521,6 +531,21 @@ def seed_ops_data(conn, *, force_reset: bool = False) -> None:
                     now,
                     "系统预置",
                 ),
+            )
+    else:
+        sub_meta = next((s for s in BUILTIN_SKILLS_META if s["skill_id"] == "shortage-substitution"), None)
+        if sub_meta:
+            md_body = _read_builtin_skill_md(sub_meta["skill_id"], sub_meta["description"])
+            conn.execute(
+                """
+                UPDATE ops_skills
+                SET description = ?, instruction_md = ?
+                WHERE skill_id = 'shortage-substitution'
+                  AND is_builtin = 1
+                  AND updated_by = '系统预置'
+                  AND (description LIKE '%院内制剂%' OR instruction_md LIKE '%院内制剂%')
+                """,
+                (sub_meta["description"], md_body),
             )
 
     if conn.execute("SELECT COUNT(*) FROM ops_runtime_config").fetchone()[0] == 0:
@@ -1314,9 +1339,18 @@ def delete_skill(skill_id: str, *, actor_ctx: dict[str, Any]) -> None:
 
 # ---------------- Model & Sandbox Runtime Config ----------------
 
+API_KEY_SOURCE_LABELS: dict[str, str] = {
+    "admin_local": "运营后台本机密钥（.local/llm_secrets.json）",
+    "env_var": "系统环境变量（DEEPSEEK_API_KEY）",
+    "dotenv": "本机 .env 文件（DEEPSEEK_API_KEY）",
+    "none": "未配置",
+}
+
+SECRET_STORAGE_NOTE = "仅保存在本机 .local/llm_secrets.json（0600 权限），绝不写入数据库，且已被 Git 忽略与提交/推送钩子拦截。"
+
 
 def get_effective_llm_settings() -> dict[str, Any]:
-    """合并本机 .env 与运营后台覆盖配置（API Key 仅取自环境/.env，绝不入库）。"""
+    """合并本机运营后台密钥、.env 与运营后台覆盖配置（API Key 绝不入库）。"""
     base = get_llm_settings()
     overrides: dict[str, str] = {}
     try:
@@ -1337,10 +1371,20 @@ def get_effective_llm_settings() -> dict[str, Any]:
         host in eff_base_url.lower()
         for host in ("127.0.0.1", "localhost", "10.", "172.", "192.168.")
     )
+    key_source = str(base.get("api_key_source") or "none")
+    fallback_source = str(base.get("env_fallback_source") or "none")
     return {
         "api_key": base["api_key"],
         "key_configured": bool(base["key_configured"]),
         "api_key_masked": _mask_api_key(str(base["api_key"])),
+        "api_key_source": key_source,
+        "api_key_source_label": API_KEY_SOURCE_LABELS.get(key_source, key_source),
+        "has_local_secret": bool(base.get("has_local_secret")),
+        "local_secret_updated_at": str(base.get("local_secret_updated_at") or ""),
+        "local_secret_updated_by": str(base.get("local_secret_updated_by") or ""),
+        "has_env_fallback": bool(base.get("has_env_fallback")),
+        "env_fallback_source": fallback_source,
+        "env_fallback_source_label": API_KEY_SOURCE_LABELS.get(fallback_source, fallback_source),
         "model": eff_model,
         "base_url": eff_base_url,
         "env_model": str(base["model"]),
@@ -1371,6 +1415,15 @@ def get_runtime_config_public() -> dict[str, Any]:
         "env_model": eff["env_model"],
         "key_configured": eff["key_configured"],
         "api_key_masked": eff["api_key_masked"],
+        "api_key_source": eff["api_key_source"],
+        "api_key_source_label": eff["api_key_source_label"],
+        "has_local_secret": eff["has_local_secret"],
+        "local_secret_updated_at": eff["local_secret_updated_at"],
+        "local_secret_updated_by": eff["local_secret_updated_by"],
+        "has_env_fallback": eff["has_env_fallback"],
+        "env_fallback_source": eff["env_fallback_source"],
+        "env_fallback_source_label": eff["env_fallback_source_label"],
+        "secret_storage_note": SECRET_STORAGE_NOTE,
         "deployment_mode": eff["deployment_mode"],
         "is_local_endpoint": eff["is_local_endpoint"],
         "request_timeout_seconds": eff["request_timeout_seconds"],
@@ -1381,6 +1434,59 @@ def get_runtime_config_public() -> dict[str, Any]:
         "updated_by": updated_by,
         "presets": list(RUNTIME_PRESETS),
     }
+
+
+def update_runtime_secret(
+    *,
+    api_key: str,
+    actor_ctx: dict[str, Any],
+) -> dict[str, Any]:
+    """保存模型 API Key 至本机 .local/llm_secrets.json（不入库、绝不记录明文）。"""
+    clean_key = (api_key or "").strip()
+    if not clean_key:
+        raise ValueError("请输入模型 API Key。")
+    if len(clean_key) < 8 or len(clean_key) > 256:
+        raise ValueError("模型 API Key 长度须在 8 至 256 个字符之间。")
+    if any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in clean_key):
+        raise ValueError("模型 API Key 不能包含空格、换行符或控制字符。")
+
+    now = _now_iso()
+    actor_name = actor_ctx.get("display_name") or "运营管理员"
+    write_local_llm_secret(clean_key, updated_at=now, updated_by=actor_name)
+    masked = _mask_api_key(clean_key)
+    record_audit_log(
+        actor_ctx=actor_ctx,
+        category="runtime",
+        action="配置模型密钥",
+        target="本机模型密钥（.local/llm_secrets.json）",
+        result="success",
+        detail={
+            "api_key_masked": masked,
+            "source": "admin_local",
+            "stored_in_db": False,
+            "git_ignored": True,
+        },
+    )
+    return get_runtime_config_public()
+
+
+def clear_runtime_secret(*, actor_ctx: dict[str, Any]) -> dict[str, Any]:
+    """清除运营后台保存的本机模型密钥，若环境变量或 .env 已配置则自动回退。"""
+    cleared = clear_local_llm_secret()
+    public_cfg = get_runtime_config_public()
+    record_audit_log(
+        actor_ctx=actor_ctx,
+        category="runtime",
+        action="清除运营后台模型密钥",
+        target="本机模型密钥（.local/llm_secrets.json）",
+        result="success",
+        detail={
+            "cleared_local_secret": cleared,
+            "fallback_source": public_cfg["api_key_source"],
+            "key_configured": public_cfg["key_configured"],
+        },
+    )
+    return public_cfg
 
 
 def update_runtime_config(
@@ -1445,9 +1551,13 @@ def test_runtime_connectivity(actor_ctx: dict[str, Any]) -> dict[str, Any]:
 
     checks.append(
         {
-            "item": "API Key 凭据状态（仅读 .env）",
+            "item": "模型 API Key 凭据状态",
             "ok": eff["key_configured"],
-            "detail": f"已配置（{eff['api_key_masked']}）" if eff["key_configured"] else "未配置 DEEPSEEK_API_KEY",
+            "detail": (
+                f"已配置（{eff['api_key_masked']} · 来源：{eff['api_key_source_label']}）"
+                if eff["key_configured"]
+                else "未配置模型密钥，请在运营后台「模型与密钥配置」填写或在本机 .env 配置 DEEPSEEK_API_KEY"
+            ),
         }
     )
 

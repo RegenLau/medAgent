@@ -134,7 +134,7 @@ ORGS_SEED: list[dict[str, str]] = [
     },
 ]
 
-# 每家医院对20个品规的库存、预警线、30天净消耗、效期、提前期设计：(qty, threshold, expend30, expire_date, lead_days)
+# 每家医院对19个品规的库存、预警线、30天净消耗、效期、提前期设计：(qty, threshold, expend30, expire_date, lead_days)
 INVENTORY_PLAN: dict[str, dict[str, tuple[float, float, float, str, int]]] = {
     "hf_lead": {
         "YP-1001": (4, 30, 142, "2027-08-15", 5),    # 剧情A：布洛芬混悬液极低高危！
@@ -156,7 +156,6 @@ INVENTORY_PLAN: dict[str, dict[str, tuple[float, float, float, str, int]]] = {
         "YP-1017": (72, 20, 26, "2027-09-10", 5),
         "YP-1018": (220, 50, 134, "2027-10-01", 4),
         "YP-1019": (460, 120, 310, "2027-07-01", 3),
-        "YP-1020": (180, 30, 46, "2027-05-01", 3),   # 鹤峰特色院内制剂充足
     },
     "hf_rm": {
         "YP-1001": (0, 18, 62, "2027-06-15", 6),     # 剧情A：容美镇卫生院布洛芬混悬液零库存！
@@ -178,7 +177,6 @@ INVENTORY_PLAN: dict[str, dict[str, tuple[float, float, float, str, int]]] = {
         "YP-1017": (24, 10, 10, "2027-08-10", 6),
         "YP-1018": (84, 25, 56, "2027-08-30", 5),
         "YP-1019": (180, 60, 124, "2027-06-01", 4),
-        "YP-1020": (0, 10, 8, "2027-05-01", 5),      # 成员卫生院未备院内制剂
     },
     "tc_lead": {
         "YP-1001": (118, 35, 112, "2027-02-15", 4),  # 剧情A+B：通城县人民医院有布洛芬余量且近效期79天，可跨院调剂！
@@ -200,7 +198,6 @@ INVENTORY_PLAN: dict[str, dict[str, tuple[float, float, float, str, int]]] = {
         "YP-1017": (96, 25, 34, "2027-10-15", 4),
         "YP-1018": (265, 60, 152, "2027-11-20", 4),
         "YP-1019": (620, 150, 390, "2027-08-01", 3),
-        "YP-1020": (0, 0, 0, "2027-05-01", 5),
     },
     "tc_js": {
         "YP-1001": (12, 20, 52, "2027-07-10", 5),
@@ -222,7 +219,6 @@ INVENTORY_PLAN: dict[str, dict[str, tuple[float, float, float, str, int]]] = {
         "YP-1017": (30, 12, 14, "2027-09-12", 5),
         "YP-1018": (0, 28, 54, "2027-09-20", 5),     # 阿莫西林零库存
         "YP-1019": (210, 60, 130, "2027-07-05", 4),
-        "YP-1020": (0, 0, 0, "2027-05-01", 5),
     },
     "hf_zm": {
         "YP-1001": (32, 22, 16, "2027-08-20", 5),
@@ -244,7 +240,6 @@ INVENTORY_PLAN: dict[str, dict[str, tuple[float, float, float, str, int]]] = {
         "YP-1017": (24, 14, 8, "2027-09-20", 5),
         "YP-1018": (34, 24, 18, "2027-09-20", 5),
         "YP-1019": (86, 76, 48, "2027-09-20", 4),
-        "YP-1020": (0, 0, 0, "2027-05-01", 5),
     },
     "tc_ms": {
         "YP-1001": (30, 20, 15, "2027-08-25", 5),
@@ -266,7 +261,6 @@ INVENTORY_PLAN: dict[str, dict[str, tuple[float, float, float, str, int]]] = {
         "YP-1017": (22, 12, 8, "2027-09-25", 5),
         "YP-1018": (32, 22, 16, "2027-09-25", 5),
         "YP-1019": (82, 72, 44, "2027-09-25", 4),
-        "YP-1020": (0, 0, 0, "2027-05-01", 5),
     },
 }
 
@@ -353,7 +347,6 @@ PRESCRIPTION_PROFILES: list[tuple[str, str, str, str, str, float, float, float]]
     ("YP-1017", "心血管内科", "心房颤动", "I48.x00", "老年", 0.8, 1.02, 1.04),
     ("YP-1018", "呼吸内科", "急性扁桃体炎", "J03.900", "成人", 2.4, 1.18, 1.32),
     ("YP-1019", "急诊科", "急性胃肠炎", "K52.900", "成人", 3.6, 1.08, 1.12),
-    ("YP-1020", "中医科", "急性咽炎", "J02.900", "成人", 0.9, 1.15, 1.30),
 ]
 
 
@@ -373,6 +366,18 @@ def seed_all(*, force_reset: bool = False) -> dict[str, int]:
                         "UPDATE drug_master SET image_url = ? WHERE std_drug_id = ? AND COALESCE(image_url, '') = ''",
                         (img_url, drug_id),
                     )
+            if conn.execute("SELECT 1 FROM drug_master WHERE std_drug_id = 'YP-1020' LIMIT 1").fetchone():
+                for tbl in (
+                    "outp_pres_detail_clean",
+                    "ygt_dispatch_apply",
+                    "ygt_surplus_detail",
+                    "patient_shortage_requests",
+                    "his_hos_drug_inventory",
+                    "ygt_drug_directory",
+                    "drug_monographs",
+                    "drug_master",
+                ):
+                    conn.execute(f"DELETE FROM {tbl} WHERE std_drug_id = 'YP-1020'")
             seed_ops_data(conn, force_reset=False)
             return _row_counts(conn)
 
@@ -515,8 +520,6 @@ def seed_all(*, force_reset: bool = False) -> dict[str, int]:
             org = org_by_id[org_id]
             distributor = "国药控股湖北有限公司" if org_id.startswith("hf") else "九州通医药集团股份有限公司"
             for drug_id, (qty, threshold, expend30, exp_str, lead_days) in plan.items():
-                if drug_id == "YP-1020" and org_id != "hf_lead":
-                    continue  # 鹤峰院内制剂仅在本院常备（跨院医共体调剂须经省药监批准）
                 m = master_by_id[drug_id]
                 dir_id = f"DIR-{org_id}-{drug_id}"
                 prov_id = f"PRV-{org_id}-{drug_id}"
@@ -536,7 +539,7 @@ def seed_all(*, force_reset: bool = False) -> dict[str, int]:
                         "1",
                         m["purchase_price"],
                         distributor,
-                        "1" if m["drug_type"] == "3" else "0",
+                        "0",
                     ),
                 )
                 exp_dt = date.fromisoformat(exp_str)
@@ -685,8 +688,6 @@ def seed_all(*, force_reset: bool = False) -> dict[str, int]:
                     day_fix_ok = 0
 
                     for drug_id, dept, diag, diag_code, age_grp, base_qty, oct_m, nov_m in PRESCRIPTION_PROFILES:
-                        if drug_id == "YP-1020" and org_id != "hf_lead":
-                            continue
                         mult = 1.0 if month == 9 else (oct_m if month == 10 else nov_m)
                         if month == 11 and cur.day >= 15 and drug_id in ("YP-1001", "YP-1003", "YP-1004", "YP-1008"):
                             mult *= 1.32

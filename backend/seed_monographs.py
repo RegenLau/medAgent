@@ -1,4 +1,4 @@
-"""20 个典型药品主数据、完整 37 字段说明书与 DDI 用药相互作用仿真库。
+"""19 个典型药品主数据、完整 37 字段说明书与 DDI 用药相互作用仿真库。
 
 字段严格对齐 AI 数智人药师后台 v3.1.26 的 /medicines/quick-config（37项）与 /ins/category（14西药+11中成药）。
 """
@@ -1430,78 +1430,6 @@ DRUG_CATALOG: list[dict] = [
             enterpriseName="湖北科伦药业有限公司",
         ),
     },
-    # 20. 清热解毒合剂（院内制剂/自制药——对应后台 /selfMedicines 47,942 条资产！）
-    {
-        "master": {
-            "std_drug_id": "YP-1020",
-            "gw_drug_dir_id": "GW20260020",
-            "medicare_code": "ZB99ZZ01031001010102001",
-            "license_info": "鄂药制备字Z20240018",
-            "barcode_69": "6901294120206",
-            "common_name": "清热解毒合剂（院内制剂）",
-            "trade_name": "鹤峰院制",
-            "dose_form": "合剂",
-            "spec": "100mL",
-            "pkg_spec": "100mL/瓶",
-            "pkg_unit": "瓶",
-            "convrat": 100,
-            "manufacturer": "鹤峰中心医院制剂室",
-            "drug_type": "3",
-            "category_l1": "院内制剂（中成药）",
-            "category_l2": "清热解毒院内特色制剂",
-            "release_type": "院内制剂",
-            "storage_mode": "cool",
-            "storage_note": "密封，置阴凉处（不超过20℃）保存",
-            "pediatric_tag": "慎用",
-            "pregnancy_tag": "慎用",
-            "elderly_tag": "适用",
-            "substitution_group": "GRP_TCM_RESP_HEAT",
-            "purchase_price": 12.00,
-            "retail_price": 15.00,
-            "amend_date": "2025-01-15",
-        },
-        "monograph": _build_monograph(
-            commonName="清热解毒合剂（院内制剂）",
-            drugName="通用名称：清热解毒合剂（湖北省医疗机构院内制剂）",
-            en="Qingre Jiedu Mixture (Hospital Preparation)",
-            ingredients="金银花、连翘、板蓝根、黄芩、柴胡、甘草。",
-            indication="清热解毒，利咽退热。用于外感风热及热毒壅盛所致发热、咽痛、咳嗽，商业同类清热中成药紧张时可在本院及经批准的医共体调剂范围内作为临床补充。",
-            spec="每瓶装100mL",
-            dosage="口服。成人一次20mL，一日3次；儿童遵医嘱酌减。用前摇匀。",
-            adverseReaction="偶见轻度腹泻、胃脘不适。",
-            contraindication="对本品任一药味过敏者禁用；风寒感冒者不适用。",
-            warnings="医疗机构制剂仅限本院临床使用；如需医共体成员单位调剂使用，须依法经省级药监部门批准。",
-            precaution="忌辛辣油腻；脾胃虚寒便溏者、孕妇及儿童应在中医师或药师指导下服用。",
-            warningsPregnancy="",
-            warningsChildren="",
-            warningsOlder="",
-            warningsSpecial="跨院调剂院内制剂须先核查省级医疗机构制剂调剂批件。",
-            interaction="避免与其他清热泻火中成药叠加服用以防腹泻。",
-            overUse="",
-            clinicalResearch="",
-            toxicology="",
-            dmpk="",
-            isRx="处方药（院内制剂）",
-            functionCategory="医疗机构中药制剂",
-            characters="棕褐色液体，久置有少量轻摇易散沉淀；味苦微甜。",
-            storage="密封，置阴凉处（不超过20℃）保存。",
-            expireDate="12个月",
-            approvalDate="2024-06-01",
-            executiveStandard="湖北省医疗机构制剂标准",
-            licenseInfo="鄂药制备字Z20240018",
-            mahName="鹤峰中心医院",
-            mahFullName="鹤峰中心医院",
-            mahPhone="0718-5282120",
-            mahFax="0718-5282121",
-            presType="处方药",
-            packageMethod="口服液体药用聚酯瓶，100mL/瓶",
-            amendDate="2025-01-15",
-            domesticContact="鹤峰中心医院药剂科",
-            enterpriseName="鹤峰中心医院制剂室",
-            display_indication_label="功能主治",
-            population_fallback_note="院内中药制剂，特殊人群提示摘自「注意事项」：孕妇、儿童及脾胃虚寒者须遵医嘱；医共体调剂须核查省药监批件。",
-        ),
-    },
 ]
 
 
@@ -1563,7 +1491,7 @@ DDI_RULES: list[dict[str, str]] = [
     },
 ]
 
-# 来自 AI 数智人药师后台（/medicines/base）的本地药盒实拍图路径（YP-1020 院内制剂暂无图）
+# 来自 AI 数智人药师后台（/medicines/base）的本地药盒实拍图路径
 DRUG_IMAGE_URLS: dict[str, str] = {
     "YP-1001": "/drugs/YP-1001.jpg",
     "YP-1002": "/drugs/YP-1002.jpg",
@@ -1584,5 +1512,4 @@ DRUG_IMAGE_URLS: dict[str, str] = {
     "YP-1017": "/drugs/YP-1017.jpeg",
     "YP-1018": "/drugs/YP-1018.jpg",
     "YP-1019": "/drugs/YP-1019.jpeg",
-    "YP-1020": "",
 }

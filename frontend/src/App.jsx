@@ -218,7 +218,7 @@ function WorkbenchShell({ isDark, onToggleTheme }) {
     const cleanQ = (question || "").trim();
     if (!cleanQ || runningChat) return null;
     if (!keyConfigured) {
-      showToast("请先在项目 .env 配置 DEEPSEEK_API_KEY。", "warning");
+      showToast("请先在运营后台「模型与密钥配置」或项目 .env 中配置模型密钥。", "warning");
       return null;
     }
 
@@ -371,7 +371,7 @@ function WorkbenchShell({ isDark, onToggleTheme }) {
           } else if (ev.type === "tool_call") {
             updateTurnInThread(threadId, turnId, (tr) => ({
               ...tr,
-              statusMsg: `正在调用只读药学工具：${ev.tool}...`,
+              statusMsg: ev.label ? `正在${ev.label}...` : `正在调用只读药学工具：${ev.tool}...`,
             }));
           } else if (ev.type === "tool_result") {
             updateTurnInThread(threadId, turnId, (tr) => ({
@@ -388,6 +388,7 @@ function WorkbenchShell({ isDark, onToggleTheme }) {
             updateTurnInThread(threadId, turnId, (tr) => ({
               ...tr,
               running: false,
+              streamText: ev.result?.answer || tr.streamText,
               result: ev.result,
               statusMsg: "分析完成，正文待复核",
             }));

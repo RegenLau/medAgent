@@ -30,6 +30,7 @@ import { api } from "../api";
 import AdminLayout from "./AdminLayout";
 import AgentChatPane from "./AgentChatPane";
 import DrugCatalogPanel from "./DrugCatalogPanel";
+import InventoryForecastPanel from "./InventoryForecastPanel";
 import TransferDispatchPanel from "./TransferDispatchPanel";
 
 const { Text } = Typography;
@@ -97,7 +98,8 @@ export default function CommissionView({
   const [surplusTypeFilter, setSurplusTypeFilter] = useState("all");
   const [surplusStateFilter, setSurplusStateFilter] = useState("all");
   const [surplusQuery, setSurplusQuery] = useState("");
-  const [transferInit, setTransferInit] = useState({ view: "priority", subFilter: "all", key: 0 });
+  const [forecastInit, setForecastInit] = useState({ filter: "all", key: 0 });
+  const [transferInit, setTransferInit] = useState({ view: "priority", subFilter: "all", query: "", key: 0 });
   const { token } = theme.useToken();
 
   useEffect(() => {
@@ -144,8 +146,14 @@ export default function CommissionView({
     setOverviewTab("shortages");
   };
 
-  const openTransferTab = (view = "priority", subFilter = "all") => {
-    setTransferInit((prev) => ({ view, subFilter, key: prev.key + 1 }));
+  const openForecastTab = (pillFilter = "all") => {
+    setForecastInit((prev) => ({ filter: pillFilter, key: prev.key + 1 }));
+    setActiveNav("overview");
+    setOverviewTab("forecast");
+  };
+
+  const openTransferTab = (view = "priority", subFilter = "all", queryText = "") => {
+    setTransferInit((prev) => ({ view, subFilter, query: queryText, key: prev.key + 1 }));
     setActiveNav("overview");
     setOverviewTab("transfer");
   };
@@ -892,6 +900,15 @@ export default function CommissionView({
       <button
         type="button"
         role="tab"
+        aria-selected={overviewTab === "forecast"}
+        className={`wb-header-tab ${overviewTab === "forecast" ? "is-active" : ""}`}
+        onClick={() => setOverviewTab("forecast")}
+      >
+        库存预测
+      </button>
+      <button
+        type="button"
+        role="tab"
         aria-selected={overviewTab === "transfer"}
         className={`wb-header-tab ${overviewTab === "transfer" ? "is-active" : ""}`}
         onClick={() => setOverviewTab("transfer")}
@@ -1007,7 +1024,7 @@ export default function CommissionView({
               <Card
                 className="dsh-kpi-card is-clickable"
                 size="small"
-                onClick={() => openTransferTab("alternatives", "all")}
+                onClick={() => openForecastTab("high")}
               >
                 <Statistic
                   title="14 天断货高危品规"
@@ -1017,7 +1034,7 @@ export default function CommissionView({
                 />
                 <Flex justify="space-between" style={{ marginTop: 8, fontSize: 12, color: token.colorTextTertiary }}>
                   <span>零库存 {inv?.snapshot_available ? inv.zero_stock_count : "—"} 条</span>
-                  <span style={{ color: token.colorPrimary }}>异规格与备选 →</span>
+                  <span style={{ color: token.colorPrimary }}>库存预测 →</span>
                 </Flex>
               </Card>
             </Col>
@@ -1324,7 +1341,26 @@ export default function CommissionView({
         </Space>
       )}
 
-      {/* 视图 1C：跨院调剂（顶部 Tab「跨院调剂」，集成 AI 数智人药师把关与双端用药交代） */}
+      {/* 视图 1C：库存预测与多情景推演（顶部 Tab「库存预测」） */}
+      {activeNav === "overview" && overviewTab === "forecast" && (
+        <InventoryForecastPanel
+          mode="commission"
+          scope={scope}
+          scopeLabel={currentScopeLabel}
+          month={month}
+          scopedOrgs={scopedOrgs}
+          refreshKey={refreshKey}
+          isDark={isDark}
+          initialPillFilter={forecastInit.filter}
+          filterSyncKey={forecastInit.key}
+          onOpenMonograph={onOpenMonograph}
+          onJumpTransfer={(drugName) => openTransferTab("all", "all", drugName)}
+          onAskAgent={handleAskAgentFromTransfer}
+          onToast={onToast}
+        />
+      )}
+
+      {/* 视图 1D：跨院调剂（顶部 Tab「跨院调剂」，集成 AI 数智人药师把关与双端用药交代） */}
       {activeNav === "overview" && overviewTab === "transfer" && matching && (
         <TransferDispatchPanel
           matching={matching}
@@ -1332,6 +1368,7 @@ export default function CommissionView({
           month={month}
           initialView={transferInit.view}
           initialSubFilter={transferInit.subFilter}
+          initialQuery={transferInit.query}
           viewSyncKey={transferInit.key}
           onOpenMonograph={onOpenMonograph}
           onOpenShortages={(orgId) => openShortageDetails(orgId, "all")}

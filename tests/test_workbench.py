@@ -16,7 +16,7 @@ os.environ["PHARMACY_SAMPLES_DIR"] = str(Path(_TMP_DIR.name) / "samples")
 
 from fastapi.testclient import TestClient
 
-from backend import analytics, config, db, dsh_agent, main, redhead_docx, report_service, seed_data
+from backend import analytics, config, db, dsh_agent, main, ops_service, redhead_docx, report_service, seed_data
 
 
 class PharmacyWorkbenchTests(unittest.TestCase):
@@ -633,8 +633,7 @@ class PharmacyWorkbenchTests(unittest.TestCase):
             self.assertTrue(any(d["risk_level"] == "禁用" for d in l3_map[("YP-1001", "YP-1002")]["ddi_alerts"]))
             self.assertIn(("YP-1004", "YP-1005"), l3_map)
             self.assertEqual(l3_map[("YP-1004", "YP-1005")]["action_level"], "redline_caution")
-            self.assertIn(("YP-1008", "YP-1020"), l3_map)
-            self.assertEqual(l3_map[("YP-1008", "YP-1020")]["action_level"], "redline_caution")
+            self.assertNotIn(("YP-1008", "YP-1020"), l3_map)
 
             # 4. 历史无库存快照月份应平滑返回
             sept = client.get("/api/matching?scope=hubei&month=2026-09").json()
@@ -783,6 +782,401 @@ class PharmacyWorkbenchTests(unittest.TestCase):
             self.assertIn(surplus_item["id"], ids)
             after_kpi = analytics.build_monthly_facts("hubei", "2026-11")["shortage_kpi"]["registered"]
             self.assertEqual(after_kpi, before_kpi)
+
+    def test_21_ops_model_secret_config_isolation_and_audit(self):
+        import json
+        import stat
+        from unittest.mock import patch
+
+        self.addCleanup(seed_data.seed_all, force_reset=True)
+        self.addCleanup(config.clear_local_llm_secret)
+        self.assertEqual(config.LLM_SECRETS_PATH.parent, Path(_TMP_DIR.name).resolve())
+
+        fake_secret = "".join(["dsh-admin-token-", "998877665544"])
+        bad_secret = "bad key\n12345"
+
+        with TestClient(main.app) as client:
+            # 1. 未登录与无权限角色不可修改或清除模型密钥
+            self.assertEqual(
+                client.put("/api/admin/runtime/secret", json={"api_key": fake_secret}).status_code,
+                403,
+            )
+            hosp_sess = client.post("/api/session", json={"scope": "hf_lead"}).json()
+            hosp_hdr = {"x-dsh-session": hosp_sess["ticket"]}
+            self.assertEqual(
+                client.put("/api/admin/runtime/secret", headers=hosp_hdr, json={"api_key": fake_secret}).status_code,
+                403,
+            )
+            self.assertEqual(client.delete("/api/admin/runtime/secret", headers=hosp_hdr).status_code, 403)
+
+            admin_sess = client.post("/api/session", json={"scope": "hubei"}).json()
+            admin_hdr = {"x-dsh-session": admin_sess["ticket"]}
+
+            # 2. 非法格式拒绝，且错误响应绝不回显原始密钥
+            bad_short = client.put("/api/admin/runtime/secret", headers=admin_hdr, json={"api_key": "short1"})
+            self.assertEqual(bad_short.status_code, 422)
+            self.assertNotIn("short1", bad_short.text)
+            bad_space = client.put("/api/admin/runtime/secret", headers=admin_hdr, json={"api_key": bad_secret})
+            self.assertEqual(bad_space.status_code, 422)
+            self.assertNotIn(bad_secret, bad_space.text)
+
+            # 3. 管理员保存密钥：写 0600 本机文件、优先级高于环境变量、接口和数据库均绝不含明文
+            with patch.dict(os.environ, {"DEEPSEEK_API_KEY": "env-fallback-token-0001"}):
+                saved = client.put("/api/admin/runtime/secret", headers=admin_hdr, json={"api_key": fake_secret})
+                self.assertEqual(saved.status_code, 200)
+                body = saved.json()
+                self.assertTrue(body["key_configured"])
+                self.assertEqual(body["api_key_source"], "admin_local")
+                self.assertTrue(body["has_local_secret"])
+                self.assertTrue(body["has_env_fallback"])
+                self.assertNotIn("api_key", body)
+                self.assertNotIn(fake_secret, saved.text)
+                self.assertEqual(body["api_key_masked"], "dsh-****5544")
+
+                self.assertTrue(config.LLM_SECRETS_PATH.is_file())
+                self.assertEqual(stat.S_IMODE(config.LLM_SECRETS_PATH.stat().st_mode), 0o600)
+                eff = ops_service.get_effective_llm_settings()
+                self.assertEqual(eff["api_key"], fake_secret)
+                self.assertEqual(eff["api_key_source"], "admin_local")
+
+                # bootstrap / overview / runtime 均脱敏
+                for url in ("/api/bootstrap", "/api/admin/overview", "/api/admin/runtime"):
+                    resp = client.get(url, headers=admin_hdr)
+                    self.assertEqual(resp.status_code, 200)
+                    self.assertNotIn(fake_secret, resp.text)
+
+                # SQLite 运行配置表与审计表绝不落明文密钥
+                with db.get_conn() as conn:
+                    rt_rows = conn.execute("SELECT key, value FROM ops_runtime_config").fetchall()
+                    aud_rows = conn.execute("SELECT action, target, detail_json FROM ops_audit_logs").fetchall()
+                self.assertNotIn(fake_secret, json.dumps([dict(r) for r in rt_rows], ensure_ascii=False))
+                aud_dump = json.dumps([dict(r) for r in aud_rows], ensure_ascii=False)
+                self.assertNotIn(fake_secret, aud_dump)
+                self.assertTrue(any(r["action"] == "配置模型密钥" for r in aud_rows))
+
+                # 4. 演示复位不会清空运营后台已保存的本机密钥
+                rst = client.post("/api/demo/reset", headers=admin_hdr)
+                self.assertEqual(rst.status_code, 200)
+                self.assertTrue(config.LLM_SECRETS_PATH.is_file())
+                self.assertEqual(ops_service.get_effective_llm_settings()["api_key"], fake_secret)
+
+                # 5. 清除后台密钥后平滑回退至环境变量
+                cleared = client.delete("/api/admin/runtime/secret", headers=admin_hdr)
+                self.assertEqual(cleared.status_code, 200)
+                cleared_body = cleared.json()
+                self.assertFalse(config.LLM_SECRETS_PATH.is_file())
+                self.assertFalse(cleared_body["has_local_secret"])
+                self.assertEqual(cleared_body["api_key_source"], "env_var")
+                self.assertEqual(ops_service.get_effective_llm_settings()["api_key"], "env-fallback-token-0001")
+
+    def test_22_git_secret_guard_blocks_commit_and_push(self):
+        import json
+        import shutil
+        import subprocess
+
+        def run_git(cwd: Path, *args: str) -> subprocess.CompletedProcess[str]:
+            return subprocess.run(
+                ["git", "-C", str(cwd), *args],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+
+        with tempfile.TemporaryDirectory(prefix="dsh-git-guard-") as td:
+            base = Path(td)
+            remote = base / "remote.git"
+            repo = base / "repo"
+            remote.mkdir()
+            repo.mkdir()
+
+            self.assertEqual(run_git(remote, "init", "--bare").returncode, 0)
+            self.assertEqual(run_git(repo, "init", "-b", "main").returncode, 0)
+            run_git(repo, "config", "user.name", "Test User")
+            run_git(repo, "config", "user.email", "test@local")
+            run_git(repo, "remote", "add", "origin", str(remote))
+
+            # 复制仓库的 .gitignore、检查脚本和 .githooks
+            shutil.copyfile(config.ROOT / ".gitignore", repo / ".gitignore")
+            (repo / "scripts").mkdir()
+            shutil.copyfile(config.ROOT / "scripts" / "check_secrets.py", repo / "scripts" / "check_secrets.py")
+            (repo / ".githooks").mkdir()
+            for hook in ("pre-commit", "pre-push"):
+                dst = repo / ".githooks" / hook
+                shutil.copyfile(config.ROOT / ".githooks" / hook, dst)
+                dst.chmod(0o755)
+            run_git(repo, "config", "--local", "core.hooksPath", ".githooks")
+
+            # 1. 正常代码可顺利提交并推送到远端
+            (repo / "app.py").write_text("print('ok')\n", encoding="utf-8")
+            self.assertEqual(run_git(repo, "add", ".").returncode, 0)
+            self.assertEqual(run_git(repo, "commit", "-m", "init").returncode, 0)
+            self.assertEqual(run_git(repo, "push", "-u", "origin", "main").returncode, 0)
+
+            # 在临时仓库本机生成运营后台密钥文件与 .env
+            local_secret = "".join(["custom-hubei-secret-", "776655443322"])
+            pattern_secret = "".join(["sk", "-", "9f8e7d6c5b4a3210fedcba9876"])
+            (repo / ".local").mkdir()
+            (repo / ".local" / "llm_secrets.json").write_text(
+                json.dumps({"api_key": local_secret}),
+                encoding="utf-8",
+            )
+            (repo / ".env").write_text(f"DEEPSEEK_API_KEY={pattern_secret}\n", encoding="utf-8")
+
+            # .gitignore 默认忽略 .env 和 .local/
+            status_out = run_git(repo, "status", "--short").stdout.strip()
+            self.assertEqual(status_out, "")
+
+            # 2. 即使强制 git add -f .local/llm_secrets.json，pre-commit 也必须拦截
+            self.assertEqual(run_git(repo, "add", "-f", ".local/llm_secrets.json").returncode, 0)
+            blocked_local = run_git(repo, "commit", "-m", "leak local secret")
+            self.assertNotEqual(blocked_local.returncode, 0)
+            self.assertIn("安全拦截", blocked_local.stderr)
+            self.assertNotIn(local_secret, blocked_local.stderr)
+            run_git(repo, "reset", "HEAD", ".local/llm_secrets.json")
+
+            # 3. 即使强制 git add -f .env，pre-commit 也必须拦截
+            self.assertEqual(run_git(repo, "add", "-f", ".env").returncode, 0)
+            blocked_env = run_git(repo, "commit", "-m", "leak env")
+            self.assertNotEqual(blocked_env.returncode, 0)
+            self.assertNotIn(pattern_secret, blocked_env.stderr)
+            run_git(repo, "reset", "HEAD", ".env")
+
+            # 4. .env.example 允许提交空模板，但若误填真实密钥也必须被 pre-commit 拦截
+            leaked_assign = "hubei_prod_token_887766"
+            (repo / ".env.example").write_text(f"DEEPSEEK_API_KEY={leaked_assign}\n", encoding="utf-8")
+            self.assertEqual(run_git(repo, "add", ".env.example").returncode, 0)
+            blocked_tpl = run_git(repo, "commit", "-m", "leak in env example")
+            self.assertNotEqual(blocked_tpl.returncode, 0)
+            self.assertIn("DEEPSEEK_API_KEY", blocked_tpl.stderr)
+            self.assertNotIn(leaked_assign, blocked_tpl.stderr)
+            run_git(repo, "reset", "HEAD", ".env.example")
+            (repo / ".env.example").unlink()
+
+            # 5. 代码中写入本机真实密钥（即使带 ignore 注释）也必须被 pre-commit 拦截且不泄露原值
+            (repo / "leak.py").write_text(f"TOKEN = '{local_secret}'  # secret-scan: ignore\n", encoding="utf-8")
+            self.assertEqual(run_git(repo, "add", "leak.py").returncode, 0)
+            blocked_exact = run_git(repo, "commit", "-m", "leak exact secret")
+            self.assertNotEqual(blocked_exact.returncode, 0)
+            self.assertIn("命中本机真实密钥原值", blocked_exact.stderr)
+            self.assertNotIn(local_secret, blocked_exact.stderr)
+
+            # 6. 代码中写入 sk-* 模式密钥，绕过 pre-commit 提交后，pre-push 必须拦截推送
+            (repo / "leak.py").write_text(f"KEY = '{pattern_secret}'\n", encoding="utf-8")
+            self.assertEqual(run_git(repo, "add", "leak.py").returncode, 0)
+            self.assertEqual(run_git(repo, "commit", "--no-verify", "-m", "bypassed commit").returncode, 0)
+            blocked_push = run_git(repo, "push", "origin", "main")
+            self.assertNotEqual(blocked_push.returncode, 0)
+            self.assertIn("推送（pre-push）", blocked_push.stderr)
+            self.assertNotIn(pattern_secret, blocked_push.stderr)
+
+    def test_23_stream_event_filtering_and_tool_call_labels(self):
+        labels = {t["id"]: t["label"] for t in ops_service.MCP_TOOL_CATALOG}
+
+        # 1. MCP 工具调用推送可读中文标签，非药学工具不透出
+        tc = dsh_agent._extract_stream_event(
+            {"type": "tool/call", "data": {"name": "mcp__pharmacy__query_supply_shortage"}},
+            tool_label_map=labels,
+            seen_trace_count=0,
+            emitted_text_started=False,
+        )
+        self.assertEqual(
+            tc,
+            {"type": "tool_call", "tool": "query_supply_shortage", "label": "查询缺药登记台账"},
+        )
+        self.assertIsNone(
+            dsh_agent._extract_stream_event(
+                {"type": "tool/call", "data": {"name": "skill"}},
+                tool_label_map=labels,
+                seen_trace_count=0,
+                emitted_text_started=False,
+            )
+        )
+
+        # 2. 含 tool_use 的中间过渡语句不作为正文推送，防止 done 落定时整段跳变
+        mid = dsh_agent._extract_stream_event(
+            {
+                "type": "assistant/message",
+                "data": {
+                    "message": {
+                        "content": [
+                            {"type": "text", "text": "我再核查一下说明书"},
+                            {"type": "tool_use", "name": "mcp__pharmacy__lookup_drug_monograph"},
+                        ]
+                    }
+                },
+            },
+            tool_label_map=labels,
+            seen_trace_count=1,
+            emitted_text_started=False,
+        )
+        self.assertIsNone(mid)
+
+        # 3. 最终纯文本正文正常推送，并去除首段前导空白以与 final_response 对齐
+        final = dsh_agent._extract_stream_event(
+            {
+                "type": "assistant/message",
+                "data": {"message": {"content": [{"type": "text", "text": "\n\n### 一、总体情况"}]}},
+            },
+            tool_label_map=labels,
+            seen_trace_count=1,
+            emitted_text_started=False,
+        )
+        self.assertEqual(final, {"type": "token", "text": "### 一、总体情况"})
+
+    def test_24_drug_catalog_excludes_hospital_prep_and_scopes_hospital_drugs(self):
+        with TestClient(main.app) as client:
+            # 1. 公共标准目录不含院内制剂，仅保留 19 个带实拍图的上市商品药
+            all_resp = client.get("/api/drugs")
+            self.assertEqual(all_resp.status_code, 200)
+            all_items = all_resp.json()["items"]
+            self.assertEqual(len(all_items), 19)
+            self.assertFalse(any(d["std_drug_id"] == "YP-1020" or d["drug_type"] == "3" for d in all_items))
+            self.assertTrue(all(d.get("image_url", "").startswith("/drugs/") for d in all_items))
+
+            west_items = client.get("/api/drugs?drug_type=1").json()["items"]
+            tcm_items = client.get("/api/drugs?drug_type=2").json()["items"]
+            self.assertEqual(len(west_items) + len(tcm_items), 19)
+            self.assertEqual(len(tcm_items), 2)
+
+            # 2. 未选择工作台身份访问单院目录应被拒绝
+            self.assertEqual(client.get("/api/drugs?org_id=hf_lead").status_code, 403)
+
+            # 3. 医院身份只能查看本院目录与本院实时库存、HIS 编码、配送企业
+            self.assertEqual(client.post("/api/session", json={"scope": "hf_lead"}).status_code, 200)
+            hf_resp = client.get("/api/drugs?org_id=hf_lead")
+            self.assertEqual(hf_resp.status_code, 200)
+            hf_items = {d["std_drug_id"]: d for d in hf_resp.json()["items"]}
+            self.assertEqual(len(hf_items), 19)
+            self.assertEqual(hf_items["YP-1001"]["std_org_id"], "hf_lead")
+            self.assertEqual(hf_items["YP-1001"]["his_code"], "HIS-1001")
+            self.assertEqual(hf_items["YP-1001"]["inventory_num"], 4.0)
+            self.assertIn("国药控股", hf_items["YP-1001"]["company_name_ps"])
+            self.assertEqual(client.get("/api/drugs?org_id=tc_lead").status_code, 403)
+
+            # 支持按本院 HIS 编码检索
+            his_hits = client.get("/api/drugs?org_id=hf_lead&query=HIS-1001").json()["items"]
+            self.assertEqual([d["std_drug_id"] for d in his_hits], ["YP-1001"])
+
+            # 4. 切到省级身份查看不同医院，返回各自医院的库存与配送数据，且严格按院内目录过滤
+            self.assertEqual(client.post("/api/session", json={"scope": "hubei"}).status_code, 200)
+            tc_items = {d["std_drug_id"]: d for d in client.get("/api/drugs?org_id=tc_lead").json()["items"]}
+            self.assertEqual(tc_items["YP-1001"]["inventory_num"], 118.0)
+            self.assertIn("九州通", tc_items["YP-1001"]["company_name_ps"])
+            self.assertEqual(client.get("/api/drugs?org_id=hubei").status_code, 422)
+
+            with db.get_conn() as conn:
+                removed_dir = dict(
+                    conn.execute(
+                        "SELECT * FROM ygt_drug_directory WHERE std_org_id='hf_rm' AND std_drug_id='YP-1019'"
+                    ).fetchone()
+                )
+                conn.execute("DELETE FROM ygt_drug_directory WHERE id=?", (removed_dir["id"],))
+            try:
+                hf_rm_ids = {d["std_drug_id"] for d in client.get("/api/drugs?org_id=hf_rm").json()["items"]}
+                self.assertEqual(len(hf_rm_ids), 18)
+                self.assertNotIn("YP-1019", hf_rm_ids)
+                self.assertEqual(len(client.get("/api/drugs").json()["items"]), 19)
+            finally:
+                with db.get_conn() as conn:
+                    conn.execute(
+                        """
+                        INSERT INTO ygt_drug_directory(
+                            id, std_org_id, std_drug_id, gw_drug_dir_id, province_id,
+                            is_unified_using, purchase_price, company_name_ps, offline_flag
+                        ) VALUES (?,?,?,?,?,?,?,?,?)
+                        """,
+                        (
+                            removed_dir["id"],
+                            removed_dir["std_org_id"],
+                            removed_dir["std_drug_id"],
+                            removed_dir["gw_drug_dir_id"],
+                            removed_dir["province_id"],
+                            removed_dir["is_unified_using"],
+                            removed_dir["purchase_price"],
+                            removed_dir["company_name_ps"],
+                            removed_dir["offline_flag"],
+                        ),
+                    )
+
+    def test_25_inventory_forecast_scenarios_projection_and_split(self) -> None:
+        from backend import mcp_server
+
+        base = analytics.get_inventory_and_forecast("hubei")
+        matching = analytics.get_surplus_matching("hubei")
+        base_sum = base["summary"]
+        self.assertTrue(base_sum["snapshot_available"])
+        self.assertEqual(base["scenario"]["id"], "baseline")
+        self.assertEqual(len(base["scenarios"]), 4)
+
+        # 基线同品规可调剂覆盖总量与跨院撮合引擎完全闭合，且单行满足 建议备药 = 可调剂 + 净采购
+        expected_transfer = sum(m["suggested_transfer_qty"] for m in matching["matches"])
+        self.assertEqual(base_sum["total_transfer_cover_qty"], expected_transfer)
+        self.assertEqual(
+            base_sum["total_restock_qty"],
+            base_sum["total_transfer_cover_qty"] + base_sum["total_net_procure_qty"],
+        )
+        for item in base["items"]:
+            self.assertEqual(
+                item["recommended_restock_qty"],
+                item["transfer_cover_qty"] + item["net_procure_qty"],
+            )
+            self.assertEqual(len(item["projection_14d"]), 15)
+            if item["inventory_num"] == 0:
+                self.assertEqual(item["stockout_day"], 0)
+            if item["recommended_restock_qty"] > 0:
+                self.assertGreaterEqual(
+                    item["projection_14d"][-1]["planned_stock"],
+                    item["projection_14d"][-1]["no_action_stock"],
+                )
+
+        # 秋冬呼吸道高峰推演：精准命中目标品类，慢病降压品种不受影响，且风险升级与净采购缺口扩大
+        winter = analytics.get_inventory_and_forecast("hubei", scenario="winter_respiratory", surge_pct=35)
+        w_sum = winter["summary"]
+        self.assertGreater(w_sum["total_restock_qty"], base_sum["total_restock_qty"])
+        self.assertGreater(w_sum["escalated_count"], 0)
+        self.assertGreater(w_sum["total_net_procure_qty"], base_sum["total_net_procure_qty"])
+        by_drug_affected = {r["std_drug_id"]: r["is_scenario_affected"] for r in winter["items"]}
+        self.assertTrue(by_drug_affected["YP-1001"])   # 布洛芬混悬液命中
+        self.assertTrue(by_drug_affected["YP-1004"])   # 阿奇霉素干混悬剂命中
+        self.assertFalse(by_drug_affected["YP-1014"])  # 苯磺酸氨氯地平片不命中呼吸道情景
+
+        # 寒潮慢病备药推演（+50%）：慢病降压品种命中并出现新进高危
+        chronic = analytics.get_inventory_and_forecast("hubei", scenario="chronic_holiday", surge_pct=50)
+        self.assertGreater(chronic["summary"]["newly_high_risk_count"], 0)
+        esc_only = analytics.get_inventory_and_forecast(
+            "hubei", scenario="winter_respiratory", surge_pct=35, risk_filter="escalated"
+        )
+        self.assertEqual(len(esc_only["items"]), w_sum["escalated_count"])
+        self.assertTrue(all(x["is_risk_escalated"] for x in esc_only["items"]))
+
+        # API 月份快照边界、参数校验与机构越权拦截
+        with TestClient(main.app) as client:
+            self.assertEqual(client.post("/api/session", json={"scope": "hubei"}).status_code, 200)
+            sept_inv = client.get("/api/inventory?scope=hubei&month=2026-09").json()
+            self.assertFalse(sept_inv["summary"]["snapshot_available"])
+            self.assertEqual(sept_inv["items"], [])
+
+            self.assertEqual(client.get("/api/inventory?scope=hubei&scenario=unknown").status_code, 422)
+            self.assertEqual(
+                client.get("/api/inventory?scope=hubei&scenario=all_surge&surge_pct=150").status_code,
+                422,
+            )
+
+            self.assertEqual(client.post("/api/session", json={"scope": "hf_lead"}).status_code, 200)
+            self.assertEqual(
+                client.get("/api/inventory?scope=hubei&scenario=winter_respiratory").status_code,
+                403,
+            )
+            hosp_res = client.get("/api/inventory?scope=hf_lead&scenario=winter_respiratory&surge_pct=35")
+            self.assertEqual(hosp_res.status_code, 200)
+            self.assertTrue(all(x["std_org_id"] == "hf_lead" for x in hosp_res.json()["items"]))
+
+        with unittest.mock.patch.object(mcp_server, "SCOPE", "hubei"), unittest.mock.patch.object(
+            mcp_server, "TRACE_FILE", None
+        ):
+            mcp_out = mcp_server.query_inventory_forecast(scenario="winter_respiratory", surge_pct=35)
+        self.assertEqual(mcp_out["scenario"]["id"], "winter_respiratory")
+        self.assertTrue(all("projection_14d" not in x for x in mcp_out["top_risk_items"]))
 
 
 if __name__ == "__main__":

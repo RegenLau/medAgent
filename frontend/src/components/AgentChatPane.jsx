@@ -49,107 +49,134 @@ const AgentAvatarIcon = ({ size = 28 }) => (
   />
 );
 
-/**
- * 计算下一批按行显现的截断下标：
- * - 每次推进约 2–3 个视觉行（以换行或约 42 字估算一行），避免逐字跳动；
- * - 遇到 Markdown 标题、表格表头分隔线或加粗/行内代码标记时延展到完整边界，不切碎语法；
- * - 流式接收尚未结束且末尾不足 1 完整行时返回 prev，等凑齐或超时再统一放出。
- */
-function computeNextRevealIndex(content, prev, { running = false, forceFlush = false } = {}) {
-  const total = content.length;
-  if (prev >= total) return total;
+const STREAMING_FADE_MS = 200;
+const STREAMING_COMMIT_MS = 30;
+const STREAMING_MIN_CPS = 64;
+const STREAMING_MAX_CPS = 260;
+const TABLE_SEPARATOR_RE = /^\s*\|?[\s:|-]+\|[\s:|-]*$/;
+const LINE_PREFIX_ONLY_RE = /^\s*(?:#{1,6}|>|[-*+]|\d+\.)\s*$/;
+const HR_PREFIX_RE = /^\s*[-*_]{1,3}$/;
+const INLINE_MARKER_CHARS = new Set(["*", "_", "~", "`", "["]);
 
-  const CHARS_PER_VISUAL_LINE = 42;
-  const TARGET_VISUAL_LINES = 2.6;
-  const TARGET_CHARS = Math.round(CHARS_PER_VISUAL_LINE * TARGET_VISUAL_LINES);
+// 冻结模块级常量，保证 XMarkdown 内部 Renderer 与 Section memo 在流式期间持续命中缓存、不整篇重建
+const STREAMING_ANIMATION_CONFIG = Object.freeze({
+  fadeDuration: STREAMING_FADE_MS,
+  easing: "cubic-bezier(0.22, 1, 0.36, 1)",
+  splitBy: "chunk",
+});
 
-  let idx = prev;
-  let visualLines = 0;
+let cachedGraphemeSegmenter;
+function getGraphemeSegmenter() {
+  if (cachedGraphemeSegmenter === undefined) {
+    cachedGraphemeSegmenter =
+      typeof Intl !== "undefined" && typeof Intl.Segmenter === "function"
+        ? new Intl.Segmenter(undefined, { granularity: "grapheme" })
+        : null;
+  }
+  return cachedGraphemeSegmenter;
+}
 
-  while (idx < total && visualLines < TARGET_VISUAL_LINES) {
-    const nl = content.indexOf("\n", idx);
-    if (nl !== -1) {
-      const lineText = content.slice(idx, nl);
-      const trimmed = lineText.trim();
-      const lineEnd = nl + 1;
-
-      // 单行特别长（例如无换行的长段落），在目标字数附近的标点处切分
-      if (lineText.length > TARGET_CHARS * 1.35 && visualLines === 0) {
-        let cut = Math.min(total, idx + TARGET_CHARS);
-        const searchEnd = Math.min(nl, idx + Math.round(TARGET_CHARS * 1.4));
-        const punct = /[。！？；：.!?\n]/;
-        for (let k = cut; k < searchEnd; k += 1) {
-          if (punct.test(content[k])) {
-            cut = k + 1;
-            break;
-          }
-        }
-        idx = cut;
-        visualLines = TARGET_VISUAL_LINES;
-        break;
-      }
-
-      idx = lineEnd;
-      visualLines += trimmed ? Math.max(1, Math.ceil(trimmed.length / CHARS_PER_VISUAL_LINE)) : 0.35;
-
-      // 若刚跨过 Markdown 表格表头行，确保把紧跟的分隔行一并纳入，防止表格闪烁
-      if (trimmed.startsWith("|")) {
-        const nextNl = content.indexOf("\n", idx);
-        const nextLine = (nextNl === -1 ? content.slice(idx) : content.slice(idx, nextNl)).trim();
-        if (/^\|[\s:|-]+\|?$/.test(nextLine)) {
-          idx = nextNl === -1 ? total : nextNl + 1;
-        }
-      }
-
-      // 若刚跨过标题行且后面还有内容，尽量再多带 1 行正文，避免只孤零零弹出一个标题
-      if (/^#{1,6}\s/.test(trimmed) && idx < total && visualLines >= TARGET_VISUAL_LINES) {
-        visualLines = TARGET_VISUAL_LINES - 1;
-      }
-    } else {
-      const remaining = content.slice(idx);
-      // 流式仍在推送中且剩余片段极短且未到句末，先暂缓一小拍避免逐字跳动
-      if (running && !forceFlush && prev > 0 && remaining.length < 36 && !/[。！？；.!?\n]$/.test(remaining)) {
-        return prev;
-      }
-      if (remaining.length > TARGET_CHARS * 1.35) {
-        let cut = idx + TARGET_CHARS;
-        const searchEnd = Math.min(total, idx + Math.round(TARGET_CHARS * 1.4));
-        const punct = /[。！？；：，、.!?]/;
-        for (let k = cut; k < searchEnd; k += 1) {
-          if (punct.test(content[k])) {
-            cut = k + 1;
-            break;
-          }
-        }
-        idx = cut;
-      } else {
-        idx = total;
-      }
-      break;
+/** 避免在 emoji / 组合字符 / UTF-16 代理对中间切断。 */
+function alignToGraphemeBoundary(text, index) {
+  const total = text.length;
+  if (index <= 0) return 0;
+  if (index >= total) return total;
+  const seg = getGraphemeSegmenter();
+  if (seg) {
+    const start = Math.max(0, index - 16);
+    const end = Math.min(total, index + 16);
+    for (const { index: offset, segment } of seg.segment(text.slice(start, end))) {
+      const segStart = start + offset;
+      const segEnd = segStart + segment.length;
+      if (segStart >= index) return segStart;
+      if (segEnd >= index) return segEnd;
     }
   }
-
-  // 避免在代理对或未闭合的 ** / ` 标记处截断
-  if (idx < total) {
-    const slice = content.slice(prev, idx);
-    const boldCount = (slice.match(/\*\*/g) || []).length;
-    if (boldCount % 2 === 1) {
-      const closeBold = content.indexOf("**", idx);
-      if (closeBold !== -1 && closeBold - idx <= 60) {
-        idx = closeBold + 2;
-      }
-    }
-    while (idx < total && content.charCodeAt(idx) >= 0xdc00 && content.charCodeAt(idx) <= 0xdfff) {
-      idx += 1;
-    }
+  let idx = index;
+  while (idx < total && text.charCodeAt(idx) >= 0xdc00 && text.charCodeAt(idx) <= 0xdfff) {
+    idx += 1;
   }
-
-  return Math.min(total, Math.max(idx, prev === idx ? idx : prev + 1));
+  return idx;
 }
 
 /**
- * 分批成行流式 Markdown 渲染器：
- * - 每隔约 160ms 放出 2–3 个视觉行并柔和淡入，避免逐字打字机式跳动；
+ * 轻量语法原子微前瞻：
+ * - 平时严格按帧游标放出 2–7 字，保证如流水般的丝滑推进；
+ * - 仅在刚好停在裸 Markdown 标记（如 `#`、`**`、`- `）或新表格表头+分隔行边界时，
+ *   小幅前瞻越过语法符号，避免裸符号闪烁与表格停顿跳变。
+ */
+function alignRevealEnd(content, prev, rawTarget) {
+  const total = content.length;
+  if (rawTarget >= total) return total;
+
+  let idx = alignToGraphemeBoundary(content, Math.max(prev + 1, rawTarget));
+  if (idx >= total) return total;
+
+  const lineStart = content.lastIndexOf("\n", idx - 1) + 1;
+  const lineEndNl = content.indexOf("\n", lineStart);
+  const lineEnd = lineEndNl === -1 ? total : lineEndNl;
+  const fullLine = content.slice(lineStart, lineEnd);
+  const trimmedFullLine = fullLine.trim();
+
+  // 1. Markdown 表格表头+分隔行原子化：避免 XMarkdown 扣住前两行造成停顿
+  if (trimmedFullLine.startsWith("|")) {
+    if (lineEndNl !== -1) {
+      const nextNl = content.indexOf("\n", lineEndNl + 1);
+      const nextEnd = nextNl === -1 ? total : nextNl;
+      const nextLine = content.slice(lineEndNl + 1, nextEnd).trim();
+      if (nextLine.includes("-") && TABLE_SEPARATOR_RE.test(nextLine)) {
+        const headerBlockEnd = nextNl === -1 ? total : nextNl + 1;
+        if (idx <= headerBlockEnd) {
+          return headerBlockEnd;
+        }
+      }
+    }
+    if (trimmedFullLine.includes("-") && TABLE_SEPARATOR_RE.test(trimmedFullLine)) {
+      return lineEndNl === -1 ? total : lineEndNl + 1;
+    }
+  }
+
+  // 2. 行首块级标记微前瞻（标题 # / 列表 - / 1. / 引用 > / 分隔线 ---），避免露出裸语法字符
+  const linePrefix = content.slice(lineStart, idx);
+  if (HR_PREFIX_RE.test(linePrefix) && /^[-*_]{3,}\s*$/.test(trimmedFullLine)) {
+    return lineEndNl === -1 ? total : lineEndNl + 1;
+  }
+  if (LINE_PREFIX_ONLY_RE.test(linePrefix)) {
+    const restMatch = content.slice(lineStart, Math.min(lineEnd, lineStart + 16)).match(/^\s*(?:#{1,6}|>|[-*+]|\d+\.)\s*/);
+    if (restMatch) {
+      let afterPrefix = lineStart + restMatch[0].length;
+      // 若正文紧跟行内标记（如 `- **重点**`），顺手跨过起始符并带上 1 个正文字符
+      while (afterPrefix < lineEnd && afterPrefix - idx < 8 && INLINE_MARKER_CHARS.has(content[afterPrefix])) {
+        afterPrefix += 1;
+      }
+      if (afterPrefix < lineEnd) afterPrefix += 1;
+      idx = Math.max(idx, afterPrefix);
+    }
+  }
+
+  // 3. 行内标记（** / ` / ~~ / [）微前瞻：最多顺延 4 字符，不把双星号切半
+  if (idx < lineEnd) {
+    const lastChar = content[idx - 1];
+    if (INLINE_MARKER_CHARS.has(lastChar)) {
+      let extra = 0;
+      while (idx < lineEnd && extra < 3 && content[idx] === lastChar) {
+        idx += 1;
+        extra += 1;
+      }
+      if (idx < lineEnd && extra < 4 && !/\s/.test(content[idx])) {
+        idx += 1;
+      }
+    }
+  }
+
+  return Math.min(total, alignToGraphemeBoundary(content, Math.max(prev + 1, idx)));
+}
+
+/**
+ * 帧驱动平滑流式 Markdown 渲染器：
+ * - 基于 requestAnimationFrame 连续速率曲线与 ~32ms 节流提交，每拍推进 2–7 字并配合柔和淡入；
+ * - 保持 XMarkdown streaming/animationConfig 引用稳定，命中按标题分节的增量 memo 缓存；
+ * - 全部字显出后再等待末尾一片淡入完成，无缝切至静态态并通知外部展示底部引用与操作条；
  * - 自动适配 prefers-reduced-motion，并在历史回看或用户点击「显示全文」时立即落定完整内容。
  */
 function StreamingMarkdown({ content = "", running = false, revealDone = false, isDark = false, onRevealDone }) {
@@ -159,63 +186,183 @@ function StreamingMarkdown({ content = "", running = false, revealDone = false, 
     window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
   const [shownLen, setShownLen] = useState(() => (revealDone || reducedMotion ? content.length : 0));
+  const contentRef = useRef(content);
+  const runningRef = useRef(running);
+  const onRevealDoneRef = useRef(onRevealDone);
+  const shownLenRef = useRef(shownLen);
+  const cursorRef = useRef(shownLen);
+  const cpsRef = useRef(STREAMING_MIN_CPS);
   const doneCalledRef = useRef(revealDone);
+  const rafRef = useRef(0);
+  const doneTimerRef = useRef(0);
+  const lastFrameAtRef = useRef(0);
+  const lastCommitAtRef = useRef(0);
+
+  contentRef.current = content;
+  runningRef.current = running;
+  onRevealDoneRef.current = onRevealDone;
+
+  const stopLoop = useCallback(() => {
+    if (rafRef.current) {
+      window.cancelAnimationFrame(rafRef.current);
+      rafRef.current = 0;
+    }
+    lastFrameAtRef.current = 0;
+  }, []);
+
+  const clearDoneTimer = useCallback(() => {
+    if (doneTimerRef.current) {
+      window.clearTimeout(doneTimerRef.current);
+      doneTimerRef.current = 0;
+    }
+  }, []);
+
+  const scheduleRevealDone = useCallback(
+    (immediate = false) => {
+      if (doneCalledRef.current || runningRef.current || contentRef.current.length === 0) return;
+      if (immediate) {
+        clearDoneTimer();
+        doneCalledRef.current = true;
+        onRevealDoneRef.current?.();
+        return;
+      }
+      if (doneTimerRef.current) return;
+      doneTimerRef.current = window.setTimeout(() => {
+        doneTimerRef.current = 0;
+        if (!doneCalledRef.current && !runningRef.current && shownLenRef.current >= contentRef.current.length) {
+          doneCalledRef.current = true;
+          onRevealDoneRef.current?.();
+        }
+      }, STREAMING_FADE_MS + 20);
+    },
+    [clearDoneTimer]
+  );
+
+  // 卸载时清理动画帧与定时器
+  useEffect(
+    () => () => {
+      stopLoop();
+      clearDoneTimer();
+    },
+    [stopLoop, clearDoneTimer]
+  );
 
   useEffect(() => {
     if (revealDone || reducedMotion) {
+      stopLoop();
+      clearDoneTimer();
+      shownLenRef.current = content.length;
+      cursorRef.current = content.length;
       setShownLen(content.length);
-      if (!doneCalledRef.current && !running && content.length > 0) {
-        doneCalledRef.current = true;
-        onRevealDone?.();
-      }
-      return;
-    }
-
-    if (shownLen >= content.length) {
       if (!running && content.length > 0 && !doneCalledRef.current) {
         doneCalledRef.current = true;
-        onRevealDone?.();
+        onRevealDoneRef.current?.();
       }
       return;
     }
 
-    const nextCandidate = computeNextRevealIndex(content, shownLen, { running, forceFlush: false });
-    // 若首屏刚开始显现，立即放出第一批；后续按 160ms 节奏成批放出；末尾短残片最多等 260ms 补齐
-    const delayMs = shownLen === 0 ? 40 : nextCandidate > shownLen ? 160 : 260;
+    // 防御：内容被替换为更短文本时安全钳位
+    if (shownLenRef.current > content.length) {
+      shownLenRef.current = content.length;
+      cursorRef.current = content.length;
+      setShownLen(content.length);
+    }
 
-    const timer = window.setTimeout(() => {
-      setShownLen((prev) => {
-        if (prev >= content.length) return prev;
-        return computeNextRevealIndex(content, prev, {
-          running,
-          forceFlush: nextCandidate === prev,
-        });
-      });
-    }, delayMs);
+    if (shownLenRef.current >= content.length) {
+      stopLoop();
+      if (!running && content.length > 0) {
+        scheduleRevealDone(false);
+      }
+      return;
+    }
 
-    return () => window.clearTimeout(timer);
-  }, [content, running, revealDone, reducedMotion, shownLen, onRevealDone]);
+    // 有新内容待放出，取消可能处于收尾缓冲中的结束定时器
+    clearDoneTimer();
+
+    if (rafRef.current) return;
+
+    const tick = (now) => {
+      rafRef.current = 0;
+      const text = contentRef.current;
+      const total = text.length;
+
+      if (shownLenRef.current >= total) {
+        lastFrameAtRef.current = 0;
+        if (!runningRef.current && total > 0) {
+          scheduleRevealDone(false);
+        }
+        return;
+      }
+
+      const dt = lastFrameAtRef.current
+        ? Math.min(0.12, Math.max(0.004, (now - lastFrameAtRef.current) / 1000))
+        : 0.016;
+      lastFrameAtRef.current = now;
+
+      const backlog = Math.max(0, total - cursorRef.current);
+      const rawTargetCps = Math.min(
+        STREAMING_MAX_CPS,
+        Math.max(STREAMING_MIN_CPS, 60 + Math.pow(backlog, 0.84) * 0.48)
+      );
+      // 起步前 32 字柔和缓入，营造自然落笔感
+      const ramp = shownLenRef.current < 32 ? 0.58 + 0.42 * (shownLenRef.current / 32) : 1;
+      const targetCps = rawTargetCps * ramp;
+      cpsRef.current += (targetCps - cpsRef.current) * Math.min(1, dt * 7);
+
+      if (shownLenRef.current === 0) {
+        // 首帧立即落笔，不等待攒满多行
+        cursorRef.current = Math.min(total, Math.max(cursorRef.current + cpsRef.current * dt, Math.min(total, 2)));
+      } else {
+        cursorRef.current = Math.min(total, cursorRef.current + cpsRef.current * dt);
+      }
+
+      const commitDue =
+        shownLenRef.current === 0 ||
+        now - lastCommitAtRef.current >= STREAMING_COMMIT_MS ||
+        cursorRef.current >= total;
+
+      if (commitDue) {
+        const floorCursor = cursorRef.current >= total ? total : Math.floor(cursorRef.current);
+        if (floorCursor > shownLenRef.current) {
+          const nextLen = alignRevealEnd(text, shownLenRef.current, floorCursor);
+          cursorRef.current = Math.max(cursorRef.current, nextLen);
+          shownLenRef.current = nextLen;
+          lastCommitAtRef.current = now;
+          setShownLen(nextLen);
+        }
+      }
+
+      if (shownLenRef.current < contentRef.current.length) {
+        rafRef.current = window.requestAnimationFrame(tick);
+      } else {
+        lastFrameAtRef.current = 0;
+        if (!runningRef.current && contentRef.current.length > 0) {
+          scheduleRevealDone(false);
+        }
+      }
+    };
+
+    rafRef.current = window.requestAnimationFrame(tick);
+  }, [content, running, revealDone, reducedMotion, stopLoop, clearDoneTimer, scheduleRevealDone]);
 
   const visibleText = revealDone || reducedMotion ? content : content.slice(0, shownLen);
-  const isAnimating = !revealDone && (running || shownLen < content.length);
+  const isAnimating = !revealDone && !reducedMotion;
+
+  const streamingOption = useMemo(
+    () => ({
+      hasNextChunk: isAnimating,
+      incremental: true,
+      incompleteMarkdown: "complete",
+      enableAnimation: isAnimating,
+      animationConfig: STREAMING_ANIMATION_CONFIG,
+      tail: false,
+    }),
+    [isAnimating]
+  );
 
   return (
     <div className={`dsh-xmarkdown ${isDark ? "x-markdown-dark" : "x-markdown-light"}`}>
-      <XMarkdown
-        content={visibleText}
-        streaming={{
-          hasNextChunk: isAnimating,
-          incremental: true,
-          incompleteMarkdown: "complete",
-          enableAnimation: !reducedMotion && !revealDone,
-          animationConfig: {
-            fadeDuration: 260,
-            easing: "ease-out",
-            splitBy: "sentence",
-          },
-          tail: false,
-        }}
-      />
+      <XMarkdown content={visibleText} streaming={streamingOption} />
     </div>
   );
 }
@@ -916,7 +1063,7 @@ export default function AgentChatPane({
 
         <Space size={6} style={{ fontSize: 11.5, color: token.colorTextTertiary }}>
           <SafetyCertificateOutlined style={{ color: keyConfigured ? token.colorSuccess : token.colorWarning }} />
-          <span>{keyConfigured ? "只读药学沙箱 · 身份证已脱敏" : "未配置 DEEPSEEK_API_KEY（可在 .env 填写）"}</span>
+          <span>{keyConfigured ? "只读药学沙箱 · 身份证已脱敏" : "未配置模型密钥（可在运营后台或 .env 填写）"}</span>
         </Space>
       </div>
     </div>
@@ -1044,7 +1191,7 @@ export default function AgentChatPane({
     }));
 
     const res = turn.result;
-    const rawContent = res?.answer || turn.streamText || "";
+    const rawContent = (res?.answer || turn.streamText || "").trimStart();
     const hasTools = thoughtItems.length > 0 || turn.running;
     const readyForExtras = Boolean(res) && Boolean(turn.revealDone);
 
@@ -1143,11 +1290,6 @@ export default function AgentChatPane({
           <Text strong style={{ fontSize: 13 }}>
             药事智能体
           </Text>
-          {res && (
-            <Text type="secondary" style={{ fontSize: 12 }}>
-              {res.scope_name} · {res.month}
-            </Text>
-          )}
         </Space>
       ),
       footer: readyForExtras ? (

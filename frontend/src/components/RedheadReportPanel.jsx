@@ -294,8 +294,8 @@ export default function RedheadReportPanel({ scope, month, templateType, overvie
                 <Alert
                   type="warning"
                   showIcon
-                  title="未配置 DEEPSEEK_API_KEY"
-                  description="在项目 .env 填写后可现场生成动态月报；下方预置红头样稿可直接下载查看。"
+                  title="未配置模型 API Key"
+                  description="在运营后台「模型与密钥配置」或项目 .env 填写后可现场生成动态月报；下方预置红头样稿可直接下载查看。"
                 />
               )}
 

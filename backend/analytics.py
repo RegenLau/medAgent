@@ -75,9 +75,90 @@ def list_orgs() -> list[dict[str, Any]]:
         return [dict(r) for r in conn.execute("SELECT * FROM orgs ORDER BY ygt_id, is_ld_org DESC, dept_id")]
 
 
-def list_drugs(query: str = "", category: str = "", drug_type: str = "") -> list[dict[str, Any]]:
-    sql = "SELECT * FROM drug_master WHERE 1=1"
+def list_drugs(
+    query: str = "",
+    category: str = "",
+    drug_type: str = "",
+    org_id: str = "",
+    as_of: str = SNAPSHOT_DATE,
+) -> list[dict[str, Any]]:
+    org_clean = org_id.strip()
     params: list[Any] = []
+    if org_clean:
+        snap_sql = inventory_snapshot_sql(as_of)
+        sql = f"""
+            SELECT m.*,
+                   d.std_org_id AS std_org_id,
+                   d.id AS dir_id,
+                   d.province_id,
+                   d.is_unified_using,
+                   d.purchase_price AS org_purchase_price,
+                   d.company_name_ps AS dir_company_name_ps,
+                   d.offline_flag,
+                   inv.his_code,
+                   inv.hosp_list_id,
+                   inv.hosp_name,
+                   inv.hosp_campus_area_name,
+                   inv.inventory_num,
+                   inv.threshold_num,
+                   inv.expend_num,
+                   inv.batch_no,
+                   inv.expire_date,
+                   inv.expiry_days_left,
+                   inv.inventory_date,
+                   inv.snapshot_rows,
+                   COALESCE(NULLIF(inv.company_name_ps, ''), d.company_name_ps) AS company_name_ps
+            FROM ygt_drug_directory d
+            JOIN drug_master m ON m.std_drug_id = d.std_drug_id
+            LEFT JOIN (
+                SELECT std_org_id,
+                       std_drug_id,
+                       MAX(his_code) AS his_code,
+                       MAX(hosp_list_id) AS hosp_list_id,
+                       MAX(hosp_name) AS hosp_name,
+                       MAX(hosp_campus_area_name) AS hosp_campus_area_name,
+                       CASE WHEN MAX(snapshot_rows) = 1 THEN MAX(inventory_num) ELSE NULL END AS inventory_num,
+                       MAX(threshold_num) AS threshold_num,
+                       MAX(expend_num) AS expend_num,
+                       MAX(batch_no) AS batch_no,
+                       MIN(expire_date) AS expire_date,
+                       MIN(days_to_expiry) AS expiry_days_left,
+                       MAX(inventory_date) AS inventory_date,
+                       MAX(company_name_ps) AS company_name_ps,
+                       MAX(snapshot_rows) AS snapshot_rows
+                FROM {snap_sql}
+                WHERE std_org_id = ?
+                GROUP BY std_org_id, std_drug_id
+            ) inv ON inv.std_org_id = d.std_org_id AND inv.std_drug_id = d.std_drug_id
+            WHERE d.std_org_id = ?
+        """
+        params.extend([org_clean, org_clean])
+        if query.strip():
+            q = f"%{query.strip()}%"
+            sql += (
+                " AND (m.common_name LIKE ? OR m.trade_name LIKE ? OR m.license_info LIKE ?"
+                " OR m.barcode_69 LIKE ? OR m.medicare_code LIKE ? OR m.category_l1 LIKE ?"
+                " OR COALESCE(inv.his_code, '') LIKE ? OR COALESCE(d.province_id, '') LIKE ?"
+                " OR COALESCE(d.company_name_ps, '') LIKE ?)"
+            )
+            params.extend([q, q, q, q, q, q, q, q, q])
+        if category.strip():
+            sql += " AND m.category_l1 = ?"
+            params.append(category.strip())
+        if drug_type.strip():
+            sql += " AND m.drug_type = ?"
+            params.append(drug_type.strip())
+        sql += " ORDER BY m.std_drug_id"
+        with get_conn() as conn:
+            rows = []
+            for r in conn.execute(sql, params):
+                item = dict(r)
+                if item.get("org_purchase_price") is not None:
+                    item["purchase_price"] = item["org_purchase_price"]
+                rows.append(item)
+            return rows
+
+    sql = "SELECT * FROM drug_master WHERE 1=1"
     if query.strip():
         q = f"%{query.strip()}%"
         sql += " AND (common_name LIKE ? OR trade_name LIKE ? OR license_info LIKE ? OR barcode_69 LIKE ? OR medicare_code LIKE ? OR category_l1 LIKE ?)"
@@ -225,8 +306,6 @@ def get_shortage_substitution_check(std_drug_id: str, std_org_id: str, as_of: st
                 cautions.append(
                     f"【规格换算提醒】目标规格 {target['spec']}，备选规格 {peer['spec']}（包装转换比 {peer['convrat']} vs {target['convrat']}），须核对单次片/粒数"
                 )
-            if peer["drug_type"] == "3":
-                cautions.append("【院内制剂合规】属医疗机构制剂，跨院医共体调剂前须核查省级药监部门调剂批件")
             if peer["std_drug_id"] == "YP-1005" and target["std_drug_id"] == "YP-1004":
                 cautions.append("【抗菌谱差异红线】头孢克肟对肺炎支原体无效！仅限细菌感染场景由医师评估，支原体肺炎不可替代阿奇霉素")
             if peer["pediatric_tag"] != target["pediatric_tag"]:
@@ -318,6 +397,192 @@ def get_shortage_substitution_check(std_drug_id: str, std_org_id: str, as_of: st
     }
 
 
+EXPIRY_SAFETY_BUFFER_DAYS = 14
+
+FORECAST_SCENARIOS: dict[str, dict[str, Any]] = {
+    "baseline": {
+        "id": "baseline",
+        "label": "常规基线",
+        "default_surge_pct": 0,
+        "scope_desc": "按近30日核定消耗与近14日门急诊处方环比趋势测算",
+    },
+    "winter_respiratory": {
+        "id": "winter_respiratory",
+        "label": "秋冬呼吸道高峰",
+        "default_surge_pct": 35,
+        "scope_desc": "呼吸系统、抗感染、感冒清热中成药及儿童退热品种需求上浮",
+    },
+    "chronic_holiday": {
+        "id": "chronic_holiday",
+        "label": "寒潮慢病备药",
+        "default_surge_pct": 25,
+        "scope_desc": "心血管、降糖代谢及慢病长期用药集中开方需求上浮",
+    },
+    "all_surge": {
+        "id": "all_surge",
+        "label": "全域应急压测",
+        "default_surge_pct": 20,
+        "scope_desc": "全品类门急诊需求同步上浮压力测试",
+    },
+}
+
+
+def list_forecast_scenarios() -> list[dict[str, Any]]:
+    return [dict(v) for v in FORECAST_SCENARIOS.values()]
+
+
+def _scenario_surge_multiplier(row: dict[str, Any], scenario_id: str, surge_pct: int) -> tuple[float, bool]:
+    if scenario_id == "baseline" or surge_pct <= 0:
+        return 1.0, False
+    cat = row.get("category_l1") or ""
+    drug_id = row.get("std_drug_id") or ""
+    affected = False
+    if scenario_id == "winter_respiratory":
+        affected = cat in ("呼吸系统", "全身用抗感染药", "内科（中成药）") or drug_id in ("YP-1001", "YP-1002")
+    elif scenario_id == "chronic_holiday":
+        affected = cat in ("消化道和代谢", "心血管系统") or drug_id in ("YP-1016", "YP-1017")
+    elif scenario_id == "all_surge":
+        affected = True
+    return ((1.0 + surge_pct / 100.0) if affected else 1.0), affected
+
+
+def _compute_demand_and_risk(
+    *,
+    available: float,
+    threshold_num: float,
+    lead_days: int,
+    review_days: int,
+    transit: int,
+    effective_daily: float,
+) -> dict[str, Any]:
+    horizon_days = lead_days + review_days
+    forecast_14d = math.ceil(effective_daily * 14)
+    cycle_demand = math.ceil(effective_daily * horizon_days)
+    safety_stock = max(int(threshold_num * 0.5), math.ceil(effective_daily * 4))
+    target_stock = cycle_demand + safety_stock
+    recommended_restock = max(0, int(target_stock - available - transit))
+    cover_days = round(available / effective_daily, 1) if effective_daily > 0 else 999.0
+
+    if available == 0 or cover_days < 5:
+        risk_level = "high"
+        risk_label = "断货高危"
+    elif available < threshold_num or cover_days < 14:
+        risk_level = "medium"
+        risk_label = "库存预警"
+    else:
+        risk_level = "safe"
+        risk_label = "供应平稳"
+
+    return {
+        "horizon_days": horizon_days,
+        "forecast_14d_qty": forecast_14d,
+        "cycle_demand": cycle_demand,
+        "safety_stock": safety_stock,
+        "target_stock": target_stock,
+        "recommended_restock_qty": recommended_restock,
+        "estimated_cover_days": cover_days,
+        "risk_level": risk_level,
+        "risk_label": risk_label,
+    }
+
+
+def _allocate_same_drug_transfers(all_items: list[dict[str, Any]]) -> dict[tuple[str, str], dict[str, Any]]:
+    """按与跨院余缺撮合完全一致的优先级（同医共体→临期→余量），测算各缺口机构可获同品规调剂覆盖量。"""
+    by_drug: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for row in all_items:
+        by_drug[row["std_drug_id"]].append(row)
+
+    allocated: dict[tuple[str, str], dict[str, Any]] = {}
+    for drug_id, rows in by_drug.items():
+        needy = [r for r in rows if r["risk_level"] in ("high", "medium") and r["recommended_restock_qty"] > 0]
+        donors = [
+            r
+            for r in rows
+            if r["risk_level"] == "safe"
+            and (r["inventory_num"] - r["threshold_num"]) >= 15
+            and (not r["near_expiry"] or r["expiry_days_left"] > EXPIRY_SAFETY_BUFFER_DAYS)
+        ]
+        remaining = {d["id"]: d["inventory_num"] - d["threshold_num"] for d in donors}
+
+        for req in needy:
+            ranked_donors = sorted(
+                [d for d in donors if d["std_org_id"] != req["std_org_id"] and remaining[d["id"]] > 0],
+                key=lambda d: (0 if d["ygt_id"] == req["ygt_id"] else 1, 0 if d["near_expiry"] else 1, -d["inventory_num"]),
+            )
+            if not ranked_donors:
+                continue
+
+            for cand_donor in ranked_donors:
+                cand_surplus = max(0, cand_donor["inventory_num"] - cand_donor["threshold_num"])
+                raw_suggest = min(req["recommended_restock_qty"], remaining[cand_donor["id"]], max(10, int(cand_surplus * 0.6)))
+                if raw_suggest <= 0:
+                    continue
+                usable_days = max(0, cand_donor["expiry_days_left"] - EXPIRY_SAFETY_BUFFER_DAYS)
+                if cand_donor["near_expiry"]:
+                    if usable_days <= 0:
+                        continue
+                    if req["daily_demand"] > 0:
+                        cand_cap = int(req["daily_demand"] * usable_days)
+                        if cand_cap <= 0:
+                            continue
+                        if raw_suggest > cand_cap:
+                            raw_suggest = cand_cap
+                remaining[cand_donor["id"]] -= raw_suggest
+                allocated[(req["std_org_id"], drug_id)] = {
+                    "qty": raw_suggest,
+                    "donor_org": cand_donor["dept_name"],
+                    "donor_org_id": cand_donor["std_org_id"],
+                    "same_alliance": cand_donor["ygt_id"] == req["ygt_id"],
+                    "donor_near_expiry": cand_donor["near_expiry"],
+                }
+                break
+    return allocated
+
+
+def _build_projection_14d(
+    *,
+    snap_dt: date,
+    available: float,
+    threshold_num: int,
+    transit: int,
+    transfer_cover_qty: int,
+    net_procure_qty: int,
+    lead_days: int,
+    effective_daily: float,
+) -> tuple[list[dict[str, Any]], int | None, int | None]:
+    """生成 Day 0 至 Day +14 的不补货耗尽线 vs 调剂(2日达)+采购(提前期达)补齐线。"""
+    points: list[dict[str, Any]] = []
+    stockout_day: int | None = 0 if available <= 0 else None
+    below_threshold_day: int | None = 0 if available < threshold_num else None
+    procure_day = max(2, lead_days)
+
+    for d in range(15):
+        dt_label = (snap_dt + timedelta(days=d)).strftime("%m-%d")
+        in_transit_arrived = transit if d >= 1 else 0
+        no_action = max(0.0, round(available + in_transit_arrived - effective_daily * d, 1))
+        if stockout_day is None and no_action <= 0 and effective_daily > 0:
+            stockout_day = d
+        if below_threshold_day is None and no_action < threshold_num and effective_daily > 0:
+            below_threshold_day = d
+
+        transfer_arrived = transfer_cover_qty if d >= 2 else 0
+        procure_arrived = net_procure_qty if d >= procure_day else 0
+        planned = max(
+            0.0,
+            round(available + in_transit_arrived + transfer_arrived + procure_arrived - effective_daily * d, 1),
+        )
+        points.append(
+            {
+                "day": d,
+                "date": dt_label,
+                "no_action_stock": no_action,
+                "planned_stock": planned,
+                "threshold": threshold_num,
+            }
+        )
+    return points, stockout_day, below_threshold_day
+
+
 def get_inventory_and_forecast(
     scope: str,
     *,
@@ -325,11 +590,22 @@ def get_inventory_and_forecast(
     risk_filter: str = "",
     category: str = "",
     as_of: str = SNAPSHOT_DATE,
+    scenario: str = "baseline",
+    surge_pct: int | None = None,
 ) -> dict[str, Any]:
-    """库存监测 + 14 天透明需求预测与备药建议（纯 Python 确定性计算，公开公式细节）。"""
+    """库存监测 + 14 天透明需求预测、多情景推演与调剂/采购分流建议（纯 Python 确定性计算）。"""
+    scen_id = (scenario or "baseline").strip()
+    if scen_id not in FORECAST_SCENARIOS:
+        raise ValueError(f"不支持的预测推演情景：{scen_id}")
+    scen_meta = FORECAST_SCENARIOS[scen_id]
+    eff_surge_pct = 0 if scen_id == "baseline" else (
+        scen_meta["default_surge_pct"] if surge_pct is None else int(surge_pct)
+    )
+    if eff_surge_pct < 0 or eff_surge_pct > 100:
+        raise ValueError("需求上浮比例须在 0%–100% 之间")
+
     scope_name, orgs = resolve_scope_orgs(scope)
-    org_ids = [o["std_org_id"] for o in orgs]
-    marks = ",".join("?" for _ in org_ids)
+    scope_org_ids = {o["std_org_id"] for o in orgs}
 
     snap_dt = date.fromisoformat(as_of)
     d14_start = (snap_dt - timedelta(days=13)).isoformat()
@@ -337,7 +613,7 @@ def get_inventory_and_forecast(
     d14_prev_end = (snap_dt - timedelta(days=14)).isoformat()
 
     with get_conn() as conn:
-        inv_rows = [
+        all_inv_rows = [
             dict(r)
             for r in conn.execute(
                 f"""
@@ -345,30 +621,29 @@ def get_inventory_and_forecast(
                        d.common_name, d.trade_name, d.dose_form, d.spec, d.pkg_spec, d.pkg_unit,
                        d.convrat, d.manufacturer, d.drug_type, d.category_l1, d.category_l2,
                        d.release_type, d.storage_mode, d.storage_note, d.pediatric_tag,
-                       d.pregnancy_tag, d.elderly_tag, d.amend_date, d.medicare_code, d.license_info
+                       d.pregnancy_tag, d.elderly_tag, d.amend_date, d.medicare_code, d.license_info,
+                       d.image_url
                 FROM {inventory_snapshot_sql(as_of)} i
                 JOIN orgs o ON o.std_org_id = i.std_org_id
                 JOIN drug_master d ON d.std_drug_id = i.std_drug_id
-                WHERE i.std_org_id IN ({marks})
                 ORDER BY i.std_drug_id, o.ygt_id, o.is_ld_org DESC
-                """,
-                org_ids,
+                """
             )
         ]
 
-        # 近14天 & 前14天门急诊处方量
+        # 近14天 & 前14天门急诊处方量（按全省读取以同步支撑跨院可调剂余量池测算）
         pres_recent: dict[tuple[str, str], float] = defaultdict(float)
         pres_prev: dict[tuple[str, str], float] = defaultdict(float)
         for r in conn.execute(
-            f"""
+            """
             SELECT std_org_id, std_drug_id,
                    SUM(CASE WHEN pres_date >= ? THEN disp_qty ELSE 0 END) AS qty_r14,
                    SUM(CASE WHEN pres_date BETWEEN ? AND ? THEN disp_qty ELSE 0 END) AS qty_p14
             FROM outp_pres_detail_clean
-            WHERE std_org_id IN ({marks}) AND pres_date BETWEEN ? AND ?
+            WHERE pres_date BETWEEN ? AND ?
             GROUP BY std_org_id, std_drug_id
             """,
-            (d14_start, d28_start, d14_prev_end, *org_ids, d28_start, as_of),
+            (d14_start, d28_start, d14_prev_end, d28_start, as_of),
         ):
             pres_recent[(r["std_org_id"], r["std_drug_id"])] = float(r["qty_r14"] or 0)
             pres_prev[(r["std_org_id"], r["std_drug_id"])] = float(r["qty_p14"] or 0)
@@ -376,43 +651,38 @@ def get_inventory_and_forecast(
         # 近14天未满足的患者缺药量（修正缺货压低真实消耗的偏差）
         unmet_14d: dict[tuple[str, str], int] = defaultdict(int)
         for r in conn.execute(
-            f"""
+            """
             SELECT std_org_id, std_drug_id, SUM(requested_qty) AS unmet_qty
             FROM patient_shortage_requests
-            WHERE std_org_id IN ({marks}) AND substr(created_at, 1, 10) BETWEEN ? AND ?
+            WHERE substr(created_at, 1, 10) BETWEEN ? AND ?
                   AND status IN ('待核实', '处理中')
             GROUP BY std_org_id, std_drug_id
             """,
-            (*org_ids, d14_start, as_of),
+            (d14_start, as_of),
         ):
             unmet_14d[(r["std_org_id"], r["std_drug_id"])] = int(r["unmet_qty"] or 0)
 
         # 已核准在途调入量（云药房 2.5 state=2 且未入库 response_state IN ('0','1')）
         in_transit: dict[tuple[str, str], int] = defaultdict(int)
         for r in conn.execute(
-            f"""
+            """
             SELECT std_org_id, std_drug_id, SUM(transfer_quantity) AS qty
             FROM ygt_dispatch_apply
-            WHERE std_org_id IN ({marks}) AND substr(submit_time,1,10) <= ? AND state = '2' AND response_state IN ('0', '1')
+            WHERE substr(submit_time,1,10) <= ? AND state = '2' AND response_state IN ('0', '1')
             GROUP BY std_org_id, std_drug_id
             """,
-            (*org_ids, as_of),
+            (as_of,),
         ):
             in_transit[(r["std_org_id"], r["std_drug_id"])] = int(r["qty"] or 0)
 
-    items = []
-    q_low = query.strip().lower()
+    scoped_raw_rows = [r for r in all_inv_rows if r["std_org_id"] in scope_org_ids]
     unavailable_keys = set()
-    for row in inv_rows:
+    province_calc_items: list[dict[str, Any]] = []
+
+    for row in all_inv_rows:
         if row["snapshot_rows"] > 1 or row["days_to_expiry"] is None:
-            unavailable_keys.add((row["std_org_id"], row["std_drug_id"]))
-            continue
-        if q_low and not any(
-            q_low in str(row.get(k, "")).lower()
-            for k in ("common_name", "trade_name", "spec", "std_drug_id", "dept_name", "category_l1", "license_info")
-        ):
-            continue
-        if category.strip() and row["category_l1"] != category.strip():
+            if row["std_org_id"] in scope_org_ids:
+                unavailable_keys.add((row["std_org_id"], row["std_drug_id"]))
             continue
 
         key = (row["std_org_id"], row["std_drug_id"])
@@ -430,41 +700,62 @@ def get_inventory_and_forecast(
             if daily_pres_p14 > 0.1
             else 1.0
         )
-        # 缺货修正：零库存或低库存叠加患者未满足登记，避免把缺货当成无需求
         shortage_uplift_daily = (unmet / 14.0) * 1.5
-        effective_daily = round(
+        baseline_daily = round(
             max(base_daily_expend, daily_pres_r14) * trend_ratio + shortage_uplift_daily,
             2,
         )
 
+        scen_mult, scen_affected = _scenario_surge_multiplier(row, scen_id, eff_surge_pct)
+        effective_daily = baseline_daily if scen_mult == 1.0 else round(baseline_daily * scen_mult, 2)
+
         available = float(row["inventory_num"]) if row["days_to_expiry"] > 0 else 0.0
         lead_days = int(row["lead_time_days"])
         review_days = int(row["review_cycle_days"])
-        horizon_days = lead_days + review_days  # 补货提前期 + 复核周期
-        forecast_14d = math.ceil(effective_daily * 14)
-        cycle_demand = math.ceil(effective_daily * horizon_days)
-        safety_stock = max(int(row["threshold_num"] * 0.5), math.ceil(effective_daily * 4))
-        target_stock = cycle_demand + safety_stock
-        recommended_restock = max(0, int(target_stock - available - transit))
-
-        cover_days = round(available / effective_daily, 1) if effective_daily > 0 else 999.0
         expiry_days_left = row["days_to_expiry"]
 
-        if available == 0 or cover_days < 5:
-            risk_level = "high"
-            risk_label = "断货高危"
-        elif available < row["threshold_num"] or cover_days < 14:
-            risk_level = "medium"
-            risk_label = "库存预警"
-        else:
-            risk_level = "safe"
-            risk_label = "供应平稳"
+        base_calc = _compute_demand_and_risk(
+            available=available,
+            threshold_num=float(row["threshold_num"]),
+            lead_days=lead_days,
+            review_days=review_days,
+            transit=transit,
+            effective_daily=baseline_daily,
+        )
+        curr_calc = (
+            base_calc
+            if scen_mult == 1.0
+            else _compute_demand_and_risk(
+                available=available,
+                threshold_num=float(row["threshold_num"]),
+                lead_days=lead_days,
+                review_days=review_days,
+                transit=transit,
+                effective_daily=effective_daily,
+            )
+        )
 
-        if risk_filter and risk_filter != risk_level:
-            if not (risk_filter == "near_expiry" and 0 < expiry_days_left < 90):
-                continue
+        horizon_days = curr_calc["horizon_days"]
+        target_stock = curr_calc["target_stock"]
+        cycle_demand = curr_calc["cycle_demand"]
+        safety_stock = curr_calc["safety_stock"]
+        recommended_restock = curr_calc["recommended_restock_qty"]
+        risk_rank = {"safe": 0, "medium": 1, "high": 2}
+        is_newly_high = curr_calc["risk_level"] == "high" and base_calc["risk_level"] != "high"
+        is_risk_escalated = risk_rank[curr_calc["risk_level"]] > risk_rank[base_calc["risk_level"]]
 
-        items.append(
+        scen_note = (
+            f"情景推演：{scen_meta['label']}（目标品类 +{eff_surge_pct}%），供药政与药师预判核定"
+            if scen_affected
+            else "基线测算（近90日样本，融合门急诊处方趋势与缺药修正），供药师核定"
+        )
+        formula_prefix = (
+            f"[{scen_meta['label']} ×{scen_mult:.2f}] "
+            if scen_affected
+            else ""
+        )
+
+        province_calc_items.append(
             {
                 "id": row["id"],
                 "std_org_id": row["std_org_id"],
@@ -479,6 +770,7 @@ def get_inventory_and_forecast(
                 "spec": row["spec"],
                 "pkg_spec": row["pkg_spec"],
                 "pkg_unit": row["pkg_unit"],
+                "image_url": row.get("image_url") or "",
                 "manufacturer": row["manufacturer"],
                 "drug_type": row["drug_type"],
                 "category_l1": row["category_l1"],
@@ -490,6 +782,7 @@ def get_inventory_and_forecast(
                 "pregnancy_tag": row["pregnancy_tag"],
                 "elderly_tag": row["elderly_tag"],
                 "amend_date": row["amend_date"],
+                "license_info": row["license_info"],
                 "inventory_num": int(available),
                 "threshold_num": int(row["threshold_num"]),
                 "expend_30d": int(row["expend_num"]),
@@ -498,19 +791,33 @@ def get_inventory_and_forecast(
                 "expiry_days_left": expiry_days_left,
                 "near_expiry": 0 < expiry_days_left < 90,
                 "daily_demand": effective_daily,
+                "baseline_daily_demand": baseline_daily,
                 "trend_pct": round((trend_ratio - 1.0) * 100, 1),
-                "estimated_cover_days": cover_days,
-                "forecast_14d_qty": forecast_14d,
+                "estimated_cover_days": curr_calc["estimated_cover_days"],
+                "baseline_cover_days": base_calc["estimated_cover_days"],
+                "forecast_14d_qty": curr_calc["forecast_14d_qty"],
+                "baseline_forecast_14d_qty": base_calc["forecast_14d_qty"],
                 "approved_in_transit_qty": transit,
                 "recommended_restock_qty": recommended_restock,
-                "risk_level": risk_level,
-                "risk_label": risk_label,
-                "confidence_note": "基线测算（近90日样本，融合门急诊处方趋势与缺药修正），供药师核定",
+                "baseline_restock_qty": base_calc["recommended_restock_qty"],
+                "risk_level": curr_calc["risk_level"],
+                "baseline_risk_level": base_calc["risk_level"],
+                "risk_label": curr_calc["risk_label"],
+                "is_scenario_affected": scen_affected,
+                "scenario_multiplier": round(scen_mult, 2),
+                "is_newly_high_risk": is_newly_high,
+                "is_risk_escalated": is_risk_escalated,
+                "confidence_note": scen_note,
+                "_lead_days": lead_days,
                 "formula_breakdown": {
                     "base_daily_expend": round(base_daily_expend, 2),
                     "pres_recent_14d_qty": round(qty_r14, 1),
                     "pres_prev_14d_qty": round(qty_p14, 1),
                     "trend_multiplier": round(trend_ratio, 2),
+                    "scenario_id": scen_id,
+                    "scenario_label": scen_meta["label"],
+                    "scenario_surge_pct": eff_surge_pct if scen_affected else 0,
+                    "scenario_multiplier": round(scen_mult, 2),
                     "unmet_shortage_14d": unmet,
                     "lead_time_days": lead_days,
                     "review_cycle_days": review_days,
@@ -518,34 +825,154 @@ def get_inventory_and_forecast(
                     "safety_stock": safety_stock,
                     "target_stock": target_stock,
                     "in_transit": transit,
-                    "formula_text": f"目标库存({target_stock}) = 补货周期{horizon_days}天预计需求({cycle_demand}) + 安全库存({safety_stock})；建议备药 = max(0, {target_stock} - 可用{int(available)} - 在途{transit}) = {recommended_restock}{row['pkg_unit']}",
+                    "formula_text": f"{formula_prefix}目标库存({target_stock}) = 补货周期{horizon_days}天预计需求({cycle_demand}) + 安全库存({safety_stock})；建议备药 = max(0, {target_stock} - 可用{int(available)} - 在途{transit}) = {recommended_restock}{row['pkg_unit']}",
                 },
             }
         )
 
-    items.sort(key=lambda x: ({"high": 0, "medium": 1, "safe": 2}[x["risk_level"]], x["estimated_cover_days"], x["std_drug_id"]))
+    transfer_alloc = _allocate_same_drug_transfers(province_calc_items)
+
+    scoped_all_items: list[dict[str, Any]] = []
+    for item in province_calc_items:
+        if item["std_org_id"] not in scope_org_ids:
+            continue
+        lead_days = item.pop("_lead_days")
+        item_license = item.pop("license_info", "")
+        alloc = transfer_alloc.get((item["std_org_id"], item["std_drug_id"]))
+        restock_qty = item["recommended_restock_qty"]
+        transfer_qty = min(restock_qty, int(alloc["qty"])) if alloc else 0
+        net_procure = max(0, restock_qty - transfer_qty)
+        if restock_qty <= 0:
+            supply_action = "none"
+        elif transfer_qty >= restock_qty:
+            supply_action = "transfer_full"
+        elif transfer_qty > 0:
+            supply_action = "transfer_partial"
+        else:
+            supply_action = "procure_only"
+
+        proj_14d, stockout_day, below_thresh_day = _build_projection_14d(
+            snap_dt=snap_dt,
+            available=float(item["inventory_num"]),
+            threshold_num=item["threshold_num"],
+            transit=item["approved_in_transit_qty"],
+            transfer_cover_qty=transfer_qty,
+            net_procure_qty=net_procure,
+            lead_days=lead_days,
+            effective_daily=item["daily_demand"],
+        )
+
+        item["transfer_cover_qty"] = transfer_qty
+        item["net_procure_qty"] = net_procure
+        item["suggested_donor_org"] = alloc["donor_org"] if alloc else ""
+        item["same_alliance_cover"] = bool(alloc["same_alliance"]) if alloc else False
+        item["donor_near_expiry"] = bool(alloc["donor_near_expiry"]) if alloc else False
+        item["supply_action"] = supply_action
+        item["stockout_day"] = stockout_day
+        item["below_threshold_day"] = below_thresh_day
+        item["projection_14d"] = proj_14d
+        item["formula_breakdown"]["transfer_cover_qty"] = transfer_qty
+        item["formula_breakdown"]["net_procure_qty"] = net_procure
+        item["_search_license"] = item_license
+        scoped_all_items.append(item)
+
+    scoped_all_items.sort(
+        key=lambda x: ({"high": 0, "medium": 1, "safe": 2}[x["risk_level"]], x["estimated_cover_days"], x["std_drug_id"])
+    )
+
+    q_low = query.strip().lower()
+    cat_clean = category.strip()
+    rf_clean = risk_filter.strip()
+    items: list[dict[str, Any]] = []
+    for item in scoped_all_items:
+        lic = item.pop("_search_license", "")
+        if q_low and not any(
+            q_low in str(val).lower()
+            for val in (
+                item.get("common_name", ""),
+                item.get("trade_name", ""),
+                item.get("spec", ""),
+                item.get("std_drug_id", ""),
+                item.get("dept_name", ""),
+                item.get("category_l1", ""),
+                lic,
+            )
+        ):
+            continue
+        if cat_clean and item["category_l1"] != cat_clean:
+            continue
+        if rf_clean:
+            if rf_clean in ("high", "medium", "safe") and item["risk_level"] != rf_clean:
+                continue
+            elif rf_clean == "near_expiry" and not item["near_expiry"]:
+                continue
+            elif rf_clean == "newly_high" and not item["is_newly_high_risk"]:
+                continue
+            elif rf_clean == "escalated" and not item["is_risk_escalated"]:
+                continue
+            elif rf_clean == "transferable" and item["transfer_cover_qty"] <= 0:
+                continue
+            elif rf_clean == "procure_needed" and item["net_procure_qty"] <= 0:
+                continue
+        items.append(item)
+
+    high_cnt = sum(1 for x in scoped_all_items if x["risk_level"] == "high")
+    med_cnt = sum(1 for x in scoped_all_items if x["risk_level"] == "medium")
+    base_high_cnt = sum(1 for x in scoped_all_items if x["baseline_risk_level"] == "high")
+    base_med_cnt = sum(1 for x in scoped_all_items if x["baseline_risk_level"] == "medium")
+    total_restock = sum(x["recommended_restock_qty"] for x in scoped_all_items)
+    base_total_restock = sum(x["baseline_restock_qty"] for x in scoped_all_items)
+    total_transfer = sum(x["transfer_cover_qty"] for x in scoped_all_items)
+    total_procure = sum(x["net_procure_qty"] for x in scoped_all_items)
+
     summary = {
-        "total_records": len(items),
+        "total_records": len(scoped_all_items),
+        "filtered_count": len(items),
         "unconfirmed_count": len(unavailable_keys),
-        "snapshot_available": bool(inv_rows),
-        "high_risk_count": sum(1 for x in items if x["risk_level"] == "high"),
-        "medium_risk_count": sum(1 for x in items if x["risk_level"] == "medium"),
-        "zero_stock_count": sum(1 for x in items if x["inventory_num"] == 0),
-        "near_expiry_count": sum(1 for x in items if x["near_expiry"]),
+        "snapshot_available": bool(scoped_raw_rows),
+        "scenario": scen_id,
+        "scenario_label": scen_meta["label"],
+        "surge_pct": eff_surge_pct,
+        "high_risk_count": high_cnt,
+        "baseline_high_risk_count": base_high_cnt,
+        "delta_high_risk_count": high_cnt - base_high_cnt,
+        "newly_high_risk_count": sum(1 for x in scoped_all_items if x["is_newly_high_risk"]),
+        "medium_risk_count": med_cnt,
+        "alert_count": high_cnt + med_cnt,
+        "baseline_alert_count": base_high_cnt + base_med_cnt,
+        "delta_alert_count": (high_cnt + med_cnt) - (base_high_cnt + base_med_cnt),
+        "escalated_count": sum(1 for x in scoped_all_items if x["is_risk_escalated"]),
+        "zero_stock_count": sum(1 for x in scoped_all_items if x["inventory_num"] == 0),
+        "near_expiry_count": sum(1 for x in scoped_all_items if x["near_expiry"]),
         "cold_chain_alert_count": sum(
-            1 for x in items if x["storage_mode"] == "cold_chain" and (x["risk_level"] != "safe" or x["near_expiry"])
+            1 for x in scoped_all_items if x["storage_mode"] == "cold_chain" and (x["risk_level"] != "safe" or x["near_expiry"])
         ),
+        "total_forecast_14d_qty": sum(x["forecast_14d_qty"] for x in scoped_all_items),
+        "total_restock_qty": total_restock,
+        "baseline_total_restock_qty": base_total_restock,
+        "delta_restock_qty": total_restock - base_total_restock,
+        "restock_variety_count": len({x["std_drug_id"] for x in scoped_all_items if x["recommended_restock_qty"] > 0}),
+        "total_transfer_cover_qty": total_transfer,
+        "transfer_cover_item_count": sum(1 for x in scoped_all_items if x["transfer_cover_qty"] > 0),
+        "transfer_cover_rate": round(total_transfer / total_restock * 100, 1) if total_restock > 0 else 0.0,
+        "total_net_procure_qty": total_procure,
+        "procure_item_count": sum(1 for x in scoped_all_items if x["net_procure_qty"] > 0),
+        "procure_variety_count": len({x["std_drug_id"] for x in scoped_all_items if x["net_procure_qty"] > 0}),
     }
     return {
         "scope": scope,
         "scope_name": scope_name,
         "as_of": as_of,
+        "scenario": {
+            "id": scen_id,
+            "label": scen_meta["label"],
+            "surge_pct": eff_surge_pct,
+            "scope_desc": scen_meta["scope_desc"],
+        },
+        "scenarios": list_forecast_scenarios(),
         "summary": summary,
         "items": items,
     }
-
-
-EXPIRY_SAFETY_BUFFER_DAYS = 14
 
 
 def _trim_excerpt(text: str, limit: int = 96) -> str:
@@ -1121,7 +1548,7 @@ def get_surplus_matching(scope: str, as_of: str = SNAPSHOT_DATE) -> dict[str, An
             }
         )
 
-    # L3：全网短缺或 L1 未覆盖缺口的同治疗领域临床备选协调（带抗菌谱 / DDI / 院内制剂红线）
+    # L3：全网短缺或 L1 未覆盖缺口的同治疗领域临床备选协调（带抗菌谱 / DDI 红线）
     uncovered_by_drug: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for row in all_fc:
         if row["std_org_id"] not in scope_org_ids:
@@ -1190,11 +1617,6 @@ def get_surplus_matching(scope: str, as_of: str = SNAPSHOT_DATE) -> dict[str, An
                 txt = "头孢克肟对肺炎支原体无效，支原体肺炎严禁替代阿奇霉素；仅限细菌感染场景由医师评估选用。"
                 cautions.append(f"【抗菌谱红线】{txt}")
                 clinician_checks.append({"category": "抗菌谱红线", "level": "danger", "text": txt})
-            if cand_master.get("drug_type") == "3":
-                has_hard_redline = True
-                txt = "属医疗机构院内制剂，跨院医共体调剂前须核查省级药监部门调剂批件并限定适应人群。"
-                cautions.append(f"【院内制剂合规】{txt}")
-                clinician_checks.append({"category": "药监批件", "level": "danger", "text": txt})
             if cand_master.get("pediatric_tag") != target_master.get("pediatric_tag"):
                 txt = f"目标儿童用药标签为「{target_master['pediatric_tag']}」，备选为「{cand_master['pediatric_tag']}」，须核对适用年龄。"
                 cautions.append(f"【人群差异】{txt}")
@@ -1226,9 +1648,6 @@ def get_surplus_matching(scope: str, as_of: str = SNAPSHOT_DATE) -> dict[str, An
             if cand_id == "YP-1005" and target_id == "YP-1004":
                 action_level = "redline_caution"
                 action_label = "抗菌谱红线 · 限细菌感染评估"
-            elif cand_master.get("drug_type") == "3":
-                action_level = "redline_caution"
-                action_label = "院内制剂 · 需药监调剂批件"
             elif any(d["risk_level"] == "禁用" for d in ddi_alerts):
                 action_level = "clinical_backup"
                 action_label = "临床备选 · 严防重复用药 DDI"

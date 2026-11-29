@@ -51,10 +51,10 @@ CREATE TABLE IF NOT EXISTS drug_master (
     pkg_unit TEXT NOT NULL,
     convrat INTEGER NOT NULL DEFAULT 1,
     manufacturer TEXT NOT NULL,
-    drug_type TEXT NOT NULL,            -- 1西药 2中成药 3院内制剂
-    category_l1 TEXT NOT NULL,          -- 14类西药 / 11类中成药 / 院内制剂
+    drug_type TEXT NOT NULL,            -- 1西药 2中成药 3中草药（对齐云药房 v1.8）
+    category_l1 TEXT NOT NULL,          -- 14类西药 / 11类中成药
     category_l2 TEXT NOT NULL,
-    release_type TEXT NOT NULL,         -- 普通制剂 / 缓控释制剂 / 口服液体 / 吸入制剂 / 注射剂 / 院内制剂
+    release_type TEXT NOT NULL,         -- 普通制剂 / 缓控释制剂 / 口服液体 / 吸入制剂 / 注射剂
     storage_mode TEXT NOT NULL,         -- normal / cool / cold_chain / light_shield
     storage_note TEXT NOT NULL,
     pediatric_tag TEXT NOT NULL,        -- 适用 / 慎用 / 禁用 / 未明确

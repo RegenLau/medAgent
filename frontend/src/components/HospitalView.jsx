@@ -41,6 +41,7 @@ import { api } from "../api";
 import AdminLayout from "./AdminLayout";
 import AgentChatPane from "./AgentChatPane";
 import DrugCatalogPanel from "./DrugCatalogPanel";
+import InventoryForecastPanel from "./InventoryForecastPanel";
 import ApprovalCard from "./governance/ApprovalCard";
 import DecisionInbox from "./governance/DecisionInbox";
 
@@ -50,7 +51,7 @@ const NAV_TITLES = {
   chat: "药事智能体",
   shortages: "缺药待办与调剂审批",
   inventory: "库存监测与 14 天智能备药",
-  catalog: "37 字段说明书资料库",
+  catalog: "本院药品与说明书资料库",
 };
 
 const SURPLUS_STATE_META = {
@@ -148,13 +149,13 @@ export default function HospitalView({
   useEffect(() => {
     let active = true;
     api
-      .drugs()
+      .drugs("", "", orgId)
       .then((res) => active && setDrugCatalog(res?.items || []))
       .catch(() => {});
     return () => {
       active = false;
     };
-  }, []);
+  }, [orgId, refreshKey]);
 
   useEffect(() => {
     let active = true;
@@ -169,6 +170,7 @@ export default function HospitalView({
         setOverview(ov);
         setSurplusList(sp?.items || []);
         setOrgInventoryBase(baseInv?.items || []);
+        setInventory(baseInv);
         const list = sh.items || [];
         setShortages(list);
         if (list.length > 0) {
@@ -185,12 +187,6 @@ export default function HospitalView({
       .catch((e) => active && onToast?.(e.message, "error"));
     return () => { active = false; };
   }, [orgId, month, refreshKey]);
-
-  useEffect(() => {
-    let active = true;
-    api.inventory(orgId, invQuery, riskFilter).then((res) => active && setInventory(res)).catch((e) => active && onToast?.(e.message, "error"));
-    return () => { active = false; };
-  }, [orgId, invQuery, riskFilter, refreshKey]);
 
   useEffect(() => {
     if (!checkKey) return;
@@ -1569,113 +1565,36 @@ export default function HospitalView({
         </Flex>
       )}
 
-      {/* 视图 2：库存监测与 14 天智能备药 */}
+      {/* 视图 2：库存监测与 14 天智能备药（支持多情景推演、14天耗尽曲线与一键报缺/报余） */}
       {activeNav === "inventory" && (
-        <Space orientation="vertical" size={16} style={{ width: "100%" }}>
-          {invSum?.unconfirmed_count > 0 && (
-            <Alert type="warning" showIcon title={`${invSum.unconfirmed_count} 个品规的批次或效期数据待核，已暂缓备药测算。`} />
-          )}
-          {invChartConfig && (
-            <Card
-              size="small"
-              title="本院紧缺预警品规可撑天数（< 30 天，点击柱条打开 37 字段说明书）"
-              extra={<Tag variant="filled">融合 14 天处方趋势与未满足缺药修正</Tag>}
-            >
-              <Bar key={`inv-${isDark ? "dark" : "light"}`} {...invChartConfig} />
-            </Card>
-          )}
-
-          <Card
-            title="本院全量品规库存与 14 天建议备药清单"
-            extra={
-              <Flex wrap="wrap" gap={10} align="center">
-                <Input
-                  allowClear
-                  prefix={<SearchOutlined />}
-                  placeholder="搜药名、规格、分类或批准文号"
-                  value={invQuery}
-                  onChange={(e) => setInvQuery(e.target.value)}
-                  style={{ width: 240 }}
-                />
-                <Segmented
-                  value={riskFilter}
-                  onChange={(v) => setRiskFilter(String(v))}
-                  options={[
-                    { label: "全部", value: "" },
-                    { label: "断货高危", value: "high" },
-                    { label: "库存预警", value: "medium" },
-                    { label: "临期(<90天)", value: "near_expiry" },
-                  ]}
-                />
-                <Button type="primary" icon={<PlusOutlined />} onClick={() => openSurplusModal()}>
-                  新增余缺登记
-                </Button>
-              </Flex>
-            }
-            styles={{ body: { padding: 0 } }}
-          >
-            <Table
-              rowKey="id"
-              size="small"
-              columns={inventoryColumns}
-              dataSource={inventory?.items || []}
-              pagination={{ pageSize: 10, showTotal: (t) => `共 ${t} 条品规` }}
-              scroll={{ x: 960 }}
-              expandable={{
-                expandRowByClick: false,
-                columnWidth: 92,
-                expandIcon: ({ expanded, onExpand, record }) => (
-                  <Tooltip title="展开确定性测算公式拆解">
-                    <Button
-                      size="small"
-                      type={expanded ? "primary" : "default"}
-                      icon={<CalculatorOutlined />}
-                      onClick={(e) => onExpand(record, e)}
-                    >
-                      测算
-                    </Button>
-                  </Tooltip>
-                ),
-                expandedRowRender: (row) => (
-                  <div style={{ padding: "6px 12px" }}>
-                    <Flex align="center" justify="space-between" wrap="wrap" gap={8}>
-                      <Text strong>透明预测与备药计算拆解（确定性计算）：</Text>
-                      <Tag variant="filled">{row.confidence_note}</Tag>
-                    </Flex>
-                    <div
-                      style={{
-                        marginTop: 8,
-                        padding: "8px 10px",
-                        borderRadius: 8,
-                        background: token.colorBgContainer,
-                        border: `1px solid ${token.colorBorderSecondary}`,
-                        fontFamily: "monospace",
-                        fontSize: 12,
-                      }}
-                    >
-                      {row.formula_breakdown.formula_text}
-                    </div>
-                    <Flex wrap="wrap" gap="6px 20px" style={{ marginTop: 8, fontSize: 12, color: token.colorTextSecondary }}>
-                      <span>30天核定日均消耗：{row.formula_breakdown.base_daily_expend}/天</span>
-                      <span>
-                        近14天门急诊处方：{row.formula_breakdown.pres_recent_14d_qty}（前14天{" "}
-                        {row.formula_breakdown.pres_prev_14d_qty}，趋势系数 ×{row.formula_breakdown.trend_multiplier}）
-                      </span>
-                      <span>近14天未满足缺药修正：+{row.formula_breakdown.unmet_shortage_14d}</span>
-                      <span>
-                        提前期 {row.formula_breakdown.lead_time_days} 天 + 复核周期 {row.formula_breakdown.review_cycle_days} 天
-                      </span>
-                    </Flex>
-                  </div>
-                ),
-              }}
-            />
-          </Card>
-        </Space>
+        <InventoryForecastPanel
+          mode="hospital"
+          scope={orgId}
+          scopeLabel={currentOrg?.dept_name || "本院"}
+          month=""
+          scopedOrgs={currentOrg ? [currentOrg] : []}
+          refreshKey={refreshKey}
+          isDark={isDark}
+          onOpenMonograph={onOpenMonograph}
+          onOpenSurplusModal={openSurplusModal}
+          onOpenSurplusFromRow={openSurplusModalFromInventory}
+          onAskAgent={(prompt, skillIds = ["restock-dispatch", "shortage-substitution"]) => {
+            setActiveNav("chat");
+            onSubmitChat?.(prompt, skillIds, { startNewThread: true });
+          }}
+          onToast={onToast}
+        />
       )}
 
-      {/* 视图 3：37 字段说明书资料库 */}
-      {activeNav === "catalog" && <DrugCatalogPanel onOpenMonograph={onOpenMonograph} />}
+      {/* 视图 3：本院药品目录与 37 字段说明书资料库 */}
+      {activeNav === "catalog" && (
+        <DrugCatalogPanel
+          orgId={orgId}
+          orgName={currentOrg?.dept_name || ""}
+          refreshKey={refreshKey}
+          onOpenMonograph={onOpenMonograph}
+        />
+      )}
 
       <Modal
         open={surplusModalOpen}

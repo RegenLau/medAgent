@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Alert,
   Badge,
@@ -35,6 +35,7 @@ import {
   DashboardOutlined,
   DeleteOutlined,
   EditOutlined,
+  KeyOutlined,
   LockOutlined,
   LoginOutlined,
   PlusOutlined,
@@ -141,6 +142,10 @@ export default function AdminOpsView({
   const [runtimeSaving, setRuntimeSaving] = useState(false);
   const [testingConn, setTestingConn] = useState(false);
   const [connReport, setConnReport] = useState(null);
+  const [secretInput, setSecretInput] = useState("");
+  const [secretSaving, setSecretSaving] = useState(false);
+  const [secretClearing, setSecretClearing] = useState(false);
+  const secretInputRef = useRef(null);
 
   // 审计日志筛选
   const [auditCategory, setAuditCategory] = useState("");
@@ -496,6 +501,56 @@ export default function AdminOpsView({
     }
   };
 
+  const openSecretConfig = () => {
+    setActiveNav("skills");
+    setSkillsTab("runtime");
+    setTimeout(() => {
+      secretInputRef.current?.focus?.();
+    }, 60);
+  };
+
+  const handleSaveSecret = async () => {
+    const clean = secretInput.trim();
+    if (!clean) {
+      onToast?.("请输入要保存的模型 API Key。", "warning");
+      return;
+    }
+    setSecretSaving(true);
+    try {
+      const updated = await api.adminUpdateRuntimeSecret(clean);
+      setRuntime(updated);
+      setSecretInput("");
+      onToast?.("模型密钥已保存至本机隔离文件并立即生效（不入库、不会随 Git 提交）。", "success");
+      onDataChanged?.();
+      await loadAll();
+    } catch (e) {
+      onToast?.(e.message, "error");
+    } finally {
+      setSecretSaving(false);
+    }
+  };
+
+  const handleClearSecret = async () => {
+    setSecretClearing(true);
+    try {
+      const updated = await api.adminClearRuntimeSecret();
+      setRuntime(updated);
+      setSecretInput("");
+      onToast?.(
+        updated.key_configured
+          ? `已清除运营后台密钥，当前回退使用${updated.api_key_source_label}。`
+          : "已清除运营后台模型密钥。",
+        "success"
+      );
+      onDataChanged?.();
+      await loadAll();
+    } catch (e) {
+      onToast?.(e.message, "error");
+    } finally {
+      setSecretClearing(false);
+    }
+  };
+
   const handleTestConnectivity = async () => {
     setTestingConn(true);
     try {
@@ -563,7 +618,7 @@ export default function AdminOpsView({
         <div className="wb-header-tabs" role="tablist" aria-label="技能与模型页签">
           {[
             { key: "catalog", label: "药事技能管理" },
-            { key: "runtime", label: "模型与沙箱配置" },
+            { key: "runtime", label: "模型与密钥配置" },
           ].map((tab) => (
             <button
               key={tab.key}
@@ -777,7 +832,7 @@ export default function AdminOpsView({
                         setSkillsTab("runtime");
                       }}
                     >
-                      配置
+                      模型与密钥
                     </Button>
                   )
                 }
@@ -789,10 +844,34 @@ export default function AdminOpsView({
                   <Descriptions.Item label="算力部署模式">
                     {rt?.deployment_mode || "—"}
                   </Descriptions.Item>
-                  <Descriptions.Item label="API Key 状态">
-                    <Tag color={rt?.key_configured ? "success" : "warning"}>
-                      {rt?.key_configured ? `已配置（${rt.api_key_masked}）` : "未配置"}
-                    </Tag>
+                  <Descriptions.Item label="模型 API Key">
+                    <Flex align="center" justify="space-between" wrap="wrap" gap={6}>
+                      <Space size={6} wrap>
+                        <Tag color={rt?.key_configured ? "success" : "warning"} style={{ margin: 0 }}>
+                          {rt?.key_configured ? `已配置（${rt.api_key_masked}）` : "未配置"}
+                        </Tag>
+                        {rt?.api_key_source && rt.api_key_source !== "none" && (
+                          <Text type="secondary" style={{ fontSize: 12 }}>
+                            {rt.api_key_source === "admin_local"
+                              ? "运营后台本机"
+                              : rt.api_key_source === "env_var"
+                                ? "环境变量"
+                                : "本机 .env"}
+                          </Text>
+                        )}
+                      </Space>
+                      {canManageSkills && (
+                        <Button
+                          type="link"
+                          size="small"
+                          icon={<KeyOutlined />}
+                          style={{ padding: 0, height: "auto" }}
+                          onClick={openSecretConfig}
+                        >
+                          {rt?.key_configured ? "配置密钥" : "立即配置"}
+                        </Button>
+                      )}
+                    </Flex>
                   </Descriptions.Item>
                   <Descriptions.Item label="月报数字白名单">
                     <Tag color={rt?.number_whitelist_enabled ? "success" : "default"}>
@@ -1267,111 +1346,195 @@ export default function AdminOpsView({
       {activeNav === "skills" && skillsTab === "runtime" && (
         <Row gutter={[16, 16]}>
           <Col xs={24} lg={14}>
-            <Card
-              size="small"
-              title="模型推理端点与沙箱参数"
-              extra={
-                <Space size={6}>
-                  {(rt?.presets || []).map((preset) => (
-                    <Button
-                      key={preset.id}
-                      size="small"
-                      onClick={() =>
-                        runtimeForm.setFieldsValue({
-                          base_url: preset.base_url,
-                          model: preset.model,
-                        })
+            <Flex vertical gap={16}>
+              <Card
+                size="small"
+                title={
+                  <Space size={6}>
+                    <KeyOutlined />
+                    <span>模型密钥配置</span>
+                  </Space>
+                }
+                extra={
+                  <Tag color={rt?.key_configured ? "success" : "warning"} style={{ margin: 0 }}>
+                    {rt?.key_configured ? `已配置 · ${rt.api_key_masked}` : "未配置"}
+                  </Tag>
+                }
+              >
+                <Flex vertical gap={12}>
+                  <Flex justify="space-between" align="center" wrap="wrap" gap={8}>
+                    <Text type="secondary" style={{ fontSize: 12.5 }}>
+                      当前来源：<Text strong style={{ fontSize: 12.5 }}>{rt?.api_key_source_label || "未配置"}</Text>
+                    </Text>
+                    {rt?.has_local_secret && rt?.local_secret_updated_at && (
+                      <Text type="secondary" style={{ fontSize: 12 }}>
+                        最近保存：{rt.local_secret_updated_by || "运营管理员"} · {formatTime(rt.local_secret_updated_at)}
+                      </Text>
+                    )}
+                  </Flex>
+
+                  <Flex gap={8} wrap="wrap">
+                    <Input.Password
+                      ref={secretInputRef}
+                      value={secretInput}
+                      onChange={(e) => setSecretInput(e.target.value)}
+                      onPressEnter={handleSaveSecret}
+                      autoComplete="new-password"
+                      allowClear
+                      aria-label="模型 API Key"
+                      placeholder={
+                        rt?.key_configured
+                          ? "输入新的模型 API Key 以覆盖当前配置（不回显旧密钥）"
+                          : "粘贴 DeepSeek 或省内兼容推理服务的 API Key"
                       }
+                      style={{ flex: "1 1 280px" }}
+                    />
+                    <Button
+                      type="primary"
+                      icon={<KeyOutlined />}
+                      loading={secretSaving}
+                      disabled={!secretInput.trim()}
+                      onClick={handleSaveSecret}
                     >
-                      {preset.id === "deepseek-cloud" ? "DeepSeek 云端" : "省内本地算力示例"}
+                      保存密钥
                     </Button>
-                  ))}
-                </Space>
-              }
-            >
-              <Form form={runtimeForm} layout="vertical" size="middle">
-                <Form.Item
-                  label="推理端点 Base URL"
-                  name="base_url"
-                  rules={[{ required: true, message: "请输入推理端点 URL" }]}
-                >
-                  <Input placeholder="https://api.deepseek.com/anthropic" />
-                </Form.Item>
-                <Row gutter={12}>
-                  <Col xs={24} sm={14}>
-                    <Form.Item
-                      label="模型名称"
-                      name="model"
-                      rules={[{ required: true, message: "请输入模型标识" }]}
-                    >
-                      <Input placeholder="deepseek-flash" />
-                    </Form.Item>
-                  </Col>
-                  <Col xs={24} sm={10}>
-                    <Form.Item
-                      label="单次调用超时（秒）"
-                      name="request_timeout_seconds"
-                      rules={[{ required: true }]}
-                    >
-                      <InputNumber min={15} max={300} style={{ width: "100%" }} />
-                    </Form.Item>
-                  </Col>
-                </Row>
-                <Form.Item
-                  label="月度报告数字白名单防幻觉核验"
-                  name="number_whitelist_enabled"
-                  valuePropName="checked"
-                >
-                  <Switch checkedChildren="开启" unCheckedChildren="关闭" />
-                </Form.Item>
+                    {rt?.has_local_secret && (
+                      <Popconfirm
+                        title="确认清除运营后台保存的模型密钥？"
+                        description={
+                          rt?.has_env_fallback
+                            ? `清除后将删除后台密钥，并回退使用${rt.env_fallback_source_label}。`
+                            : "清除后智能体问数与动态月报将暂停，直到重新配置密钥。"
+                        }
+                        okText="确认清除"
+                        cancelText="取消"
+                        onConfirm={handleClearSecret}
+                      >
+                        <Button danger loading={secretClearing}>
+                          清除后台密钥
+                        </Button>
+                      </Popconfirm>
+                    )}
+                  </Flex>
 
-                <Space size={10}>
-                  <Button type="primary" loading={runtimeSaving} onClick={handleSaveRuntime}>
-                    保存并生效
-                  </Button>
-                  <Button icon={<ApiOutlined />} loading={testingConn} onClick={handleTestConnectivity}>
-                    执行连通性自检
-                  </Button>
-                </Space>
-              </Form>
+                  <Text type="secondary" style={{ fontSize: 12 }}>
+                    <LockOutlined style={{ marginRight: 5, color: token.colorSuccess }} />
+                    仅写入本机 <code>.local/llm_secrets.json</code>（权限 0600），不落数据库；已加入 <code>.gitignore</code> 与 Git 提交/推送防泄露检查，不会推送到远程仓库。
+                  </Text>
+                </Flex>
+              </Card>
 
-              {connReport && (
-                <div style={{ marginTop: 16 }}>
-                  <Alert
-                    type={connReport.ok ? "success" : "warning"}
-                    showIcon
-                    title={`自检时间：${formatTime(connReport.checked_at)}`}
-                    description={
-                      <Flex vertical gap={6} style={{ marginTop: 6 }}>
-                        {connReport.checks.map((c) => (
-                          <Flex key={c.item} align="center" gap={8}>
-                            {c.ok ? (
-                              <CheckCircleOutlined style={{ color: token.colorSuccess }} />
-                            ) : (
-                              <CloseCircleOutlined style={{ color: token.colorWarning }} />
-                            )}
-                            <Text strong style={{ fontSize: 12.5 }}>{c.item}：</Text>
-                            <Text style={{ fontSize: 12.5 }}>{c.detail}</Text>
-                          </Flex>
-                        ))}
-                      </Flex>
-                    }
-                  />
-                </div>
-              )}
-            </Card>
+              <Card
+                size="small"
+                title="模型推理端点与沙箱参数"
+                extra={
+                  <Space size={6}>
+                    {(rt?.presets || []).map((preset) => (
+                      <Button
+                        key={preset.id}
+                        size="small"
+                        onClick={() =>
+                          runtimeForm.setFieldsValue({
+                            base_url: preset.base_url,
+                            model: preset.model,
+                          })
+                        }
+                      >
+                        {preset.id === "deepseek-cloud" ? "DeepSeek 云端" : "省内本地算力示例"}
+                      </Button>
+                    ))}
+                  </Space>
+                }
+              >
+                <Form form={runtimeForm} layout="vertical" size="middle">
+                  <Form.Item
+                    label="推理端点 Base URL"
+                    name="base_url"
+                    rules={[{ required: true, message: "请输入推理端点 URL" }]}
+                  >
+                    <Input placeholder="https://api.deepseek.com/anthropic" />
+                  </Form.Item>
+                  <Row gutter={12}>
+                    <Col xs={24} sm={14}>
+                      <Form.Item
+                        label="模型名称"
+                        name="model"
+                        rules={[{ required: true, message: "请输入模型标识" }]}
+                      >
+                        <Input placeholder="deepseek-flash" />
+                      </Form.Item>
+                    </Col>
+                    <Col xs={24} sm={10}>
+                      <Form.Item
+                        label="单次调用超时（秒）"
+                        name="request_timeout_seconds"
+                        rules={[{ required: true }]}
+                      >
+                        <InputNumber min={15} max={300} style={{ width: "100%" }} />
+                      </Form.Item>
+                    </Col>
+                  </Row>
+                  <Form.Item
+                    label="月度报告数字白名单防幻觉核验"
+                    name="number_whitelist_enabled"
+                    valuePropName="checked"
+                  >
+                    <Switch checkedChildren="开启" unCheckedChildren="关闭" />
+                  </Form.Item>
+
+                  <Space size={10}>
+                    <Button type="primary" loading={runtimeSaving} onClick={handleSaveRuntime}>
+                      保存并生效
+                    </Button>
+                    <Button icon={<ApiOutlined />} loading={testingConn} onClick={handleTestConnectivity}>
+                      执行连通性自检
+                    </Button>
+                  </Space>
+                </Form>
+
+                {connReport && (
+                  <div style={{ marginTop: 16 }}>
+                    <Alert
+                      type={connReport.ok ? "success" : "warning"}
+                      showIcon
+                      title={`自检时间：${formatTime(connReport.checked_at)}`}
+                      description={
+                        <Flex vertical gap={6} style={{ marginTop: 6 }}>
+                          {connReport.checks.map((c) => (
+                            <Flex key={c.item} align="center" gap={8}>
+                              {c.ok ? (
+                                <CheckCircleOutlined style={{ color: token.colorSuccess }} />
+                              ) : (
+                                <CloseCircleOutlined style={{ color: token.colorWarning }} />
+                              )}
+                              <Text strong style={{ fontSize: 12.5 }}>{c.item}：</Text>
+                              <Text style={{ fontSize: 12.5 }}>{c.detail}</Text>
+                            </Flex>
+                          ))}
+                        </Flex>
+                      }
+                    />
+                  </div>
+                )}
+              </Card>
+            </Flex>
           </Col>
 
           <Col xs={24} lg={10}>
             <Card size="small" title="安全合规基线">
               <Descriptions column={1} size="small" bordered>
                 <Descriptions.Item label="API Key 凭据">
-                  <Space size={6}>
+                  <Space size={6} wrap>
                     <Tag color={rt?.key_configured ? "success" : "warning"}>
                       {rt?.key_configured ? rt.api_key_masked : "未配置"}
                     </Tag>
-                    <Text type="secondary" style={{ fontSize: 12 }}>仅读本机 .env，不落库</Text>
+                    <Text type="secondary" style={{ fontSize: 12 }}>
+                      {rt?.api_key_source_label || "未配置"}
+                    </Text>
                   </Space>
+                </Descriptions.Item>
+                <Descriptions.Item label="密钥防提交保护">
+                  <Tag icon={<LockOutlined />} color="success">不入库 · 已忽略提交</Tag>
                 </Descriptions.Item>
                 <Descriptions.Item label="环境默认端点">
                   <code style={{ fontSize: 12 }}>{rt?.env_base_url || "—"}</code>

@@ -221,6 +221,11 @@ class AdminRuntimeUpdate(BaseModel):
     number_whitelist_enabled: bool = True
 
 
+class AdminRuntimeSecretUpdate(BaseModel):
+    # 由业务层校验长度与字符，避免 Pydantic 422 错误响应回显原始密钥
+    api_key: str = ""
+
+
 class PatientShortageCreate(BaseModel):
     std_org_id: str
     std_drug_id: str
@@ -323,6 +328,8 @@ def bootstrap(actor_ctx: dict[str, Any] = Depends(current_actor_ctx)):
         "llm": {
             "key_configured": llm["key_configured"],
             "api_key_masked": llm["api_key_masked"],
+            "api_key_source": llm["api_key_source"],
+            "api_key_source_label": llm["api_key_source_label"],
             "model": llm["model"],
             "base_url": llm["base_url"],
             "deployment_mode": llm["deployment_mode"],
@@ -407,8 +414,26 @@ def reset_demo(actor_ctx: dict[str, Any] = Depends(current_actor_ctx)):
 
 
 @app.get("/api/drugs")
-def search_drugs(query: str = "", category: str = "", drug_type: str = ""):
-    return {"items": analytics.list_drugs(query=query, category=category, drug_type=drug_type)}
+def search_drugs(
+    query: str = "",
+    category: str = "",
+    drug_type: str = "",
+    org_id: str = "",
+    actor: str = Depends(current_actor),
+):
+    scoped_org = ""
+    if org_id.strip():
+        scoped_org = staff_scope(actor, org_id.strip())
+        if not any(o["std_org_id"] == scoped_org for o in analytics.list_orgs()):
+            raise HTTPException(422, "所选机构无效。")
+    return {
+        "items": analytics.list_drugs(
+            query=query,
+            category=category,
+            drug_type=drug_type,
+            org_id=scoped_org,
+        )
+    }
 
 
 @app.get("/api/monographs/{std_drug_id}")
@@ -688,15 +713,25 @@ def overview(
 @app.get("/api/inventory")
 def inventory_forecast(
     scope: str | None = None,
+    month: str = "",
     query: str = "",
     risk_filter: str = "",
     category: str = "",
+    scenario: str = "baseline",
+    surge_pct: int | None = None,
     actor: str = Depends(current_actor),
 ):
     target_scope = staff_scope(actor, scope)
     try:
+        as_of = analytics.month_bounds(month)[1] if month.strip() else analytics.SNAPSHOT_DATE
         return analytics.get_inventory_and_forecast(
-            target_scope, query=query, risk_filter=risk_filter, category=category
+            target_scope,
+            query=query,
+            risk_filter=risk_filter,
+            category=category,
+            as_of=as_of,
+            scenario=scenario,
+            surge_pct=surge_pct,
         )
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from None
@@ -870,7 +905,10 @@ def create_monthly_report(
         )
         raise HTTPException(403, "技能「月度供需报告」已在运营后台停用或未向当前端开放。")
     if not ops_service.get_effective_llm_settings()["key_configured"]:
-        raise HTTPException(409, "请先在项目根目录 .env 填写 DEEPSEEK_API_KEY 后再生成月报。")
+        raise HTTPException(
+            409,
+            "请先在运营后台「技能与模型 → 模型与密钥配置」配置模型密钥，或在项目根目录 .env 填写 DEEPSEEK_API_KEY 后再生成月报。",
+        )
     template = "provincial_monthly" if target_scope == PROVINCE_SCOPE else body.template_type
     with DEMO_LOCK:
         job_id, is_new = report_service.create_monthly_job(target_scope, body.month, template)
@@ -1201,6 +1239,24 @@ def admin_update_runtime(body: AdminRuntimeUpdate, actor_ctx: dict[str, Any] = D
         )
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from None
+
+
+@app.put("/api/admin/runtime/secret")
+def admin_update_runtime_secret(
+    body: AdminRuntimeSecretUpdate,
+    actor_ctx: dict[str, Any] = Depends(current_actor_ctx),
+):
+    require_permission(actor_ctx, "manage_skills", category="runtime", action="配置模型密钥", target="llm_secrets")
+    try:
+        return ops_service.update_runtime_secret(api_key=body.api_key, actor_ctx=actor_ctx)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
+
+
+@app.delete("/api/admin/runtime/secret")
+def admin_clear_runtime_secret(actor_ctx: dict[str, Any] = Depends(current_actor_ctx)):
+    require_permission(actor_ctx, "manage_skills", category="runtime", action="清除运营后台模型密钥", target="llm_secrets")
+    return ops_service.clear_runtime_secret(actor_ctx=actor_ctx)
 
 
 @app.post("/api/admin/runtime/test")
