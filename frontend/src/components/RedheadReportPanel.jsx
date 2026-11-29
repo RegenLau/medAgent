@@ -378,6 +378,7 @@ export default function RedheadReportPanel({ scope, month, templateType, overvie
                   size="small"
                   icon="word"
                   name={s.filename}
+                  description={s.snapshot_id && `数据快照 ${s.snapshot_id}`}
                   byte={Math.round((s.size_kb || 0) * 1024)}
                   style={{ cursor: "pointer" }}
                   onClick={() => {

@@ -322,6 +322,7 @@ def render_redhead_docx(
     draft: dict[str, Any],
     *,
     template_type: str = "provincial_monthly",
+    snapshot_id: str = "",
 ) -> Path:
     """药事智能体 DSH 专属出稿工具：将已校验事实快照与智能体分析正文渲染为红头 Word 清稿。"""
     out = Path(output_path)
@@ -372,6 +373,10 @@ def render_redhead_docx(
             use_redhead=use_redhead,
         )
 
+    if snapshot_id:
+        doc.core_properties.identifier = snapshot_id
+        run = doc.sections[0].footer.paragraphs[0].add_run(f"　数据快照 {snapshot_id}")
+        _set_run_font(run, FONT_BODY, 9, color=MUTED_RGB)
     doc.core_properties.title = doc_title
     doc.core_properties.author = "药事智能体（AI数智人药师知识底座）"
     doc.save(str(out))

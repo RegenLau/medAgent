@@ -13,7 +13,8 @@ DATA_DIR = Path(os.environ.get("PHARMACY_DATA_DIR", ROOT / ".local")).resolve()
 DB_PATH = DATA_DIR / "pharmacy_dsh.sqlite3"
 REPORTS_DIR = DATA_DIR / "reports"
 LLM_SECRETS_PATH = DATA_DIR / "llm_secrets.json"
-SAMPLES_DIR = Path(os.environ.get("PHARMACY_SAMPLES_DIR", ROOT / "样例")).resolve()
+PACKAGED_SAMPLES_DIR = ROOT / "样例"
+SAMPLES_DIR = Path(os.environ.get("PHARMACY_SAMPLES_DIR", DATA_DIR / "samples")).resolve()
 SKILLS_DIR = ROOT / ".dsh" / "skills"
 STATIC_DIR = ROOT / "backend" / "static"
 

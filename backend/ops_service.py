@@ -6,7 +6,9 @@ import json
 import re
 import socket
 import time
+from contextlib import nullcontext
 from datetime import datetime
+from sqlite3 import Connection
 from typing import Any
 from urllib.parse import urlsplit
 from uuid import uuid4
@@ -699,11 +701,12 @@ def record_audit_log(
     target: str,
     result: str = "success",
     detail: dict[str, Any] | None = None,
+    connection: Connection | None = None,
 ) -> dict[str, Any]:
     log_id = f"AUD-{uuid4().hex[:10].upper()}"
     created_at = _now_iso()
     detail_payload = detail or {}
-    with get_conn() as conn:
+    with (nullcontext(connection) if connection is not None else get_conn()) as conn:
         conn.execute(
             """
             INSERT INTO ops_audit_logs(

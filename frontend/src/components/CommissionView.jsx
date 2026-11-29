@@ -90,7 +90,9 @@ export default function CommissionView({
   onRevealDone,
 }) {
   // 默认打开 WorkBuddy 客户端对话首页，左侧清晰提供全部业务模块入口
-  const [activeNav, setActiveNav] = useState("chat");
+  const [requestedNav, setActiveNav] = useState("chat");
+  const canView = Boolean(boot?.actor?.permissions?.includes("view_overview"));
+  const activeNav = canView ? requestedNav : "chat";
   const [cockpitOpen, setCockpitOpen] = useState(() => {
     try {
       return new URLSearchParams(window.location.search).get("view") === "cockpit";
@@ -118,6 +120,7 @@ export default function CommissionView({
 
   useEffect(() => {
     let active = true;
+    if (!canView) return;
     Promise.all([
       api.overview(scope, month),
       api.matching(scope, month),
@@ -133,7 +136,7 @@ export default function CommissionView({
       })
       .catch((e) => active && onToast?.(e.message, "error"));
     return () => { active = false; };
-  }, [scope, month, refreshKey]);
+  }, [scope, month, refreshKey, canView]);
 
   const scopedOrgs = useMemo(() => {
     if (scope === "hubei") return orgs;
@@ -196,12 +199,24 @@ export default function CommissionView({
   };
   const openForecastTab = openInventoryNav;
 
-  const openTransferTab = (view = "priority", subFilter = "all", queryText = "") => {
+  const openTransferTab = (view = "priority", subFilter = "all", queryText = "", focus = null) => {
     closeCockpit();
-    setTransferInit((prev) => ({ view, subFilter, query: queryText, key: prev.key + 1 }));
+    setTransferInit((prev) => ({ view, subFilter, query: queryText, focus, key: prev.key + 1 }));
     setActiveNav("overview");
     setOverviewTab("transfer");
   };
+
+  const transferFocus = transferInit.focus?.scope === scope && transferInit.focus.month === month ? transferInit.focus : null;
+  const [focusedResult, setFocusedResult] = useState(null);
+  useEffect(() => {
+    if (!canView || !transferFocus) return;
+    let active = true;
+    api.matching(transferFocus.orgId, month, transferFocus)
+      .then(data => active && setFocusedResult({ focus: transferFocus, data }))
+      .catch(err => active && setFocusedResult({ focus: transferFocus, error: err.message }));
+    return () => { active = false; };
+  }, [transferFocus, month, canView, refreshKey]);
+  const transferData = transferFocus ? (focusedResult?.focus === transferFocus ? focusedResult.data : null) : matching;
 
   const handleAskAgentFromTransfer = (prompt, skillIds = ["restock-dispatch", "shortage-substitution"]) => {
     closeCockpit();
@@ -772,6 +787,10 @@ export default function CommissionView({
 
   const surplusColumns = [
     {
+      title: "本院可用库存", dataIndex: "current_stock", width: 108,
+      render: (qty, row) => qty == null ? "缺少库存快照" : `${qty} ${row.pkg_unit}`,
+    },
+    {
       title: "单号 / 时间",
       key: "apply",
       width: 136,
@@ -968,7 +987,7 @@ export default function CommissionView({
     </div>
   );
 
-  if (cockpitOpen) {
+  if (canView && cockpitOpen) {
     return (
       <CockpitView
         orgs={orgs}
@@ -998,7 +1017,7 @@ export default function CommissionView({
       actorLabel={scope === "hubei" ? "省卫健委药政处" : currentScopeLabel}
       orgs={orgs}
       activeScopeKey={scope}
-      navItems={navItems}
+      navItems={canView ? navItems : []}
       activeNav={activeNav}
       onSelectNav={handleSelectNav}
       onNewChatTask={() => {
@@ -1006,7 +1025,7 @@ export default function CommissionView({
         setActiveNav("chat");
       }}
       isNewChatActive={isNewChatActive}
-      threads={threads}
+      threads={canView ? threads : []}
       activeThreadId={activeThreadId}
       onSelectThread={(id) => {
         onSelectThread?.(id);
@@ -1029,7 +1048,7 @@ export default function CommissionView({
       scrollResetKey={overviewTab}
       pageTitle={
         isChatView
-          ? activeThread?.title || "药事智能体"
+          ? (canView && activeThread?.title) || "药事智能体"
           : activeNav === "overview"
             ? overviewTopbarTitle
             : `${currentScopeLabel} · ${NAV_TITLES[activeNav] || ""}`
@@ -1057,7 +1076,8 @@ export default function CommissionView({
       }
     >
       {/* 视图 0：WorkBuddy 对话任务视图（空态居中 / 对话态 Bubble.List 在上 + Sender 吸底） */}
-      {isChatView && (
+      {boot?.actor && !canView && <Empty description="当前角色没有查看供需全景与库存的权限" />}
+      {isChatView && canView && (
         <AgentChatPane
           thread={activeThread}
           running={runningChat}
@@ -1447,9 +1467,18 @@ export default function CommissionView({
       )}
 
       {/* 视图 1C：跨院调剂（顶部 Tab「跨院调剂」，集成 AI 数智人药师把关与双端用药交代） */}
-      {activeNav === "overview" && overviewTab === "transfer" && matching && (
+      {activeNav === "overview" && overviewTab === "transfer" && !transferData && (
+        <Card loading={!transferFocus || focusedResult?.focus !== transferFocus}>
+          {focusedResult?.error && <Empty description={focusedResult.error}>
+            <Button onClick={() => openTransferTab(transferInit.view, transferInit.subFilter, transferInit.query, { ...transferFocus })}>重试</Button>
+          </Empty>}
+        </Card>
+      )}
+      {activeNav === "overview" && overviewTab === "transfer" && transferData && (
         <TransferDispatchPanel
-          matching={matching}
+          matching={transferData}
+          focus={transferFocus}
+          onClearFocus={() => openTransferTab("all")}
           scopeLabel={currentScopeLabel}
           month={month}
           initialView={transferInit.view}
@@ -1476,7 +1505,7 @@ export default function CommissionView({
           initialPillFilter={forecastInit.filter}
           filterSyncKey={forecastInit.key}
           onOpenMonograph={onOpenMonograph}
-          onJumpTransfer={(drugName) => openTransferTab("all", "all", drugName)}
+          onJumpTransfer={(focus) => openTransferTab("all", "all", "", { ...focus, scope, month })}
           onAskAgent={handleAskAgentFromTransfer}
           onToast={onToast}
         />

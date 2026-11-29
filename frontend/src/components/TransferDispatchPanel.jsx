@@ -88,6 +88,7 @@ export default function TransferDispatchPanel({
   matching,
   scopeLabel,
   month,
+  focus, onClearFocus,
   initialView = "priority",
   initialSubFilter = "all",
   initialQuery = "",
@@ -115,6 +116,8 @@ export default function TransferDispatchPanel({
   const specAlts = matching?.spec_alternatives || [];
   const therapeuticBackups = matching?.therapeutic_backups || [];
   const activeDispatches = matching?.active_dispatches || [];
+  const [showAllDispatches, setShowAllDispatches] = useState(false);
+  const dispatchRows = showAllDispatches ? matching?.dispatch_ledger || [] : activeDispatches;
   const summary = matching?.summary || {
     total_matches: matches.length,
     priority_count: matches.filter((m) => m.is_priority).length,
@@ -178,12 +181,12 @@ export default function TransferDispatchPanel({
   }, [therapeuticBackups, qLower]);
 
   const filteredDispatches = useMemo(() => {
-    if (!qLower) return activeDispatches;
-    return activeDispatches.filter((d) => {
+    if (!qLower) return dispatchRows;
+    return dispatchRows.filter((d) => {
       const hay = `${d.common_name} ${d.spec} ${d.donor_name} ${d.receiver_name}`.toLowerCase();
       return hay.includes(qLower);
     });
-  }, [activeDispatches, qLower]);
+  }, [dispatchRows, qLower]);
 
   const copyText = async (text, successMsg) => {
     try {
@@ -249,10 +252,10 @@ export default function TransferDispatchPanel({
       key: "st",
       width: 118,
       render: (_, r) => {
-        const inTransit = r.state === "2" && (r.response_state === "0" || r.response_state === "1");
+        const inTransit = r.in_transit_quantity > 0;
         return (
           <Tag variant="filled" color={inTransit ? "processing" : r.response_state === "2" ? "success" : "default"} style={{ marginInlineEnd: 0 }}>
-            {inTransit ? "已核准在途" : r.response_state === "2" ? "已入库办结" : "待调出院响应"}
+            {inTransit ? `在途 ${r.in_transit_quantity} ${r.pkg_unit}` : r.response_state === "2" ? "已入库办结" : r.state === "1" ? "待核准" : "待调出院响应"}
           </Tag>
         );
       },
@@ -291,7 +294,7 @@ export default function TransferDispatchPanel({
 
   if (!matching) return null;
 
-  if (!summary.snapshot_available && matches.length === 0 && altTotalCount === 0 && activeDispatches.length === 0) {
+  if (!summary.snapshot_available && matches.length === 0 && altTotalCount === 0 && !matching.dispatch_ledger?.length) {
     return (
       <Card>
         <Empty
@@ -400,6 +403,13 @@ export default function TransferDispatchPanel({
         </Col>
       </Row>
 
+      {focus && (
+        <Flex align="center" gap={8} wrap="wrap">
+          <Text strong>{focus.orgName} · {focus.drugName}（{focus.drugId}）</Text>
+          <Text>{matching.scenario.label}{focus.surgePct ? ` +${focus.surgePct}%` : ""}</Text>
+          <Button size="small" onClick={onClearFocus}>返回全部基线建议</Button>
+        </Flex>
+      )}
       {/* 工具栏：视图切换 + 搜索 + 一键智能体编制预案 */}
       <Flex align="center" justify="space-between" wrap="wrap" gap={10}>
         <div className="wb-filter-pills" role="tablist" aria-label="跨院调剂视图切换">
@@ -552,6 +562,7 @@ export default function TransferDispatchPanel({
                         <div style={{ fontSize: 18, fontWeight: 700, lineHeight: 1.2 }}>
                           {m.suggested_transfer_qty} {m.pkg_unit}
                         </div>
+                        <Text type="secondary" style={{ fontSize: 11 }}>净采购 {m.net_procure_qty} {m.pkg_unit}</Text>
                         {m.expiry_digestion_capped && (
                           <Tag color="warning" style={{ marginTop: 3, marginInlineEnd: 0, fontSize: 11 }}>
                             已按效期限额
@@ -911,6 +922,9 @@ export default function TransferDispatchPanel({
       {view === "dispatches" && (
         <Card
           title="医共体调拨单在途与履约跟踪（云药房 2.5 台账）"
+          extra={<Button size="small" onClick={() => setShowAllDispatches(!showAllDispatches)}>
+            {showAllDispatches ? "只看在途" : "查看全部履约"}
+          </Button>}
           styles={{ body: { padding: 0 } }}
         >
           {filteredDispatches.length === 0 ? (
@@ -999,6 +1013,7 @@ export default function TransferDispatchPanel({
                       <div style={{ fontSize: 12.5, color: token.colorTextSecondary, marginTop: 4 }}>
                         {data.donor_org}（余 {data.donor_surplus}）→ {data.receiver_org}（现 {data.receiver_stock}）· 建议调拨{" "}
                         <Text strong>{data.suggested_transfer_qty} {data.pkg_unit}</Text>
+                        {" · 净采购 "}{data.net_procure_qty} {data.pkg_unit}
                       </div>
                       <div style={{ fontSize: 12, color: token.colorTextTertiary, marginTop: 2 }}>
                         批号 {data.donor_batch_no} · 效期至 {data.donor_expire_date}（剩 {data.donor_expiry_days} 天）

@@ -358,28 +358,21 @@ def seed_all(*, force_reset: bool = False) -> dict[str, int]:
     """初始化或一键复位全部三源仿真数据。"""
     init_schema()
     with get_conn() as conn:
-        exists = conn.execute("SELECT 1 FROM orgs LIMIT 1").fetchone()
-        if exists and not force_reset:
+        conn.execute("BEGIN IMMEDIATE")
+        existing_orgs = {r[0] for r in conn.execute("SELECT std_org_id FROM orgs")}
+        upgrading = bool(existing_orgs) and not force_reset
+        new_orgs = [o for o in ORGS_SEED if not upgrading or o["std_org_id"] not in existing_orgs]
+        new_org_ids = {o["std_org_id"] for o in new_orgs}
+        if upgrading:
             for drug_id, img_url in DRUG_IMAGE_URLS.items():
                 if img_url:
                     conn.execute(
                         "UPDATE drug_master SET image_url = ? WHERE std_drug_id = ? AND COALESCE(image_url, '') = ''",
                         (img_url, drug_id),
                     )
-            if conn.execute("SELECT 1 FROM drug_master WHERE std_drug_id = 'YP-1020' LIMIT 1").fetchone():
-                for tbl in (
-                    "outp_pres_detail_clean",
-                    "ygt_dispatch_apply",
-                    "ygt_surplus_detail",
-                    "patient_shortage_requests",
-                    "his_hos_drug_inventory",
-                    "ygt_drug_directory",
-                    "drug_monographs",
-                    "drug_master",
-                ):
-                    conn.execute(f"DELETE FROM {tbl} WHERE std_drug_id = 'YP-1020'")
-            seed_ops_data(conn, force_reset=False)
-            return _row_counts(conn)
+            if not new_orgs:
+                seed_ops_data(conn, force_reset=False)
+                return _row_counts(conn)
 
         if force_reset:
             for tbl in (
@@ -400,7 +393,7 @@ def seed_all(*, force_reset: bool = False) -> dict[str, int]:
                 conn.execute(f"DELETE FROM {tbl}")
 
         # 1. 机构映射与云药房 2.1
-        for org in ORGS_SEED:
+        for org in new_orgs:
             conn.execute(
                 """
                 INSERT INTO orgs(
@@ -437,7 +430,7 @@ def seed_all(*, force_reset: bool = False) -> dict[str, int]:
         )
         mono_sql = (
             f"INSERT INTO drug_monographs({','.join(f'\"{c}\"' for c in mono_cols)}) "
-            f"VALUES ({','.join('?' for _ in mono_cols)})"
+            f"VALUES ({','.join('?' for _ in mono_cols)}) ON CONFLICT(std_drug_id) DO NOTHING"
         )
         for entry in DRUG_CATALOG:
             m = entry["master"]
@@ -452,6 +445,7 @@ def seed_all(*, force_reset: bool = False) -> dict[str, int]:
                     storage_mode, storage_note, pediatric_tag, pregnancy_tag, elderly_tag,
                     substitution_group, purchase_price, retail_price, amend_date, image_url
                 ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                ON CONFLICT(std_drug_id) DO NOTHING
                 """,
                 (
                     m["std_drug_id"],
@@ -500,7 +494,7 @@ def seed_all(*, force_reset: bool = False) -> dict[str, int]:
                 INSERT INTO drug_interactions(
                     id, drug_a_common, drug_b_common, risk_level,
                     detail, monograph_basis, source_hospital
-                ) VALUES (?,?,?,?,?,?,?)
+                ) VALUES (?,?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING
                 """,
                 (
                     ddi["id"],
@@ -517,6 +511,8 @@ def seed_all(*, force_reset: bool = False) -> dict[str, int]:
         org_by_id = {o["std_org_id"]: o for o in ORGS_SEED}
         snap_dt = date.fromisoformat(SNAPSHOT_DATE)
         for org_id, plan in INVENTORY_PLAN.items():
+            if org_id not in new_org_ids:
+                continue
             org = org_by_id[org_id]
             distributor = "国药控股湖北有限公司" if org_id.startswith("hf") else "九州通医药集团股份有限公司"
             for drug_id, (qty, threshold, expend30, exp_str, lead_days) in plan.items():
@@ -584,6 +580,8 @@ def seed_all(*, force_reset: bool = False) -> dict[str, int]:
         # 5. 患者缺药登记、云药房 2.4 余缺登记、2.5 余缺调度申请
         for row in SURPLUS_SEED:
             sid, app_no, org_id, drug_id, doc_t, st, batch, exp, rq, dbz, ydb, kdb, cp, ph, at = row
+            if org_id not in new_org_ids:
+                continue
             org = org_by_id[org_id]
             m = master_by_id[drug_id]
             conn.execute(
@@ -618,6 +616,8 @@ def seed_all(*, force_reset: bool = False) -> dict[str, int]:
             )
 
         for row in DISPATCH_SEED:
+            if row[3] not in new_org_ids and row[4] not in new_org_ids:
+                continue
             conn.execute(
                 """
                 INSERT INTO ygt_dispatch_apply(
@@ -631,6 +631,8 @@ def seed_all(*, force_reset: bool = False) -> dict[str, int]:
             )
 
         for row in PATIENT_SHORTAGES_SEED:
+            if row[2] not in new_org_ids:
+                continue
             conn.execute(
                 """
                 INSERT INTO patient_shortage_requests(
@@ -665,7 +667,10 @@ def seed_all(*, force_reset: bool = False) -> dict[str, int]:
 
         pres_rows: list[tuple] = []
         audit_rows: list[tuple] = []
-        seq = 1
+        # 旧库的处方条数可能随版本不同。新机构的流水号从已有最大值之后开始。
+        seq = conn.execute(
+            "SELECT COALESCE(MAX(CAST(substr(id, 7) AS INTEGER)), 0) + 1 FROM outp_pres_detail_clean WHERE id LIKE 'PITEM-%'"
+        ).fetchone()[0]
         dirty_code_targets = {
             ("hf_rm", "YP-1009", "2026-11-12"),
             ("tc_js", "YP-1018", "2026-11-16"),
@@ -674,6 +679,7 @@ def seed_all(*, force_reset: bool = False) -> dict[str, int]:
 
         def _populate_org_group(group_orgs: list[dict[str, str]], group_rng: random.Random) -> None:
             nonlocal seq
+            group_orgs = [o for o in group_orgs if o["std_org_id"] in new_org_ids]
             cur = start_dt
             while cur <= end_dt:
                 d_str = cur.isoformat()

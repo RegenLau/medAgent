@@ -1,0 +1,1578 @@
+{
+  "template_version": 3,
+  "as_of": "2026-11-28",
+  "facts": [
+    {
+      "scope": "hubei",
+      "scope_type": "province",
+      "scope_name": "湖北省卫生健康委员会（试点监测）",
+      "month": "2026-11",
+      "period_start": "2026-11-01",
+      "as_of": "2026-11-28",
+      "hospital_count": 6,
+      "source_note": "省平台云药房 v1.8（库存与余缺调度）+ 脱敏门急诊处方消耗数据 + AI数智人药师说明书与 DDI 知识库（试点模拟数据）",
+      "shortage_kpi": {
+        "open_requests": 11,
+        "registered": 17,
+        "resolved": 6,
+        "pending": 11,
+        "resolve_rate": 35.3,
+        "varieties": 9,
+        "pediatric_requests": 11,
+        "elderly_requests": 4,
+        "verify_breakdown": {
+          "待核实": 5,
+          "临时断货": 12
+        }
+      },
+      "coverage": [
+        {
+          "org_id": "hf_lead",
+          "hospital": "鹤峰中心医院",
+          "ygt_name": "鹤峰县人民医院医共体",
+          "hosp_level": "二级",
+          "registered": 7,
+          "resolved": 2,
+          "pending": 5,
+          "varieties": 3,
+          "resolve_rate": 28.6,
+          "latest_created_at": "2026-11-25 16:12:00"
+        },
+        {
+          "org_id": "hf_rm",
+          "hospital": "鹤峰县容美镇中心卫生院",
+          "ygt_name": "鹤峰县人民医院医共体",
+          "hosp_level": "基层",
+          "registered": 3,
+          "resolved": 0,
+          "pending": 3,
+          "varieties": 2,
+          "resolve_rate": 0.0,
+          "latest_created_at": "2026-11-24 14:22:00"
+        },
+        {
+          "org_id": "hf_zm",
+          "hospital": "鹤峰县走马镇中心卫生院",
+          "ygt_name": "鹤峰县人民医院医共体",
+          "hosp_level": "基层",
+          "registered": 1,
+          "resolved": 1,
+          "pending": 0,
+          "varieties": 1,
+          "resolve_rate": 100.0,
+          "latest_created_at": "2026-11-18 11:20:00"
+        },
+        {
+          "org_id": "tc_lead",
+          "hospital": "通城县人民医院",
+          "ygt_name": "通城县人民医院医共体",
+          "hosp_level": "三级",
+          "registered": 2,
+          "resolved": 2,
+          "pending": 0,
+          "varieties": 2,
+          "resolve_rate": 100.0,
+          "latest_created_at": "2026-11-22 09:40:00"
+        },
+        {
+          "org_id": "tc_js",
+          "hospital": "通城县隽水镇社区卫生服务中心",
+          "ygt_name": "通城县人民医院医共体",
+          "hosp_level": "基层",
+          "registered": 3,
+          "resolved": 0,
+          "pending": 3,
+          "varieties": 3,
+          "resolve_rate": 0.0,
+          "latest_created_at": "2026-11-26 10:50:00"
+        },
+        {
+          "org_id": "tc_ms",
+          "hospital": "通城县麦市镇卫生院",
+          "ygt_name": "通城县人民医院医共体",
+          "hosp_level": "基层",
+          "registered": 1,
+          "resolved": 1,
+          "pending": 0,
+          "varieties": 1,
+          "resolve_rate": 100.0,
+          "latest_created_at": "2026-11-06 09:35:00"
+        }
+      ],
+      "recent_active_coverage": [
+        {
+          "org_id": "tc_js",
+          "hospital": "通城县隽水镇社区卫生服务中心",
+          "ygt_name": "通城县人民医院医共体",
+          "hosp_level": "基层",
+          "registered": 3,
+          "resolved": 0,
+          "pending": 3,
+          "varieties": 3,
+          "resolve_rate": 0.0,
+          "latest_created_at": "2026-11-26 10:50:00"
+        },
+        {
+          "org_id": "hf_lead",
+          "hospital": "鹤峰中心医院",
+          "ygt_name": "鹤峰县人民医院医共体",
+          "hosp_level": "二级",
+          "registered": 7,
+          "resolved": 2,
+          "pending": 5,
+          "varieties": 3,
+          "resolve_rate": 28.6,
+          "latest_created_at": "2026-11-25 16:12:00"
+        },
+        {
+          "org_id": "hf_rm",
+          "hospital": "鹤峰县容美镇中心卫生院",
+          "ygt_name": "鹤峰县人民医院医共体",
+          "hosp_level": "基层",
+          "registered": 3,
+          "resolved": 0,
+          "pending": 3,
+          "varieties": 2,
+          "resolve_rate": 0.0,
+          "latest_created_at": "2026-11-24 14:22:00"
+        },
+        {
+          "org_id": "tc_lead",
+          "hospital": "通城县人民医院",
+          "ygt_name": "通城县人民医院医共体",
+          "hosp_level": "三级",
+          "registered": 2,
+          "resolved": 2,
+          "pending": 0,
+          "varieties": 2,
+          "resolve_rate": 100.0,
+          "latest_created_at": "2026-11-22 09:40:00"
+        },
+        {
+          "org_id": "hf_zm",
+          "hospital": "鹤峰县走马镇中心卫生院",
+          "ygt_name": "鹤峰县人民医院医共体",
+          "hosp_level": "基层",
+          "registered": 1,
+          "resolved": 1,
+          "pending": 0,
+          "varieties": 1,
+          "resolve_rate": 100.0,
+          "latest_created_at": "2026-11-18 11:20:00"
+        }
+      ],
+      "shortage_items": [
+        {
+          "std_drug_id": "YP-1001",
+          "common_name": "布洛芬混悬液",
+          "spec": "100mL:2g",
+          "pkg_spec": "100mL/瓶",
+          "category_l1": "肌肉骨骼系统",
+          "pediatric_tag": "适用",
+          "storage_label": "遮光密封",
+          "amend_date": "2024-09-12",
+          "registered": 4,
+          "resolved": 1,
+          "pending": 3,
+          "hospital_count": 2,
+          "hospitals": [
+            "鹤峰中心医院",
+            "鹤峰县容美镇中心卫生院"
+          ]
+        },
+        {
+          "std_drug_id": "YP-1003",
+          "common_name": "孟鲁司特钠咀嚼片",
+          "spec": "4mg",
+          "pkg_spec": "4mg×7片/盒",
+          "category_l1": "呼吸系统",
+          "pediatric_tag": "适用",
+          "storage_label": "遮光密封",
+          "amend_date": "2024-11-05",
+          "registered": 3,
+          "resolved": 0,
+          "pending": 3,
+          "hospital_count": 1,
+          "hospitals": [
+            "鹤峰中心医院"
+          ]
+        },
+        {
+          "std_drug_id": "YP-1004",
+          "common_name": "阿奇霉素干混悬剂",
+          "spec": "0.1g",
+          "pkg_spec": "0.1g×6袋/盒",
+          "category_l1": "全身用抗感染药",
+          "pediatric_tag": "适用",
+          "storage_label": "常温密封",
+          "amend_date": "2024-08-19",
+          "registered": 3,
+          "resolved": 2,
+          "pending": 1,
+          "hospital_count": 2,
+          "hospitals": [
+            "通城县人民医院",
+            "鹤峰中心医院"
+          ]
+        },
+        {
+          "std_drug_id": "YP-1010",
+          "common_name": "精蛋白生物合成人胰岛素注射液(预混30R)",
+          "spec": "3mL:300IU",
+          "pkg_spec": "3mL:300IU×1支/盒",
+          "category_l1": "消化道和代谢",
+          "pediatric_tag": "适用",
+          "storage_label": "2-8℃冷链",
+          "amend_date": "2024-10-08",
+          "registered": 2,
+          "resolved": 0,
+          "pending": 2,
+          "hospital_count": 2,
+          "hospitals": [
+            "通城县隽水镇社区卫生服务中心",
+            "鹤峰县容美镇中心卫生院"
+          ]
+        },
+        {
+          "std_drug_id": "YP-1011",
+          "common_name": "盐酸二甲双胍片",
+          "spec": "0.5g",
+          "pkg_spec": "0.5g×30片/盒",
+          "category_l1": "消化道和代谢",
+          "pediatric_tag": "适用",
+          "storage_label": "常温密封",
+          "amend_date": "2024-06-25",
+          "registered": 1,
+          "resolved": 0,
+          "pending": 1,
+          "hospital_count": 1,
+          "hospitals": [
+            "通城县隽水镇社区卫生服务中心"
+          ]
+        },
+        {
+          "std_drug_id": "YP-1018",
+          "common_name": "阿莫西林胶囊",
+          "spec": "0.25g",
+          "pkg_spec": "0.25g×24粒/盒",
+          "category_l1": "全身用抗感染药",
+          "pediatric_tag": "适用",
+          "storage_label": "遮光密封",
+          "amend_date": "2024-04-22",
+          "registered": 1,
+          "resolved": 0,
+          "pending": 1,
+          "hospital_count": 1,
+          "hospitals": [
+            "通城县隽水镇社区卫生服务中心"
+          ]
+        },
+        {
+          "std_drug_id": "YP-1007",
+          "common_name": "连花清瘟胶囊",
+          "spec": "0.35g",
+          "pkg_spec": "0.35g×40粒/盒",
+          "category_l1": "内科（中成药）",
+          "pediatric_tag": "慎用",
+          "storage_label": "阴凉≤20℃",
+          "amend_date": "2022-11-28",
+          "registered": 1,
+          "resolved": 1,
+          "pending": 0,
+          "hospital_count": 1,
+          "hospitals": [
+            "鹤峰县走马镇中心卫生院"
+          ]
+        },
+        {
+          "std_drug_id": "YP-1008",
+          "common_name": "小儿豉翘清热颗粒",
+          "spec": "2g",
+          "pkg_spec": "2g×6袋/盒",
+          "category_l1": "内科（中成药）",
+          "pediatric_tag": "适用",
+          "storage_label": "常温密封",
+          "amend_date": "2024-03-10",
+          "registered": 1,
+          "resolved": 1,
+          "pending": 0,
+          "hospital_count": 1,
+          "hospitals": [
+            "通城县人民医院"
+          ]
+        },
+        {
+          "std_drug_id": "YP-1014",
+          "common_name": "苯磺酸氨氯地平片",
+          "spec": "5mg",
+          "pkg_spec": "5mg×28片/盒",
+          "category_l1": "心血管系统",
+          "pediatric_tag": "适用",
+          "storage_label": "遮光密封",
+          "amend_date": "2024-05-30",
+          "registered": 1,
+          "resolved": 1,
+          "pending": 0,
+          "hospital_count": 1,
+          "hospitals": [
+            "通城县麦市镇卫生院"
+          ]
+        }
+      ],
+      "shortage_categories": [
+        {
+          "category_l1": "全身用抗感染药",
+          "registered": 4,
+          "pending": 2,
+          "drug_count": 2
+        },
+        {
+          "category_l1": "肌肉骨骼系统",
+          "registered": 4,
+          "pending": 3,
+          "drug_count": 1
+        },
+        {
+          "category_l1": "呼吸系统",
+          "registered": 3,
+          "pending": 3,
+          "drug_count": 1
+        },
+        {
+          "category_l1": "消化道和代谢",
+          "registered": 3,
+          "pending": 3,
+          "drug_count": 2
+        },
+        {
+          "category_l1": "内科（中成药）",
+          "registered": 2,
+          "pending": 0,
+          "drug_count": 2
+        },
+        {
+          "category_l1": "心血管系统",
+          "registered": 1,
+          "pending": 0,
+          "drug_count": 1
+        }
+      ],
+      "monthly_shortage_trend": [
+        {
+          "month": "2026-09",
+          "registered": 5,
+          "resolved": 4,
+          "pending": 1
+        },
+        {
+          "month": "2026-10",
+          "registered": 9,
+          "resolved": 7,
+          "pending": 2
+        },
+        {
+          "month": "2026-11",
+          "registered": 17,
+          "resolved": 6,
+          "pending": 11
+        }
+      ],
+      "inventory_summary": {
+        "total_records": 114,
+        "filtered_count": 114,
+        "unconfirmed_count": 0,
+        "snapshot_available": true,
+        "scenario": "baseline",
+        "scenario_label": "常规基线",
+        "surge_pct": 0,
+        "high_risk_count": 15,
+        "baseline_high_risk_count": 15,
+        "delta_high_risk_count": 0,
+        "newly_high_risk_count": 0,
+        "medium_risk_count": 10,
+        "alert_count": 25,
+        "baseline_alert_count": 25,
+        "delta_alert_count": 0,
+        "escalated_count": 0,
+        "zero_stock_count": 4,
+        "near_expiry_count": 6,
+        "cold_chain_alert_count": 3,
+        "total_forecast_14d_qty": 3875,
+        "total_restock_qty": 1164,
+        "baseline_total_restock_qty": 1164,
+        "delta_restock_qty": 0,
+        "restock_variety_count": 10,
+        "total_transfer_cover_qty": 314,
+        "transfer_cover_item_count": 14,
+        "transfer_cover_rate": 27.0,
+        "total_net_procure_qty": 850,
+        "procure_item_count": 18,
+        "procure_variety_count": 4
+      },
+      "matching_summary": {
+        "match_count": 14,
+        "priority_count": 9,
+        "cross_alliance_count": 6,
+        "cold_chain_match_count": 2,
+        "spec_alt_count": 4,
+        "therapeutic_backup_count": 3,
+        "active_dispatch_count": 2
+      },
+      "high_risk_restock": [
+        {
+          "dept_name": "鹤峰县容美镇中心卫生院",
+          "std_drug_id": "YP-1001",
+          "common_name": "布洛芬混悬液",
+          "spec": "100mL:2g",
+          "pkg_unit": "瓶",
+          "category_l1": "肌肉骨骼系统",
+          "inventory_num": 0,
+          "daily_demand": 4.77,
+          "estimated_cover_days": 0,
+          "forecast_14d_qty": 67,
+          "approved_in_transit_qty": 0,
+          "recommended_restock_qty": 83,
+          "risk_label": "断货高危",
+          "storage_label": "遮光密封",
+          "expiry_days_left": 199,
+          "amend_date": "2024-09-12"
+        },
+        {
+          "dept_name": "鹤峰中心医院",
+          "std_drug_id": "YP-1003",
+          "common_name": "孟鲁司特钠咀嚼片",
+          "spec": "4mg",
+          "pkg_unit": "盒",
+          "category_l1": "呼吸系统",
+          "inventory_num": 0,
+          "daily_demand": 4.21,
+          "estimated_cover_days": 0,
+          "forecast_14d_qty": 59,
+          "approved_in_transit_qty": 30,
+          "recommended_restock_qty": 42,
+          "risk_label": "断货高危",
+          "storage_label": "遮光密封",
+          "expiry_days_left": 163,
+          "amend_date": "2024-11-05"
+        },
+        {
+          "dept_name": "通城县隽水镇社区卫生服务中心",
+          "std_drug_id": "YP-1011",
+          "common_name": "盐酸二甲双胍片",
+          "spec": "0.5g",
+          "pkg_unit": "盒",
+          "category_l1": "消化道和代谢",
+          "inventory_num": 0,
+          "daily_demand": 2.86,
+          "estimated_cover_days": 0,
+          "forecast_14d_qty": 41,
+          "approved_in_transit_qty": 40,
+          "recommended_restock_qty": 11,
+          "risk_label": "断货高危",
+          "storage_label": "常温密封",
+          "expiry_days_left": 311,
+          "amend_date": "2024-06-25"
+        },
+        {
+          "dept_name": "通城县隽水镇社区卫生服务中心",
+          "std_drug_id": "YP-1018",
+          "common_name": "阿莫西林胶囊",
+          "spec": "0.25g",
+          "pkg_unit": "盒",
+          "category_l1": "全身用抗感染药",
+          "inventory_num": 0,
+          "daily_demand": 1.91,
+          "estimated_cover_days": 0,
+          "forecast_14d_qty": 27,
+          "approved_in_transit_qty": 0,
+          "recommended_restock_qty": 37,
+          "risk_label": "断货高危",
+          "storage_label": "遮光密封",
+          "expiry_days_left": 296,
+          "amend_date": "2024-04-22"
+        },
+        {
+          "dept_name": "鹤峰中心医院",
+          "std_drug_id": "YP-1001",
+          "common_name": "布洛芬混悬液",
+          "spec": "100mL:2g",
+          "pkg_unit": "瓶",
+          "category_l1": "肌肉骨骼系统",
+          "inventory_num": 4,
+          "daily_demand": 10.33,
+          "estimated_cover_days": 0.4,
+          "forecast_14d_qty": 145,
+          "approved_in_transit_qty": 0,
+          "recommended_restock_qty": 162,
+          "risk_label": "断货高危",
+          "storage_label": "遮光密封",
+          "expiry_days_left": 260,
+          "amend_date": "2024-09-12"
+        },
+        {
+          "dept_name": "鹤峰县容美镇中心卫生院",
+          "std_drug_id": "YP-1003",
+          "common_name": "孟鲁司特钠咀嚼片",
+          "spec": "4mg",
+          "pkg_unit": "盒",
+          "category_l1": "呼吸系统",
+          "inventory_num": 3,
+          "daily_demand": 2.74,
+          "estimated_cover_days": 1.1,
+          "forecast_14d_qty": 39,
+          "approved_in_transit_qty": 0,
+          "recommended_restock_qty": 44,
+          "risk_label": "断货高危",
+          "storage_label": "遮光密封",
+          "expiry_days_left": 133,
+          "amend_date": "2024-11-05"
+        },
+        {
+          "dept_name": "鹤峰中心医院",
+          "std_drug_id": "YP-1004",
+          "common_name": "阿奇霉素干混悬剂",
+          "spec": "0.1g",
+          "pkg_unit": "盒",
+          "category_l1": "全身用抗感染药",
+          "inventory_num": 14,
+          "daily_demand": 11.64,
+          "estimated_cover_days": 1.2,
+          "forecast_14d_qty": 163,
+          "approved_in_transit_qty": 0,
+          "recommended_restock_qty": 173,
+          "risk_label": "断货高危",
+          "storage_label": "常温密封",
+          "expiry_days_left": 277,
+          "amend_date": "2024-08-19"
+        },
+        {
+          "dept_name": "鹤峰县容美镇中心卫生院",
+          "std_drug_id": "YP-1004",
+          "common_name": "阿奇霉素干混悬剂",
+          "spec": "0.1g",
+          "pkg_unit": "盒",
+          "category_l1": "全身用抗感染药",
+          "inventory_num": 6,
+          "daily_demand": 4.32,
+          "estimated_cover_days": 1.4,
+          "forecast_14d_qty": 61,
+          "approved_in_transit_qty": 0,
+          "recommended_restock_qty": 69,
+          "risk_label": "断货高危",
+          "storage_label": "常温密封",
+          "expiry_days_left": 257,
+          "amend_date": "2024-08-19"
+        }
+      ],
+      "matching_suggestions": [
+        {
+          "match_id": "M-hf_rm-hf_lead-YP-1010",
+          "tier": "L1",
+          "std_drug_id": "YP-1010",
+          "common_name": "精蛋白生物合成人胰岛素注射液(预混30R)",
+          "trade_name": "诺和灵30R",
+          "spec": "3mL:300IU",
+          "pkg_spec": "3mL:300IU×1支/盒",
+          "pkg_unit": "支",
+          "category_l1": "消化道和代谢",
+          "image_url": "/drugs/YP-1010.jpeg",
+          "storage_mode": "cold_chain",
+          "storage_label": "2-8℃冷链",
+          "amend_date": "2024-10-08",
+          "same_alliance": true,
+          "channel_label": "医共体内调剂",
+          "receiver_org_id": "hf_rm",
+          "receiver_org": "鹤峰县容美镇中心卫生院",
+          "receiver_stock": 2,
+          "receiver_cover_days": 1.5,
+          "receiver_daily_demand": 1.35,
+          "receiver_risk": "断货高危",
+          "receiver_shortage_count": 1,
+          "receiver_age_groups": [
+            "老年"
+          ],
+          "donor_org_id": "hf_lead",
+          "donor_org": "鹤峰中心医院",
+          "donor_stock": 135,
+          "donor_surplus": 105,
+          "donor_batch_no": "B20250810",
+          "donor_expire_date": "2027-02-10",
+          "donor_expiry_days": 74,
+          "donor_near_expiry": true,
+          "suggested_transfer_qty": 23,
+          "net_procure_qty": 0,
+          "expiry_digestion_days": 18,
+          "expiry_digestion_cap": 81,
+          "expiry_digestion_safe": true,
+          "expiry_digestion_capped": false,
+          "is_priority": true,
+          "priority_reasons": [
+            "2-8℃冷链",
+            "临期优先周转"
+          ],
+          "ddi_alerts": [
+            {
+              "drug_a_common": "盐酸二甲双胍片",
+              "drug_b_common": "精蛋白生物合成人胰岛素注射液(预混30R)",
+              "risk_level": "监测治疗",
+              "detail": "临床常规范联用控制2型糖尿病，但调整任一剂量或换用不同规格二甲双胍时须加强指尖血糖监测，防范低血糖。"
+            }
+          ],
+          "monograph_checks": [
+            "【冷链核查】2-8℃ 冷藏避光保存与运输，严禁冷冻！，调出前须确认冷链转运箱、全程温度记录与接收院冷库容量",
+            "【效期核查】调出批次 B20250810 剩余效期 74 天（临期），按接收院日均 1.35 支 测算约 18 天消化完毕",
+            "【品规一致】同标准品规 3mL:300IU（3mL:300IU×1支/盒），无需剂量换算；入库核对批号 B20250810"
+          ]
+        },
+        {
+          "match_id": "M-tc_js-tc_lead-YP-1010",
+          "tier": "L1",
+          "std_drug_id": "YP-1010",
+          "common_name": "精蛋白生物合成人胰岛素注射液(预混30R)",
+          "trade_name": "诺和灵30R",
+          "spec": "3mL:300IU",
+          "pkg_spec": "3mL:300IU×1支/盒",
+          "pkg_unit": "支",
+          "category_l1": "消化道和代谢",
+          "image_url": "/drugs/YP-1010.jpeg",
+          "storage_mode": "cold_chain",
+          "storage_label": "2-8℃冷链",
+          "amend_date": "2024-10-08",
+          "same_alliance": true,
+          "channel_label": "医共体内调剂",
+          "receiver_org_id": "tc_js",
+          "receiver_org": "通城县隽水镇社区卫生服务中心",
+          "receiver_stock": 6,
+          "receiver_cover_days": 4.7,
+          "receiver_daily_demand": 1.28,
+          "receiver_risk": "断货高危",
+          "receiver_shortage_count": 1,
+          "receiver_age_groups": [
+            "老年"
+          ],
+          "donor_org_id": "tc_lead",
+          "donor_org": "通城县人民医院",
+          "donor_stock": 148,
+          "donor_surplus": 113,
+          "donor_batch_no": "B20251210",
+          "donor_expire_date": "2027-06-12",
+          "donor_expiry_days": 196,
+          "donor_near_expiry": false,
+          "suggested_transfer_qty": 19,
+          "net_procure_qty": 0,
+          "expiry_digestion_days": 15,
+          "expiry_digestion_cap": null,
+          "expiry_digestion_safe": true,
+          "expiry_digestion_capped": false,
+          "is_priority": true,
+          "priority_reasons": [
+            "2-8℃冷链"
+          ],
+          "ddi_alerts": [
+            {
+              "drug_a_common": "盐酸二甲双胍片",
+              "drug_b_common": "精蛋白生物合成人胰岛素注射液(预混30R)",
+              "risk_level": "监测治疗",
+              "detail": "临床常规范联用控制2型糖尿病，但调整任一剂量或换用不同规格二甲双胍时须加强指尖血糖监测，防范低血糖。"
+            }
+          ],
+          "monograph_checks": [
+            "【冷链核查】2-8℃ 冷藏避光保存与运输，严禁冷冻！，调出前须确认冷链转运箱、全程温度记录与接收院冷库容量",
+            "【效期核查】调出批次 B20251210 剩余效期 196 天，满足调剂条件",
+            "【品规一致】同标准品规 3mL:300IU（3mL:300IU×1支/盒），无需剂量换算；入库核对批号 B20251210"
+          ]
+        },
+        {
+          "match_id": "M-hf_lead-tc_lead-YP-1003",
+          "tier": "L1",
+          "std_drug_id": "YP-1003",
+          "common_name": "孟鲁司特钠咀嚼片",
+          "trade_name": "顺尔宁",
+          "spec": "4mg",
+          "pkg_spec": "4mg×7片/盒",
+          "pkg_unit": "盒",
+          "category_l1": "呼吸系统",
+          "image_url": "/drugs/YP-1003.jpg",
+          "storage_mode": "light_shield",
+          "storage_label": "遮光密封",
+          "amend_date": "2024-11-05",
+          "same_alliance": false,
+          "channel_label": "跨医共体省级协调",
+          "receiver_org_id": "hf_lead",
+          "receiver_org": "鹤峰中心医院",
+          "receiver_stock": 0,
+          "receiver_cover_days": 0,
+          "receiver_daily_demand": 4.21,
+          "receiver_risk": "断货高危",
+          "receiver_shortage_count": 3,
+          "receiver_age_groups": [
+            "儿童"
+          ],
+          "donor_org_id": "tc_lead",
+          "donor_org": "通城县人民医院",
+          "donor_stock": 94,
+          "donor_surplus": 66,
+          "donor_batch_no": "B20250803",
+          "donor_expire_date": "2027-02-20",
+          "donor_expiry_days": 84,
+          "donor_near_expiry": true,
+          "suggested_transfer_qty": 39,
+          "net_procure_qty": 3,
+          "expiry_digestion_days": 10,
+          "expiry_digestion_cap": 294,
+          "expiry_digestion_safe": true,
+          "expiry_digestion_capped": false,
+          "is_priority": true,
+          "priority_reasons": [
+            "跨医共体协调",
+            "临期优先周转"
+          ],
+          "ddi_alerts": [],
+          "monograph_checks": [
+            "【储运条件】遮光，防潮，30℃以下密封保存",
+            "【效期核查】调出批次 B20250803 剩余效期 84 天（临期），按接收院日均 4.21 盒 测算约 10 天消化完毕",
+            "【品规一致】同标准品规 4mg（4mg×7片/盒），无需剂量换算；入库核对批号 B20250803"
+          ]
+        },
+        {
+          "match_id": "M-hf_lead-tc_lead-YP-1008",
+          "tier": "L1",
+          "std_drug_id": "YP-1008",
+          "common_name": "小儿豉翘清热颗粒",
+          "trade_name": "同贝",
+          "spec": "2g",
+          "pkg_spec": "2g×6袋/盒",
+          "pkg_unit": "盒",
+          "category_l1": "内科（中成药）",
+          "image_url": "/drugs/YP-1008.jpg",
+          "storage_mode": "normal",
+          "storage_label": "常温密封",
+          "amend_date": "2024-03-10",
+          "same_alliance": false,
+          "channel_label": "跨医共体省级协调",
+          "receiver_org_id": "hf_lead",
+          "receiver_org": "鹤峰中心医院",
+          "receiver_stock": 22,
+          "receiver_cover_days": 3.9,
+          "receiver_daily_demand": 5.6,
+          "receiver_risk": "断货高危",
+          "receiver_shortage_count": 0,
+          "receiver_age_groups": [],
+          "donor_org_id": "tc_lead",
+          "donor_org": "通城县人民医院",
+          "donor_stock": 92,
+          "donor_surplus": 62,
+          "donor_batch_no": "B20251108",
+          "donor_expire_date": "2027-05-22",
+          "donor_expiry_days": 175,
+          "donor_near_expiry": false,
+          "suggested_transfer_qty": 37,
+          "net_procure_qty": 32,
+          "expiry_digestion_days": 7,
+          "expiry_digestion_cap": null,
+          "expiry_digestion_safe": true,
+          "expiry_digestion_capped": false,
+          "is_priority": true,
+          "priority_reasons": [
+            "跨医共体协调"
+          ],
+          "ddi_alerts": [],
+          "monograph_checks": [
+            "【储运条件】密封保存",
+            "【效期核查】调出批次 B20251108 剩余效期 175 天，满足调剂条件",
+            "【品规一致】同标准品规 2g（2g×6袋/盒），无需剂量换算；入库核对批号 B20251108"
+          ]
+        },
+        {
+          "match_id": "M-hf_rm-tc_lead-YP-1003",
+          "tier": "L1",
+          "std_drug_id": "YP-1003",
+          "common_name": "孟鲁司特钠咀嚼片",
+          "trade_name": "顺尔宁",
+          "spec": "4mg",
+          "pkg_spec": "4mg×7片/盒",
+          "pkg_unit": "盒",
+          "category_l1": "呼吸系统",
+          "image_url": "/drugs/YP-1003.jpg",
+          "storage_mode": "light_shield",
+          "storage_label": "遮光密封",
+          "amend_date": "2024-11-05",
+          "same_alliance": false,
+          "channel_label": "跨医共体省级协调",
+          "receiver_org_id": "hf_rm",
+          "receiver_org": "鹤峰县容美镇中心卫生院",
+          "receiver_stock": 3,
+          "receiver_cover_days": 1.1,
+          "receiver_daily_demand": 2.74,
+          "receiver_risk": "断货高危",
+          "receiver_shortage_count": 0,
+          "receiver_age_groups": [],
+          "donor_org_id": "tc_lead",
+          "donor_org": "通城县人民医院",
+          "donor_stock": 94,
+          "donor_surplus": 66,
+          "donor_batch_no": "B20250803",
+          "donor_expire_date": "2027-02-20",
+          "donor_expiry_days": 84,
+          "donor_near_expiry": true,
+          "suggested_transfer_qty": 27,
+          "net_procure_qty": 17,
+          "expiry_digestion_days": 10,
+          "expiry_digestion_cap": 191,
+          "expiry_digestion_safe": true,
+          "expiry_digestion_capped": false,
+          "is_priority": true,
+          "priority_reasons": [
+            "跨医共体协调",
+            "临期优先周转"
+          ],
+          "ddi_alerts": [],
+          "monograph_checks": [
+            "【储运条件】遮光，防潮，30℃以下密封保存",
+            "【效期核查】调出批次 B20250803 剩余效期 84 天（临期），按接收院日均 2.74 盒 测算约 10 天消化完毕",
+            "【品规一致】同标准品规 4mg（4mg×7片/盒），无需剂量换算；入库核对批号 B20250803"
+          ]
+        },
+        {
+          "match_id": "M-hf_rm-hf_lead-YP-1011",
+          "tier": "L1",
+          "std_drug_id": "YP-1011",
+          "common_name": "盐酸二甲双胍片",
+          "trade_name": "格华止",
+          "spec": "0.5g",
+          "pkg_spec": "0.5g×30片/盒",
+          "pkg_unit": "盒",
+          "category_l1": "消化道和代谢",
+          "image_url": "/drugs/YP-1011.jpg",
+          "storage_mode": "normal",
+          "storage_label": "常温密封",
+          "amend_date": "2024-06-25",
+          "same_alliance": true,
+          "channel_label": "医共体内调剂",
+          "receiver_org_id": "hf_rm",
+          "receiver_org": "鹤峰县容美镇中心卫生院",
+          "receiver_stock": 12,
+          "receiver_cover_days": 4.3,
+          "receiver_daily_demand": 2.82,
+          "receiver_risk": "断货高危",
+          "receiver_shortage_count": 0,
+          "receiver_age_groups": [],
+          "donor_org_id": "hf_lead",
+          "donor_org": "鹤峰中心医院",
+          "donor_stock": 190,
+          "donor_surplus": 130,
+          "donor_batch_no": "B20260611",
+          "donor_expire_date": "2027-11-30",
+          "donor_expiry_days": 367,
+          "donor_near_expiry": false,
+          "suggested_transfer_qty": 37,
+          "net_procure_qty": 0,
+          "expiry_digestion_days": 14,
+          "expiry_digestion_cap": null,
+          "expiry_digestion_safe": true,
+          "expiry_digestion_capped": false,
+          "is_priority": false,
+          "priority_reasons": [],
+          "ddi_alerts": [
+            {
+              "drug_a_common": "盐酸二甲双胍片",
+              "drug_b_common": "精蛋白生物合成人胰岛素注射液(预混30R)",
+              "risk_level": "监测治疗",
+              "detail": "临床常规范联用控制2型糖尿病，但调整任一剂量或换用不同规格二甲双胍时须加强指尖血糖监测，防范低血糖。"
+            }
+          ],
+          "monograph_checks": [
+            "【储运条件】密封保存",
+            "【效期核查】调出批次 B20260611 剩余效期 367 天，满足调剂条件",
+            "【品规一致】同标准品规 0.5g（0.5g×30片/盒），无需剂量换算；入库核对批号 B20260611"
+          ]
+        }
+      ],
+      "spec_conversion_alerts": [
+        {
+          "drug": "盐酸二甲双胍片（0.25g×48片/盒）",
+          "donor_org": "通城县人民医院",
+          "inventory_num": 164,
+          "expiry_days_left": 78,
+          "warning": "原紧缺规格 0.5g（0.5g×30片/盒），调出规格 0.25g（0.25g×48片/盒），按单次含量折算 2 片/粒 = 原 1 片/粒；须经医师重开处方并交代患者核对每次服药数量，切勿按盒等量替用。"
+        },
+        {
+          "drug": "盐酸二甲双胍片（0.25g×48片/盒）",
+          "donor_org": "鹤峰中心医院",
+          "inventory_num": 156,
+          "expiry_days_left": 82,
+          "warning": "原紧缺规格 0.5g（0.5g×30片/盒），调出规格 0.25g（0.25g×48片/盒），按单次含量折算 2 片/粒 = 原 1 片/粒；须经医师重开处方并交代患者核对每次服药数量，切勿按盒等量替用。"
+        }
+      ],
+      "prescription_demand": {
+        "total_pres_count": 3124,
+        "total_disp_qty": 5249,
+        "pediatric_disp_qty": 2706,
+        "elderly_disp_qty": 1061
+      },
+      "top_diagnoses": [
+        {
+          "diag_name": "急性上呼吸道感染",
+          "diag_code": "J06.900",
+          "pres_count": 474,
+          "disp_qty": 1047.0
+        },
+        {
+          "diag_name": "2型糖尿病",
+          "diag_code": "E11.900",
+          "pres_count": 498,
+          "disp_qty": 668.0
+        },
+        {
+          "diag_name": "肺炎支原体肺炎",
+          "diag_code": "J15.700",
+          "pres_count": 249,
+          "disp_qty": 574.0
+        },
+        {
+          "diag_name": "原发性高血压",
+          "diag_code": "I10.x00",
+          "pres_count": 297,
+          "disp_qty": 432.0
+        },
+        {
+          "diag_name": "流行性感冒",
+          "diag_code": "J11.100",
+          "pres_count": 228,
+          "disp_qty": 430.0
+        },
+        {
+          "diag_name": "急性胃肠炎",
+          "diag_code": "K52.900",
+          "pres_count": 224,
+          "disp_qty": 395.0
+        }
+      ],
+      "pres_by_age": [
+        {
+          "age_group": "儿童",
+          "pres_count": 1425,
+          "disp_qty": 2706.0
+        },
+        {
+          "age_group": "成人",
+          "pres_count": 937,
+          "disp_qty": 1482.0
+        },
+        {
+          "age_group": "老年",
+          "pres_count": 762,
+          "disp_qty": 1061.0
+        }
+      ],
+      "pres_by_category": [
+        {
+          "category_l1": "全身用抗感染药",
+          "drug_count": 3,
+          "disp_qty": 1153.0
+        },
+        {
+          "category_l1": "肌肉骨骼系统",
+          "drug_count": 2,
+          "disp_qty": 806.0
+        },
+        {
+          "category_l1": "内科（中成药）",
+          "drug_count": 2,
+          "disp_qty": 743.0
+        },
+        {
+          "category_l1": "呼吸系统",
+          "drug_count": 3,
+          "disp_qty": 692.0
+        },
+        {
+          "category_l1": "消化道和代谢",
+          "drug_count": 4,
+          "disp_qty": 668.0
+        },
+        {
+          "category_l1": "血液和造血器官",
+          "drug_count": 2,
+          "disp_qty": 451.0
+        }
+      ],
+      "monthly_pres_trend": [
+        {
+          "month": "2026-09",
+          "pediatric_pres_count": 815,
+          "total_disp_qty": 3302.0,
+          "pediatric_disp_qty": 1064.0,
+          "resp_antipyretic_qty": 1231.0
+        },
+        {
+          "month": "2026-10",
+          "pediatric_pres_count": 1228,
+          "total_disp_qty": 4500.0,
+          "pediatric_disp_qty": 1884.0,
+          "resp_antipyretic_qty": 2012.0
+        },
+        {
+          "month": "2026-11",
+          "pediatric_pres_count": 1425,
+          "total_disp_qty": 5249.0,
+          "pediatric_disp_qty": 2706.0,
+          "resp_antipyretic_qty": 2651.0
+        }
+      ]
+    },
+    {
+      "scope": "hf_lead",
+      "scope_type": "hospital",
+      "scope_name": "鹤峰中心医院",
+      "month": "2026-11",
+      "period_start": "2026-11-01",
+      "as_of": "2026-11-28",
+      "hospital_count": 1,
+      "source_note": "省平台云药房 v1.8（库存与余缺调度）+ 脱敏门急诊处方消耗数据 + AI数智人药师说明书与 DDI 知识库（试点模拟数据）",
+      "shortage_kpi": {
+        "open_requests": 5,
+        "registered": 7,
+        "resolved": 2,
+        "pending": 5,
+        "resolve_rate": 28.6,
+        "varieties": 3,
+        "pediatric_requests": 7,
+        "elderly_requests": 0,
+        "verify_breakdown": {
+          "待核实": 3,
+          "临时断货": 4
+        }
+      },
+      "coverage": [
+        {
+          "org_id": "hf_lead",
+          "hospital": "鹤峰中心医院",
+          "ygt_name": "鹤峰县人民医院医共体",
+          "hosp_level": "二级",
+          "registered": 7,
+          "resolved": 2,
+          "pending": 5,
+          "varieties": 3,
+          "resolve_rate": 28.6,
+          "latest_created_at": "2026-11-25 16:12:00"
+        }
+      ],
+      "recent_active_coverage": [
+        {
+          "org_id": "hf_lead",
+          "hospital": "鹤峰中心医院",
+          "ygt_name": "鹤峰县人民医院医共体",
+          "hosp_level": "二级",
+          "registered": 7,
+          "resolved": 2,
+          "pending": 5,
+          "varieties": 3,
+          "resolve_rate": 28.6,
+          "latest_created_at": "2026-11-25 16:12:00"
+        }
+      ],
+      "shortage_items": [
+        {
+          "std_drug_id": "YP-1003",
+          "common_name": "孟鲁司特钠咀嚼片",
+          "spec": "4mg",
+          "pkg_spec": "4mg×7片/盒",
+          "category_l1": "呼吸系统",
+          "pediatric_tag": "适用",
+          "storage_label": "遮光密封",
+          "amend_date": "2024-11-05",
+          "registered": 3,
+          "resolved": 0,
+          "pending": 3,
+          "hospital_count": 1,
+          "hospitals": [
+            "鹤峰中心医院"
+          ]
+        },
+        {
+          "std_drug_id": "YP-1001",
+          "common_name": "布洛芬混悬液",
+          "spec": "100mL:2g",
+          "pkg_spec": "100mL/瓶",
+          "category_l1": "肌肉骨骼系统",
+          "pediatric_tag": "适用",
+          "storage_label": "遮光密封",
+          "amend_date": "2024-09-12",
+          "registered": 2,
+          "resolved": 1,
+          "pending": 1,
+          "hospital_count": 1,
+          "hospitals": [
+            "鹤峰中心医院"
+          ]
+        },
+        {
+          "std_drug_id": "YP-1004",
+          "common_name": "阿奇霉素干混悬剂",
+          "spec": "0.1g",
+          "pkg_spec": "0.1g×6袋/盒",
+          "category_l1": "全身用抗感染药",
+          "pediatric_tag": "适用",
+          "storage_label": "常温密封",
+          "amend_date": "2024-08-19",
+          "registered": 2,
+          "resolved": 1,
+          "pending": 1,
+          "hospital_count": 1,
+          "hospitals": [
+            "鹤峰中心医院"
+          ]
+        }
+      ],
+      "shortage_categories": [
+        {
+          "category_l1": "呼吸系统",
+          "registered": 3,
+          "pending": 3,
+          "drug_count": 1
+        },
+        {
+          "category_l1": "全身用抗感染药",
+          "registered": 2,
+          "pending": 1,
+          "drug_count": 1
+        },
+        {
+          "category_l1": "肌肉骨骼系统",
+          "registered": 2,
+          "pending": 1,
+          "drug_count": 1
+        }
+      ],
+      "monthly_shortage_trend": [
+        {
+          "month": "2026-09",
+          "registered": 2,
+          "resolved": 2,
+          "pending": 0
+        },
+        {
+          "month": "2026-10",
+          "registered": 4,
+          "resolved": 4,
+          "pending": 0
+        },
+        {
+          "month": "2026-11",
+          "registered": 7,
+          "resolved": 2,
+          "pending": 5
+        }
+      ],
+      "inventory_summary": {
+        "total_records": 19,
+        "filtered_count": 19,
+        "unconfirmed_count": 0,
+        "snapshot_available": true,
+        "scenario": "baseline",
+        "scenario_label": "常规基线",
+        "surge_pct": 0,
+        "high_risk_count": 4,
+        "baseline_high_risk_count": 4,
+        "delta_high_risk_count": 0,
+        "newly_high_risk_count": 0,
+        "medium_risk_count": 1,
+        "alert_count": 5,
+        "baseline_alert_count": 5,
+        "delta_alert_count": 0,
+        "escalated_count": 0,
+        "zero_stock_count": 1,
+        "near_expiry_count": 2,
+        "cold_chain_alert_count": 1,
+        "total_forecast_14d_qty": 1102,
+        "total_restock_qty": 457,
+        "baseline_total_restock_qty": 457,
+        "delta_restock_qty": 0,
+        "restock_variety_count": 5,
+        "total_transfer_cover_qty": 87,
+        "transfer_cover_item_count": 3,
+        "transfer_cover_rate": 19.0,
+        "total_net_procure_qty": 370,
+        "procure_item_count": 4,
+        "procure_variety_count": 4
+      },
+      "matching_summary": {
+        "match_count": 3,
+        "priority_count": 3,
+        "cross_alliance_count": 3,
+        "cold_chain_match_count": 0,
+        "spec_alt_count": 0,
+        "therapeutic_backup_count": 3,
+        "active_dispatch_count": 1
+      },
+      "high_risk_restock": [
+        {
+          "dept_name": "鹤峰中心医院",
+          "std_drug_id": "YP-1003",
+          "common_name": "孟鲁司特钠咀嚼片",
+          "spec": "4mg",
+          "pkg_unit": "盒",
+          "category_l1": "呼吸系统",
+          "inventory_num": 0,
+          "daily_demand": 4.21,
+          "estimated_cover_days": 0,
+          "forecast_14d_qty": 59,
+          "approved_in_transit_qty": 30,
+          "recommended_restock_qty": 42,
+          "risk_label": "断货高危",
+          "storage_label": "遮光密封",
+          "expiry_days_left": 163,
+          "amend_date": "2024-11-05"
+        },
+        {
+          "dept_name": "鹤峰中心医院",
+          "std_drug_id": "YP-1001",
+          "common_name": "布洛芬混悬液",
+          "spec": "100mL:2g",
+          "pkg_unit": "瓶",
+          "category_l1": "肌肉骨骼系统",
+          "inventory_num": 4,
+          "daily_demand": 10.33,
+          "estimated_cover_days": 0.4,
+          "forecast_14d_qty": 145,
+          "approved_in_transit_qty": 0,
+          "recommended_restock_qty": 162,
+          "risk_label": "断货高危",
+          "storage_label": "遮光密封",
+          "expiry_days_left": 260,
+          "amend_date": "2024-09-12"
+        },
+        {
+          "dept_name": "鹤峰中心医院",
+          "std_drug_id": "YP-1004",
+          "common_name": "阿奇霉素干混悬剂",
+          "spec": "0.1g",
+          "pkg_unit": "盒",
+          "category_l1": "全身用抗感染药",
+          "inventory_num": 14,
+          "daily_demand": 11.64,
+          "estimated_cover_days": 1.2,
+          "forecast_14d_qty": 163,
+          "approved_in_transit_qty": 0,
+          "recommended_restock_qty": 173,
+          "risk_label": "断货高危",
+          "storage_label": "常温密封",
+          "expiry_days_left": 277,
+          "amend_date": "2024-08-19"
+        },
+        {
+          "dept_name": "鹤峰中心医院",
+          "std_drug_id": "YP-1008",
+          "common_name": "小儿豉翘清热颗粒",
+          "spec": "2g",
+          "pkg_unit": "盒",
+          "category_l1": "内科（中成药）",
+          "inventory_num": 22,
+          "daily_demand": 5.6,
+          "estimated_cover_days": 3.9,
+          "forecast_14d_qty": 79,
+          "approved_in_transit_qty": 0,
+          "recommended_restock_qty": 69,
+          "risk_label": "断货高危",
+          "storage_label": "常温密封",
+          "expiry_days_left": 104,
+          "amend_date": "2024-03-10"
+        },
+        {
+          "dept_name": "鹤峰中心医院",
+          "std_drug_id": "YP-1006",
+          "common_name": "硫酸沙丁胺醇吸入气雾剂",
+          "spec": "100μg/揿",
+          "pkg_unit": "支",
+          "category_l1": "呼吸系统",
+          "inventory_num": 18,
+          "daily_demand": 1.37,
+          "estimated_cover_days": 13.1,
+          "forecast_14d_qty": 20,
+          "approved_in_transit_qty": 0,
+          "recommended_restock_qty": 11,
+          "risk_label": "库存预警",
+          "storage_label": "遮光密封",
+          "expiry_days_left": 153,
+          "amend_date": "2024-04-03"
+        }
+      ],
+      "matching_suggestions": [
+        {
+          "match_id": "M-hf_lead-tc_lead-YP-1003",
+          "tier": "L1",
+          "std_drug_id": "YP-1003",
+          "common_name": "孟鲁司特钠咀嚼片",
+          "trade_name": "顺尔宁",
+          "spec": "4mg",
+          "pkg_spec": "4mg×7片/盒",
+          "pkg_unit": "盒",
+          "category_l1": "呼吸系统",
+          "image_url": "/drugs/YP-1003.jpg",
+          "storage_mode": "light_shield",
+          "storage_label": "遮光密封",
+          "amend_date": "2024-11-05",
+          "same_alliance": false,
+          "channel_label": "跨医共体省级协调",
+          "receiver_org_id": "hf_lead",
+          "receiver_org": "鹤峰中心医院",
+          "receiver_stock": 0,
+          "receiver_cover_days": 0,
+          "receiver_daily_demand": 4.21,
+          "receiver_risk": "断货高危",
+          "receiver_shortage_count": 3,
+          "receiver_age_groups": [
+            "儿童"
+          ],
+          "donor_org_id": "tc_lead",
+          "donor_org": "通城县人民医院",
+          "donor_stock": 94,
+          "donor_surplus": 66,
+          "donor_batch_no": "B20250803",
+          "donor_expire_date": "2027-02-20",
+          "donor_expiry_days": 84,
+          "donor_near_expiry": true,
+          "suggested_transfer_qty": 39,
+          "net_procure_qty": 3,
+          "expiry_digestion_days": 10,
+          "expiry_digestion_cap": 294,
+          "expiry_digestion_safe": true,
+          "expiry_digestion_capped": false,
+          "is_priority": true,
+          "priority_reasons": [
+            "跨医共体协调",
+            "临期优先周转"
+          ],
+          "ddi_alerts": [],
+          "monograph_checks": [
+            "【储运条件】遮光，防潮，30℃以下密封保存",
+            "【效期核查】调出批次 B20250803 剩余效期 84 天（临期），按接收院日均 4.21 盒 测算约 10 天消化完毕",
+            "【品规一致】同标准品规 4mg（4mg×7片/盒），无需剂量换算；入库核对批号 B20250803"
+          ]
+        },
+        {
+          "match_id": "M-hf_lead-tc_lead-YP-1008",
+          "tier": "L1",
+          "std_drug_id": "YP-1008",
+          "common_name": "小儿豉翘清热颗粒",
+          "trade_name": "同贝",
+          "spec": "2g",
+          "pkg_spec": "2g×6袋/盒",
+          "pkg_unit": "盒",
+          "category_l1": "内科（中成药）",
+          "image_url": "/drugs/YP-1008.jpg",
+          "storage_mode": "normal",
+          "storage_label": "常温密封",
+          "amend_date": "2024-03-10",
+          "same_alliance": false,
+          "channel_label": "跨医共体省级协调",
+          "receiver_org_id": "hf_lead",
+          "receiver_org": "鹤峰中心医院",
+          "receiver_stock": 22,
+          "receiver_cover_days": 3.9,
+          "receiver_daily_demand": 5.6,
+          "receiver_risk": "断货高危",
+          "receiver_shortage_count": 0,
+          "receiver_age_groups": [],
+          "donor_org_id": "tc_lead",
+          "donor_org": "通城县人民医院",
+          "donor_stock": 92,
+          "donor_surplus": 62,
+          "donor_batch_no": "B20251108",
+          "donor_expire_date": "2027-05-22",
+          "donor_expiry_days": 175,
+          "donor_near_expiry": false,
+          "suggested_transfer_qty": 37,
+          "net_procure_qty": 32,
+          "expiry_digestion_days": 7,
+          "expiry_digestion_cap": null,
+          "expiry_digestion_safe": true,
+          "expiry_digestion_capped": false,
+          "is_priority": true,
+          "priority_reasons": [
+            "跨医共体协调"
+          ],
+          "ddi_alerts": [],
+          "monograph_checks": [
+            "【储运条件】密封保存",
+            "【效期核查】调出批次 B20251108 剩余效期 175 天，满足调剂条件",
+            "【品规一致】同标准品规 2g（2g×6袋/盒），无需剂量换算；入库核对批号 B20251108"
+          ]
+        },
+        {
+          "match_id": "M-hf_lead-tc_lead-YP-1006",
+          "tier": "L1",
+          "std_drug_id": "YP-1006",
+          "common_name": "硫酸沙丁胺醇吸入气雾剂",
+          "trade_name": "万托林",
+          "spec": "100μg/揿",
+          "pkg_spec": "100μg×200揿/支",
+          "pkg_unit": "支",
+          "category_l1": "呼吸系统",
+          "image_url": "/drugs/YP-1006.jpg",
+          "storage_mode": "light_shield",
+          "storage_label": "遮光密封",
+          "amend_date": "2024-04-03",
+          "same_alliance": false,
+          "channel_label": "跨医共体省级协调",
+          "receiver_org_id": "hf_lead",
+          "receiver_org": "鹤峰中心医院",
+          "receiver_stock": 18,
+          "receiver_cover_days": 13.1,
+          "receiver_daily_demand": 1.37,
+          "receiver_risk": "库存预警",
+          "receiver_shortage_count": 0,
+          "receiver_age_groups": [],
+          "donor_org_id": "tc_lead",
+          "donor_org": "通城县人民医院",
+          "donor_stock": 62,
+          "donor_surplus": 38,
+          "donor_batch_no": "B20260106",
+          "donor_expire_date": "2027-07-08",
+          "donor_expiry_days": 222,
+          "donor_near_expiry": false,
+          "suggested_transfer_qty": 11,
+          "net_procure_qty": 0,
+          "expiry_digestion_days": 9,
+          "expiry_digestion_cap": null,
+          "expiry_digestion_safe": true,
+          "expiry_digestion_capped": false,
+          "is_priority": true,
+          "priority_reasons": [
+            "跨医共体协调"
+          ],
+          "ddi_alerts": [],
+          "monograph_checks": [
+            "【储运条件】30℃以下避光保存，严禁冷冻及刺破压力罐",
+            "【效期核查】调出批次 B20260106 剩余效期 222 天，满足调剂条件",
+            "【品规一致】同标准品规 100μg/揿（100μg×200揿/支），无需剂量换算；入库核对批号 B20260106"
+          ]
+        }
+      ],
+      "spec_conversion_alerts": [],
+      "prescription_demand": {
+        "total_pres_count": 794,
+        "total_disp_qty": 1571,
+        "pediatric_disp_qty": 788,
+        "elderly_disp_qty": 343
+      },
+      "top_diagnoses": [
+        {
+          "diag_name": "急性上呼吸道感染",
+          "diag_code": "J06.900",
+          "pres_count": 106,
+          "disp_qty": 310.0
+        },
+        {
+          "diag_name": "2型糖尿病",
+          "diag_code": "E11.900",
+          "pres_count": 134,
+          "disp_qty": 203.0
+        },
+        {
+          "diag_name": "肺炎支原体肺炎",
+          "diag_code": "J15.700",
+          "pres_count": 56,
+          "disp_qty": 162.0
+        },
+        {
+          "diag_name": "原发性高血压",
+          "diag_code": "I10.x00",
+          "pres_count": 84,
+          "disp_qty": 140.0
+        },
+        {
+          "diag_name": "流行性感冒",
+          "diag_code": "J11.100",
+          "pres_count": 56,
+          "disp_qty": 122.0
+        },
+        {
+          "diag_name": "急性胃肠炎",
+          "diag_code": "K52.900",
+          "pres_count": 56,
+          "disp_qty": 112.0
+        }
+      ],
+      "pres_by_age": [
+        {
+          "age_group": "儿童",
+          "pres_count": 327,
+          "disp_qty": 788.0
+        },
+        {
+          "age_group": "成人",
+          "pres_count": 249,
+          "disp_qty": 440.0
+        },
+        {
+          "age_group": "老年",
+          "pres_count": 218,
+          "disp_qty": 343.0
+        }
+      ],
+      "pres_by_category": [
+        {
+          "category_l1": "全身用抗感染药",
+          "drug_count": 3,
+          "disp_qty": 334.0
+        },
+        {
+          "category_l1": "肌肉骨骼系统",
+          "drug_count": 2,
+          "disp_qty": 238.0
+        },
+        {
+          "category_l1": "内科（中成药）",
+          "drug_count": 2,
+          "disp_qty": 218.0
+        },
+        {
+          "category_l1": "消化道和代谢",
+          "drug_count": 4,
+          "disp_qty": 203.0
+        },
+        {
+          "category_l1": "呼吸系统",
+          "drug_count": 3,
+          "disp_qty": 198.0
+        },
+        {
+          "category_l1": "血液和造血器官",
+          "drug_count": 2,
+          "disp_qty": 140.0
+        }
+      ],
+      "monthly_pres_trend": [
+        {
+          "month": "2026-09",
+          "pediatric_pres_count": 214,
+          "total_disp_qty": 1018.0,
+          "pediatric_disp_qty": 309.0,
+          "resp_antipyretic_qty": 373.0
+        },
+        {
+          "month": "2026-10",
+          "pediatric_pres_count": 291,
+          "total_disp_qty": 1385.0,
+          "pediatric_disp_qty": 555.0,
+          "resp_antipyretic_qty": 609.0
+        },
+        {
+          "month": "2026-11",
+          "pediatric_pres_count": 327,
+          "total_disp_qty": 1571.0,
+          "pediatric_disp_qty": 788.0,
+          "resp_antipyretic_qty": 770.0
+        }
+      ]
+    }
+  ],
+  "snapshot_id": "c818b8e767cebe88",
+  "files": {
+    "01_湖北省试点医共体_2026年11月红头月报.docx": "1792d0fa0c9ea3055989519aace3d4afc666065ed04f83eb296175eaaf0120c9",
+    "02_鹤峰中心医院_2026年11月缺药与备药月报.docx": "2410cb43768e77f98d519414882a7715eb96a0585d92bfe0bce7d5f79351af49",
+    "03_湖北省试点医共体_儿科呼吸道用药专题研判简报.docx": "f13c7303601b95dd293b3ffed8f69bc6132e0a6eb8ea3b28c96b6d30a0300f91"
+  }
+}

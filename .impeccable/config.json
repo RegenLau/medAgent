@@ -1,0 +1,17 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "side-tab",
+        "value": "*",
+        "files": [
+          "frontend/src/components/miniapp.css"
+        ],
+        "createdAt": "2026-11-29T15:44:08.621Z",
+        "reason": "Codex 核对提交 f80cb20 和 390px 浏览器回执：左线仅标记有署名的药师回复原文，无回复时整块隐藏，回执卡外框无左线。"
+      }
+    ]
+  }
+}

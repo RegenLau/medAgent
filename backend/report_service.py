@@ -2,14 +2,20 @@
 
 from __future__ import annotations
 
+import fcntl
+import hashlib
 import json
+import os
+import shutil
+from contextlib import contextmanager
+from tempfile import TemporaryDirectory
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
 from .analytics import build_monthly_facts, get_monograph_detail
-from .config import DEFAULT_MONTH, PROVINCE_SCOPE, REPORTS_DIR, SAMPLES_DIR
+from .config import DEFAULT_MONTH, PACKAGED_SAMPLES_DIR, PROVINCE_SCOPE, REPORTS_DIR, SAMPLES_DIR
 from .db import get_conn
 from .dsh_agent import conflicting_report_counts, friendly_agent_error, run_monthly_report_skill
 from .ops_service import get_effective_llm_settings
@@ -21,7 +27,7 @@ def report_file_path(job_id: str) -> Path:
     return REPORTS_DIR / f"{job_id}.docx"
 
 
-def create_monthly_job(scope: str, month: str, template_type: str) -> tuple[str, bool]:
+def create_monthly_job(scope: str, month: str, template_type: str, *, focus: str = "") -> tuple[str, bool]:
     facts = build_monthly_facts(scope, month)
     cfg = get_effective_llm_settings()
     year_s, mon_s = month.split("-")
@@ -30,13 +36,15 @@ def create_monthly_job(scope: str, month: str, template_type: str) -> tuple[str,
         if template_type == "provincial_monthly"
         else f"{facts['scope_name']}{year_s}年{int(mon_s)}月缺药与备药月报"
     )
+    focus = focus.strip()
     with get_conn() as conn:
+        conn.execute("BEGIN IMMEDIATE")
         existing = conn.execute(
             """
-            SELECT id FROM reports
-            WHERE scope=? AND month=? AND template_type=? AND status IN ('queued','running')
+            SELECT r.id FROM reports r LEFT JOIN monthly_report_focus f ON f.report_id=r.id
+            WHERE scope=? AND month=? AND template_type=? AND status IN ('queued','running') AND COALESCE(f.focus,'')=?
             """,
-            (scope, month, template_type),
+            (scope, month, template_type, focus),
         ).fetchone()
         if existing:
             return existing["id"], False
@@ -59,13 +67,15 @@ def create_monthly_job(scope: str, month: str, template_type: str) -> tuple[str,
                 str(cfg["model"]),
             ),
         )
+        if focus:
+            conn.execute("INSERT INTO monthly_report_focus VALUES (?,?)", (job_id, focus))
     return job_id, True
 
 
 def run_monthly_job(job_id: str) -> None:
     try:
         with get_conn() as conn:
-            row = conn.execute("SELECT * FROM reports WHERE id=?", (job_id,)).fetchone()
+            row = conn.execute("SELECT r.*, f.focus FROM reports r LEFT JOIN monthly_report_focus f ON f.report_id=r.id WHERE r.id=?", (job_id,)).fetchone()
             if not row:
                 return
             facts = json.loads(row["facts_json"])
@@ -74,7 +84,7 @@ def run_monthly_job(job_id: str) -> None:
             template_type = row["template_type"]
             conn.execute("UPDATE reports SET status='running' WHERE id=?", (job_id,))
 
-        agent_out = run_monthly_report_skill(scope, month, facts)
+        agent_out = run_monthly_report_skill(scope, month, facts, focus=row["focus"] or "")
         out_path = report_file_path(job_id)
         staging = out_path.with_suffix(".partial.docx")
         plain_tpl = "plain_provincial_monthly" if template_type == "provincial_monthly" else "plain_hospital_monthly"
@@ -182,6 +192,7 @@ def export_topic_brief(
     inv = facts["inventory_summary"]
     demand = facts["prescription_demand"]
     ms = facts.get("matching_summary", {})
+    match_text = f"可撮合 {ms['match_count']} 组" if inv.get("snapshot_available") and ms.get("match_count") is not None else "本期缺少库存快照，无法计算可撮合数量"
     draft = {
         "title": title.strip() or f"{facts['scope_name']}药事数据分析报告",
         "question": question,
@@ -190,7 +201,7 @@ def export_topic_brief(
         "key_metrics": [
             {"label": "本期患者缺药登记", "value": f"{kpi['registered']} 笔（未满足 {kpi['pending']} 笔，儿童 {kpi['pediatric_requests']} 笔）", "source": "患者缺药闭环台账"},
             {"label": "库存高危 / 临期批次", "value": f"高危 {inv['high_risk_count']} 条 / 预警 {inv['medium_risk_count']} 条 / 临期 {inv['near_expiry_count']} 条", "source": "HIS库存 + 14天预测引擎"},
-            {"label": "门急诊用药消耗与可撮合", "value": f"门急诊处方 {demand['total_pres_count']} 张（发药 {demand['total_disp_qty']} 包装），可撮合 {ms.get('match_count', 0)} 组", "source": "脱敏处方消耗 + 跨院余缺撮合"},
+            {"label": "门急诊用药消耗与可撮合", "value": f"门急诊处方 {demand['total_pres_count']} 张（发药 {demand['total_disp_qty']} 包装），{match_text}", "source": "脱敏处方消耗 + 跨院余缺撮合"},
         ],
         "monograph_citations": enriched_cites,
         "recommendations": "请各相关医疗机构药剂科结合临床实际复核本报告涉及的备选品规、冷链与效期条件后，通过医共体余缺调度或采购流程执行。",
@@ -252,7 +263,7 @@ def list_reports(scope: str) -> list[dict[str, Any]]:
 
 def get_report(job_id: str, scope: str) -> dict[str, Any] | None:
     with get_conn() as conn:
-        r = conn.execute("SELECT * FROM reports WHERE id=? AND scope=?", (job_id, scope)).fetchone()
+        r = conn.execute("SELECT r.*, f.focus FROM reports r LEFT JOIN monthly_report_focus f ON f.report_id=r.id WHERE r.id=? AND scope=?", (job_id, scope)).fetchone()
     if not r:
         return None
     d = dict(r)
@@ -262,20 +273,111 @@ def get_report(job_id: str, scope: str) -> dict[str, Any] | None:
     return d
 
 
-def generate_takeaway_samples(*, force: bool = True) -> list[str]:
-    """预生成 3 份可带走的红头 Word 演示样稿到 样例/ 目录（使用与系统完全一致的实时快照数据）。"""
-    SAMPLES_DIR.mkdir(parents=True, exist_ok=True)
-    expected = [
-        SAMPLES_DIR / "01_湖北省试点医共体_2026年11月红头月报.docx",
-        SAMPLES_DIR / "02_鹤峰中心医院_2026年11月缺药与备药月报.docx",
-        SAMPLES_DIR / "03_湖北省试点医共体_儿科呼吸道用药专题研判简报.docx",
-    ]
-    if not force and all(p.is_file() and p.stat().st_size > 0 for p in expected):
-        return [str(p) for p in expected]
-    generated: list[str] = []
+SAMPLE_FILES = (
+    "01_湖北省试点医共体_2026年11月红头月报.docx",
+    "02_鹤峰中心医院_2026年11月缺药与备药月报.docx",
+    "03_湖北省试点医共体_儿科呼吸道用药专题研判简报.docx",
+)
+SAMPLE_MANIFEST = "样稿快照.json"
+SAMPLE_ARCHIVE = "历史快照"
 
-    # 1. 湖北省试点医共体 2026年11月红头月报
-    prov_facts = build_monthly_facts(PROVINCE_SCOPE, DEFAULT_MONTH)
+
+def pediatric_trend_text(trend: list[dict], month: str) -> str:
+    rows = sorted((r for r in trend if r["month"] <= month), key=lambda r: r["month"])
+    if not rows or rows[-1]["month"] != month:
+        return f"{month} 缺少儿童门急诊处方数据。"
+    current = rows[-1]
+    if len(rows) == 1:
+        return f"{month} 儿童门急诊处方 {current['pediatric_pres_count']} 张，发药 {current['pediatric_disp_qty']:g} 包装，没有更早期间可供比较。"
+    first = rows[0]
+    parts = []
+    for key, label, unit in (("pediatric_pres_count", "儿童门急诊处方", "张"), ("pediatric_disp_qty", "发药量", "包装")):
+        before, after = first[key], current[key]
+        change = "持平" if before == after else "基期为零，无法计算增幅"
+        if before and before != after:
+            direction = "增长" if after > before else "下降"
+            change = f"{direction} {abs(after - before) / before * 100:.1f}%"
+        parts.append(f"{label}从 {before:g} {unit}变为 {after:g} {unit}，{change}")
+    return f"{first['month']} 至 {month}，" + "。".join(parts) + "。"
+
+
+@contextmanager
+def sample_lock(*, shared: bool = False):
+    SAMPLES_DIR.mkdir(parents=True, exist_ok=True)
+    fd = os.open(SAMPLES_DIR, os.O_RDONLY)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_SH if shared else fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)
+
+
+def _sample_hashes(directory: Path) -> dict[str, str]:
+    return {name: hashlib.sha256((directory / name).read_bytes()).hexdigest()
+            for name in SAMPLE_FILES if (directory / name).is_file()}
+
+
+def sample_history() -> dict[str, Path]:
+    """索引随版本归档的文件及本机历史。调用方在样稿锁内读取。"""
+    snapshots = {}
+    packaged = PACKAGED_SAMPLES_DIR / SAMPLE_MANIFEST
+    if packaged.is_file() and PACKAGED_SAMPLES_DIR != SAMPLES_DIR:
+        snapshots[json.loads(packaged.read_text())["snapshot_id"]] = PACKAGED_SAMPLES_DIR
+    for root in dict.fromkeys((PACKAGED_SAMPLES_DIR, SAMPLES_DIR)):
+        for path in sorted((root / SAMPLE_ARCHIVE).glob(f"*/{SAMPLE_MANIFEST}")):
+            snapshots[path.parent.name] = path.parent
+    return snapshots
+
+
+def generate_takeaway_samples(*, force: bool = True) -> list[str]:
+    """按事实和模板标识复用样稿。替换当前稿前，逐字节归档已有文件。"""
+    prov = build_monthly_facts(PROVINCE_SCOPE, DEFAULT_MONTH)
+    hospital = build_monthly_facts("hf_lead", DEFAULT_MONTH)
+    snapshot = {"template_version": 3, "as_of": prov["as_of"], "facts": [prov, hospital]}
+    digest = hashlib.sha256(json.dumps(snapshot, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
+    snapshot_id = digest[:16]
+    with sample_lock():
+        manifest_path = SAMPLES_DIR / SAMPLE_MANIFEST
+        previous = json.loads(manifest_path.read_text()) if manifest_path.exists() else {}
+        existing = _sample_hashes(SAMPLES_DIR)
+        verified = previous.get("files") == existing and len(existing) == len(SAMPLE_FILES)
+        paths = [str(SAMPLES_DIR / name) for name in SAMPLE_FILES]
+        if verified and previous.get("snapshot_id") == snapshot_id:
+            return paths
+        with TemporaryDirectory(prefix=".samples-", dir=SAMPLES_DIR) as temp:
+            stage = Path(temp)
+            known_dir = sample_history().get(snapshot_id)
+            if known_dir:
+                known = json.loads((known_dir / SAMPLE_MANIFEST).read_text())
+                if known.get("snapshot_id") != snapshot_id or known["files"] != _sample_hashes(known_dir) or set(known["files"]) != set(SAMPLE_FILES):
+                    raise ValueError("已归档的数据快照未通过校验。")
+                for name in SAMPLE_FILES:
+                    shutil.copy2(known_dir / name, stage / name)
+            else:
+                _render_takeaway_samples(stage, prov, hospital, snapshot_id)
+            new_manifest = dict(snapshot, snapshot_id=snapshot_id, files=_sample_hashes(stage))
+            if existing and existing != new_manifest["files"]:
+                archive_id = previous["snapshot_id"] if verified else "legacy-" + hashlib.sha256(json.dumps(existing, sort_keys=True).encode()).hexdigest()[:16]
+                archive = SAMPLES_DIR / SAMPLE_ARCHIVE / archive_id
+                archive.mkdir(parents=True, exist_ok=True)
+                for name, checksum in existing.items():
+                    target = archive / name
+                    if target.is_file() and hashlib.sha256(target.read_bytes()).hexdigest() != checksum:
+                        raise ValueError("历史样稿校验失败，已保留当前文件。")
+                    if not target.exists():
+                        shutil.copy2(SAMPLES_DIR / name, target)
+                if not (archive / SAMPLE_MANIFEST).exists():
+                    history = previous if verified else {"snapshot_id": archive_id, "source": "旧版原稿，未记录生成数据库快照。标识按原文件内容计算。", "files": existing}
+                    record = stage / "history.json"
+                    record.write_text(json.dumps(history, ensure_ascii=False, indent=2))
+                    record.replace(archive / SAMPLE_MANIFEST)
+            (stage / SAMPLE_MANIFEST).write_text(json.dumps(new_manifest, ensure_ascii=False, indent=2))
+            for name in (*SAMPLE_FILES, SAMPLE_MANIFEST):
+                (stage / name).replace(SAMPLES_DIR / name)
+        return paths
+
+
+def _render_takeaway_samples(directory: Path, prov_facts: dict, hf_facts: dict, snapshot_id: str) -> None:
     pk = prov_facts["shortage_kpi"]
     pi = prov_facts["inventory_summary"]
     prov_org_names = "、".join(c["hospital"] for c in prov_facts.get("coverage", []))
@@ -285,12 +387,10 @@ def generate_takeaway_samples(*, force: bool = True) -> list[str]:
         "forecast_and_matching": f"融合近14天门急诊处方趋势与患者未满足缺药修正，试点机构共有断货高危品规{pi['high_risk_count']}条、库存预警{pi['medium_risk_count']}条、临期批次{pi['near_expiry_count']}条。容美镇中心卫生院布洛芬混悬液、鹤峰中心医院孟鲁司特钠咀嚼片及隽水镇社区卫生服务中心盐酸二甲双胍片处于断货高危，建议优先通过医共体内及跨医共体余缺撮合调剂；预混胰岛素调剂须全程核查2-8℃冷链温控记录，二甲双胍不同规格及缓释片须严守剂型与换算红线。",
         "followup_actions": "依托AI数智人药师说明书与DDI库核查要点，各院启用缺药备选目录时须严防布洛芬混悬液备选（对乙酰氨基酚混悬液）与含对乙酰氨基酚复方感冒药重复用药，支原体肺炎不得以头孢克肟替代阿奇霉素，二甲双胍不同规格与缓释片须由医师重开处方。建议鹤峰与通城两地医共体牵头院本周内完成高危儿科药与胰岛素冷链调剂复核。",
     }
-    p1 = SAMPLES_DIR / "01_湖北省试点医共体_2026年11月红头月报.docx"
-    render_redhead_docx(p1, prov_facts, prov_draft, template_type="provincial_monthly")
-    generated.append(str(p1))
+    p1 = directory / SAMPLE_FILES[0]
+    render_redhead_docx(p1, prov_facts, prov_draft, template_type="provincial_monthly", snapshot_id=snapshot_id)
 
     # 2. 鹤峰中心医院 2026年11月缺药与备药月报
-    hf_facts = build_monthly_facts("hf_lead", DEFAULT_MONTH)
     hk = hf_facts["shortage_kpi"]
     hf_draft = {
         "overview": f"2026年11月1日至11月28日，鹤峰中心医院共受理患者缺药登记{hk['registered']}笔，涉及{hk['varieties']}个标准品规，截至11月28日已满足{hk['resolved']}笔，未满足{hk['pending']}笔，其中儿童患者登记占主导。本院缺药闭环与医共体余缺报缺独立建账，避免重复统计。",
@@ -298,16 +398,15 @@ def generate_takeaway_samples(*, force: bool = True) -> list[str]:
         "forecast_and_matching": "预测引擎显示本院孟鲁司特钠咀嚼片已零库存、布洛芬混悬液预计可撑不足1天，须优先落实已发起的跨院调拨及紧急补货；同时本院预混30R胰岛素存在近效期余量，可在核验2-8℃冷链条件下定向调剂支援容美镇中心卫生院。",
         "followup_actions": "建议药剂科48小时内逐笔核实待处理的儿科缺药登记，跟踪通城县人民医院调出的30盒孟鲁司特钠咀嚼片在途入库进度；对布洛芬混悬液紧缺期间经医师评估改用对乙酰氨基酚混悬液的患儿，须依据药品说明书与DDI库在发药环节严防与小儿氨酚黄那敏颗粒重复用药，并按未来14天建议备药量完成儿科退热与抗支原体品种补货复核。",
     }
-    p2 = SAMPLES_DIR / "02_鹤峰中心医院_2026年11月缺药与备药月报.docx"
-    render_redhead_docx(p2, hf_facts, hf_draft, template_type="hospital_monthly")
-    generated.append(str(p2))
+    p2 = directory / SAMPLE_FILES[1]
+    render_redhead_docx(p2, hf_facts, hf_draft, template_type="hospital_monthly", snapshot_id=snapshot_id)
 
     # 3. 专题研判简报（儿科呼吸道用药供需风险专题）
     topic_draft = {
         "title": "2026年11月试点医共体儿科呼吸道与退热用药供需风险专题研判简报",
         "question": "分析 11 月试点医共体儿科呼吸道与退热用药的缺药、处方趋势及安全备选建议",
         "answer": (
-            f"一、需求异动判断：2026年11月试点{prov_facts['hospital_count']}家医院儿童用药门急诊处方量较9月倍增，儿科相关患者缺药登记达{pk['pediatric_requests']}笔（占全部{pk['registered']}笔的核心比重），集中在布洛芬混悬液、孟鲁司特钠咀嚼片（4mg儿童规格）与阿奇霉素干混悬剂。\n"
+            f"一、需求变化。{pediatric_trend_text(prov_facts['monthly_pres_trend'], prov_facts['month'])}本期儿童缺药登记 {pk['pediatric_requests']} 笔。\n"
             "二、断货与撮合研判：容美镇中心卫生院布洛芬混悬液与鹤峰中心医院孟鲁司特钠咀嚼片已零库存，鹤峰中心医院布洛芬混悬液预计可撑不足1天；通城县人民医院现存上述两品规近效期余量，建议优先启动跨院协调调剂。\n"
             "三、临床备选与安全红线：布洛芬混悬液紧张时，经医师评估可参考院内库存充足的对乙酰氨基酚口服混悬液，但须严防与小儿氨酚黄那敏颗粒构成对乙酰氨基酚重复用药（DDI禁用级）；阿奇霉素干混悬剂用于支原体肺炎时，不可由头孢克肟颗粒直接替代（说明书明确对支原体无效）。"
         ),
@@ -330,7 +429,5 @@ def generate_takeaway_samples(*, force: bool = True) -> list[str]:
         ],
         "recommendations": "1. 优先落实通城县人民医院向鹤峰县医共体调剂孟鲁司特钠咀嚼片与布洛芬混悬液，加快临期余量周转；2. 医院药房启用备选目录参考卡时须由医师重新开具处方并经药师双核对；3. 发药交代与备选核查同步严防儿科复方感冒药与退热药重复用药。",
     }
-    p3 = SAMPLES_DIR / "03_湖北省试点医共体_儿科呼吸道用药专题研判简报.docx"
-    render_redhead_docx(p3, prov_facts, topic_draft, template_type="topic_brief")
-    generated.append(str(p3))
-    return generated
+    p3 = directory / SAMPLE_FILES[2]
+    render_redhead_docx(p3, prov_facts, topic_draft, template_type="topic_brief", snapshot_id=snapshot_id)

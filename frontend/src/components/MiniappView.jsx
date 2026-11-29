@@ -51,7 +51,7 @@ function maskPhone(raw) {
 function isValidContact(raw) {
   const clean = String(raw || "").trim();
   if (!clean) return false;
-  return /^1\d{10}$/.test(clean) || /^1\d{2}\*{4}\d{4}$/.test(clean) || /^[\d-*]{7,18}$/.test(clean);
+  return /^1[3-9][0-9]{9}$/.test(clean);
 }
 
 function readContactCache() {
@@ -182,11 +182,14 @@ export default function MiniappView({
   const [recognizingMode, setRecognizingMode] = useState(null);
 
   const [patientAlias, setPatientAlias] = useState("陈**");
-  const [contactPhone, setContactPhone] = useState("186****5303");
+  const [contactPhone, setContactPhone] = useState("");
   const [contactByReqNo, setContactByReqNo] = useState(readContactCache);
   const [ageGroup, setAgeGroup] = useState(null);
   const [expectedDate, setExpectedDate] = useState("2026-11-30");
   const [submitting, setSubmitting] = useState(false);
+  const submittingRef = useRef(false);
+  const confirmedDrugs = useRef([]);
+  const [submissionNotice, setSubmissionNotice] = useState("");
 
   const [progress, setProgress] = useState(null);
   const [innerToast, setInnerToast] = useState("");
@@ -216,14 +219,6 @@ export default function MiniappView({
     }
     return groups;
   }, [orgs]);
-
-  const drugByCommonName = useMemo(() => {
-    const map = new Map();
-    for (const d of allDrugs) {
-      if (!map.has(d.common_name)) map.set(d.common_name, d);
-    }
-    return map;
-  }, [allDrugs]);
 
   const showInnerToast = (msg) => {
     setInnerToast(msg);
@@ -345,7 +340,12 @@ export default function MiniappView({
       showInnerToast(`单次最多添加 ${MAX_DRUGS} 个药品`);
       return false;
     }
+    if (!selectedDrugs.length) {
+      confirmedDrugs.current = [];
+      setSubmissionNotice("");
+    }
     const nextEntry = {
+      requestId: crypto.randomUUID(),
       drug,
       qty: 1,
       sourceChannel: sourceChannel || "搜索选药",
@@ -373,6 +373,7 @@ export default function MiniappView({
       if (replaceList) {
         setSelectedDrugs([
           {
+            requestId: crypto.randomUUID(),
             drug: res.drug,
             qty: 1,
             sourceChannel: res.source_channel,
@@ -399,6 +400,9 @@ export default function MiniappView({
   };
 
   const handleApplyDemoPath = async (demo) => {
+    if (submittingRef.current) return;
+    confirmedDrugs.current = [];
+    setSubmissionNotice("");
     setSelectedOrg(demo.orgId);
     setAgeGroup(demo.ageGroup);
     setPhoneView("register");
@@ -416,6 +420,7 @@ export default function MiniappView({
     if (found) {
       setSelectedDrugs([
         {
+          requestId: crypto.randomUUID(),
           drug: found,
           qty: 1,
           sourceChannel: "搜索选药",
@@ -459,7 +464,7 @@ export default function MiniappView({
 
   const handleSubmit = async (e) => {
     e?.preventDefault();
-    if (submitting) return;
+    if (submittingRef.current) return;
     if (!selectedOrg) {
       showInnerToast("请先选择咨询医院");
       setOrgSheetOpen(true);
@@ -495,12 +500,14 @@ export default function MiniappView({
       return;
     }
 
+    submittingRef.current = true;
     setSubmitting(true);
+    setSubmissionNotice("");
     const createdItems = [];
     const maskedPhone = maskPhone(contactPhone);
     try {
       for (const entry of selectedDrugs) {
-        const { item } = await api.submitShortage({
+        const payload = {
           std_org_id: selectedOrg,
           std_drug_id: entry.drug.std_drug_id,
           patient_alias: patientAlias.trim(),
@@ -508,19 +515,14 @@ export default function MiniappView({
           source_channel: entry.sourceChannel,
           requested_qty: Number(entry.qty || 1),
           expected_date: expectedDate || "2026-11-30",
-        });
+          contact_phone: contactPhone.trim(),
+        };
+        const { item } = await api.submitShortage({ ...payload, client_request_id: entry.requestId });
+        confirmedDrugs.current.push(formatDrugTitle(item));
         createdItems.push(item);
+        setSelectedDrugs((prev) => prev.filter((selected) => selected.requestId !== entry.requestId));
       }
-      setContactByReqNo((prev) => {
-        const next = { ...prev };
-        for (const it of createdItems) {
-          next[it.request_no] = maskedPhone;
-        }
-        writeContactCache(next);
-        return next;
-      });
-      onDataChanged?.();
-      setSelectedDrugs([]);
+      confirmedDrugs.current = [];
       setPhoneView("progress");
       const first = createdItems[0];
       if (createdItems.length === 1) {
@@ -534,9 +536,19 @@ export default function MiniappView({
         showInnerToast(`已提交 ${createdItems.length} 个药品缺药登记`);
       }
     } catch (err) {
-      onToast?.(err.message, "error");
-      showInnerToast(err.message || "提交失败，请重试");
+      const done = confirmedDrugs.current.join("、");
+      setSubmissionNotice((done ? `已登记：${done}。` : "") + `请重试清单中剩余的 ${selectedDrugs.length - createdItems.length} 项。${err.message || ""}`);
     } finally {
+      if (createdItems.length) {
+        setContactByReqNo((prev) => {
+          const next = { ...prev };
+          for (const item of createdItems) next[item.request_no] = maskedPhone;
+          writeContactCache(next);
+          return next;
+        });
+        onDataChanged?.();
+      }
+      submittingRef.current = false;
       if (mountedRef.current) setSubmitting(false);
     }
   };
@@ -672,11 +684,11 @@ export default function MiniappView({
 
                 {phoneView === "register" ? (
                   <>
-                    <div className="ma-body">
+                    <div className="ma-body" inert={submitting || undefined}>
                       <div className="ma-notice">
                         <div className="ma-notice-text">
-                          <div>提交后医院药师将尽快核实并联系您</div>
-                          <div>您提交的信息经脱敏处理，仅用于缺药联系</div>
+                          <div>可在办理进度查看药师回复</div>
+                          <div>手机号仅供本院审批药师就这笔登记回电</div>
                         </div>
                         <button
                           type="button"
@@ -773,6 +785,7 @@ export default function MiniappView({
                       </div>
 
                       <div className="ma-card ma-demand-card">
+                        {submissionNotice && <div role="status" className="ma-selected-note">{submissionNotice}</div>}
                         <div className="ma-demand-header">
                           <span className="ma-demand-title">
                             缺药需求<span className="ma-required">*</span>
@@ -949,13 +962,12 @@ export default function MiniappView({
                         </div>
                       ) : (
                         myRequests.map((req) => {
-                          const matchedDrug = drugByCommonName.get(req.common_name);
                           return (
                             <div key={req.id} className="ma-progress-card">
                               <div className="ma-progress-top">
-                                {matchedDrug?.image_url ? (
+                                {req.image_url ? (
                                   <img
-                                    src={matchedDrug.image_url}
+                                    src={req.image_url}
                                     alt={req.common_name}
                                     className="ma-drug-thumb"
                                   />
@@ -968,11 +980,12 @@ export default function MiniappView({
                                 <div className="ma-drug-meta">
                                   <Flex justify="space-between" align="flex-start" gap={8}>
                                     <span className="ma-drug-name">
-                                      {matchedDrug ? formatDrugTitle(matchedDrug) : req.common_name}
+                                      {formatDrugTitle(req)}
                                     </span>
                                     <span className={statusPillClass(req.status)}>{req.status}</span>
                                   </Flex>
                                   <div className="ma-drug-sub tabular-nums">
+                                    {req.pkg_spec && `${req.pkg_spec} · `}
                                     需求 {req.requested_qty}
                                     {req.requested_unit} · {req.source_channel}
                                     {contactByReqNo[req.request_no] ? ` · ${contactByReqNo[req.request_no]}` : ""}
@@ -998,12 +1011,12 @@ export default function MiniappView({
                                 </div>
                               )}
 
-                              {matchedDrug && (
+                              {req.std_drug_id && (
                                 <Flex justify="flex-end" style={{ marginTop: 8 }}>
                                   <button
                                     type="button"
                                     className="ma-mono-link"
-                                    onClick={() => onOpenMonograph(matchedDrug.std_drug_id)}
+                                    onClick={() => onOpenMonograph(req.std_drug_id)}
                                   >
                                     <FileTextOutlined style={{ fontSize: 11 }} />
                                     <span>查看说明书</span>
@@ -1209,6 +1222,10 @@ export default function MiniappView({
                                   type="button"
                                   className={`ma-org-option ${active ? "is-selected" : ""}`}
                                   onClick={() => {
+                                    if (org.std_org_id !== selectedOrg) {
+                                      confirmedDrugs.current = [];
+                                      setSubmissionNotice("");
+                                    }
                                     setSelectedOrg(org.std_org_id);
                                     setOrgSheetOpen(false);
                                   }}

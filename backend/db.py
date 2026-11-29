@@ -158,6 +158,12 @@ CREATE TABLE IF NOT EXISTS patient_receipts (
 );
 CREATE INDEX IF NOT EXISTS idx_receipt_owner ON patient_receipts(owner_hash);
 
+-- 供本院审批药师按单回电。联系方式与台账、报表和智能体数据分开读取。
+CREATE TABLE IF NOT EXISTS patient_shortage_contacts (
+    request_id TEXT PRIMARY KEY REFERENCES patient_shortage_requests(id) ON DELETE CASCADE,
+    phone TEXT NOT NULL
+);
+
 -- 8. 云药房 2.4 余缺药品登记表 (ygt_hos_drug_dir_surplus_detail)
 CREATE TABLE IF NOT EXISTS ygt_surplus_detail (
     id TEXT PRIMARY KEY,
@@ -267,6 +273,11 @@ CREATE TABLE IF NOT EXISTS reports (
     model TEXT DEFAULT '',
     tools_used_json TEXT DEFAULT '[]',
     verified_numbers INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS monthly_report_focus (
+    report_id TEXT PRIMARY KEY REFERENCES reports(id) ON DELETE CASCADE,
+    focus TEXT NOT NULL
 );
 
 -- 13. 药事智能体 DSH 对话与专题归档表

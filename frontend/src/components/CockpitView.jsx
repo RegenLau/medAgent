@@ -1358,13 +1358,12 @@ function LiveDispatchTicker({ dispatches = [], matches = [], reducedMotion = fal
   const feed = useMemo(() => {
     const list = [];
     for (const r of dispatches.slice(0, 4)) {
-      const inTransit = r.state === "2" && (r.response_state === "0" || r.response_state === "1");
       list.push({
         id: `dp-${r.dispatch_id || `${r.donor_name}-${r.receiver_name}-${r.common_name}`}`,
-        badge: inTransit ? "在途调拨" : r.response_state === "2" ? "调拨办结" : "待院响应",
-        badgeCol: inTransit ? "#2dd4bf" : "#93c5fd",
+        badge: "在途调拨",
+        badgeCol: "#2dd4bf",
         route: `${shortHospRow(r.donor_name)} → ${shortHospRow(r.receiver_name)}`,
-        drug: `${shortMatrixDrug(r.common_name, r.spec)} ${r.transfer_quantity}${r.pkg_unit || ""}`,
+        drug: `${shortMatrixDrug(r.common_name, r.spec)} ${r.in_transit_quantity}${r.pkg_unit || ""}`,
         view: "dispatches",
       });
     }

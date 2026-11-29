@@ -248,6 +248,7 @@ def run_monthly_report_skill(
     scope: str,
     month: str,
     facts: dict[str, Any],
+    *, focus: str = "",
 ) -> dict[str, Any]:
     """触发药事智能体 DSH 的 /monthly-redhead-report 技能，生成经数字白名单核验的月报四段正文。"""
     cfg = get_effective_llm_settings()
@@ -277,6 +278,8 @@ def run_monthly_report_skill(
             f"基于 {facts['scope_name']} {month} 锁定事实快照起草 4 段公文月报正文，"
             f"只输出严格符合 schema 的 JSON 对象，正文所有数字必须出自快照。"
         )
+        if focus:
+            prompt += "\n用户指定的分析重点：" + json.dumps(focus, ensure_ascii=False) + "。请围绕该方向解读快照。缺少依据时说明，核验规则保持有效。"
         with DeepSeekHarness(
             profile="sdk",
             provider="deepseek-official",

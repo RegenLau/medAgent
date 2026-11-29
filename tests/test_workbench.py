@@ -153,6 +153,7 @@ class PharmacyWorkbenchTests(unittest.TestCase):
                     "std_org_id": "tc_ms",
                     "std_drug_id": "YP-1014",
                     "patient_alias": "黎**",
+                    "contact_phone": "13000000000",
                     "age_group": "老年",
                     "source_channel": "处方码识别",
                     "requested_qty": 1,
@@ -174,6 +175,7 @@ class PharmacyWorkbenchTests(unittest.TestCase):
                     "std_org_id": "hf_lead",
                     "std_drug_id": "YP-1001",
                     "patient_alias": "测试患者**",
+                    "contact_phone": "13000000000",
                     "age_group": "儿童",
                     "source_channel": "拍药盒OCR",
                     "requested_qty": 1,
@@ -326,7 +328,7 @@ class PharmacyWorkbenchTests(unittest.TestCase):
         with TestClient(main.app) as alice, TestClient(main.app) as bob:
             progress = "/api/miniapp/shortages?org_id=hf_lead"
             self.assertEqual(alice.get(progress).json()["items"], [])
-            data = {"std_org_id": "hf_lead", "std_drug_id": "YP-1001", "age_group": "成人"}
+            data = {"std_org_id": "hf_lead", "std_drug_id": "YP-1001", "age_group": "成人", "contact_phone": "13000000000"}
             submitted = alice.post("/api/miniapp/shortages", json=data).json()["item"]
             self.assertEqual([i["id"] for i in alice.get(progress).json()["items"]], [submitted["id"]])
             self.assertEqual(bob.get(progress).json()["items"], [])
@@ -730,6 +732,7 @@ class PharmacyWorkbenchTests(unittest.TestCase):
             )
             self.assertEqual(expired.status_code, 422)
 
+            stock = next(d for d in analytics.list_drugs(org_id="hf_lead") if d["std_drug_id"] == "YP-1019")
             surplus_resp = client.post(
                 "/api/surplus",
                 headers=hf_hdr,
@@ -738,8 +741,8 @@ class PharmacyWorkbenchTests(unittest.TestCase):
                     "std_drug_id": "YP-1019",
                     "document_type": "1",
                     "report_quantity": 60,
-                    "batch_no": "ORS202608",
-                    "expire_date": "2027-06-30",
+                    "batch_no": stock["batch_no"],
+                    "expire_date": stock["expire_date"],
                 },
             )
             self.assertEqual(surplus_resp.status_code, 201)
@@ -1177,6 +1180,422 @@ class PharmacyWorkbenchTests(unittest.TestCase):
             mcp_out = mcp_server.query_inventory_forecast(scenario="winter_respiratory", surge_pct=35)
         self.assertEqual(mcp_out["scenario"]["id"], "winter_respiratory")
         self.assertTrue(all("projection_14d" not in x for x in mcp_out["top_risk_items"]))
+
+
+    def test_26_upgrade_keeps_retired_drug_receipts_and_adds_missing_hospitals(self):
+        from unittest.mock import patch
+
+        self.addCleanup(seed_data.seed_all, force_reset=True)
+        template = seed_data.DRUG_CATALOG[0]
+        retired = dict(template, master=dict(template["master"], std_drug_id="YP-1020", release_type="院内制剂"))
+        with patch.object(seed_data, "ORGS_SEED", seed_data.ORGS_SEED[:4]), \
+             patch.object(seed_data, "DRUG_CATALOG", [*seed_data.DRUG_CATALOG, retired]):
+            seed_data.seed_all(force_reset=True)
+            with TestClient(main.app) as patient, patch.object(analytics, "ACTIVE_DRUG_CATALOG", "drug_master"):
+                payload = {"std_org_id": "hf_lead", "age_group": "成人", "contact_phone": "13000000000"}
+                for sku in ("YP-1020", "YP-1001"):
+                    self.assertEqual(patient.post("/api/miniapp/shortages", json=dict(payload, std_drug_id=sku)).status_code, 201)
+                progress = "/api/miniapp/shortages?org_id=hf_lead"
+                before = patient.get(progress).json()["items"]
+        self.assertEqual(len(before), 2)
+        counts = seed_data.seed_all()
+        self.assertEqual(counts["orgs"], 6)
+        self.assertEqual(seed_data.seed_all(), counts)
+        with TestClient(main.app) as upgraded:
+            upgraded.cookies.update(patient.cookies)
+            self.assertEqual(upgraded.get(progress).json()["items"], before)
+            self.assertEqual(upgraded.get("/api/monographs/YP-1020").json()["master"]["std_drug_id"], "YP-1020")
+            self.assertNotIn("YP-1020", {r["std_drug_id"] for r in upgraded.get("/api/drugs").json()["items"]})
+            self.assertEqual(upgraded.post("/api/miniapp/shortages", json=dict(payload, std_drug_id="YP-1020")).status_code, 422)
+        with db.get_conn() as conn:
+            for org in ("hf_zm", "tc_ms"):
+                for table in ("his_hos_drug_inventory", "ygt_drug_directory", "outp_pres_detail_clean", "audit_intervention_summary"):
+                    self.assertGreater(conn.execute(f"SELECT COUNT(*) FROM {table} WHERE std_org_id=?", (org,)).fetchone()[0], 0)
+
+    def test_27_patient_and_pharmacist_see_the_submitted_sku(self):
+        self.addCleanup(seed_data.seed_all, force_reset=True)
+        with TestClient(main.app) as patient, TestClient(main.app) as staff:
+            staff.post("/api/session", json={"scope": "hf_lead"}).raise_for_status()
+            for sku in ("YP-1013", "YP-1011"):
+                data = {"std_org_id": "hf_lead", "std_drug_id": sku, "age_group": "成人", "contact_phone": "13000000000"}
+                response = patient.post("/api/miniapp/shortages", json=data)
+                self.assertEqual(response.status_code, 201)
+                req_id = response.json()["item"]["id"]
+                receipt = next(r for r in patient.get("/api/miniapp/shortages?org_id=hf_lead").json()["items"] if r["id"] == req_id)
+                task = next(r for r in staff.get("/api/shortages?scope=hf_lead").json()["items"] if r["id"] == req_id)
+                self.assertEqual(receipt["std_drug_id"], sku)
+                monograph = patient.get(f"/api/monographs/{sku}").json()["master"]
+                for field in ("std_drug_id", "trade_name", "common_name", "pkg_spec", "image_url"):
+                    self.assertEqual(receipt[field], monograph[field])
+                    self.assertEqual(task[field], monograph[field])
+                image_path = Path(receipt["image_url"].lstrip("/"))
+                self.assertEqual(image_path.stem, sku)
+                self.assertTrue((config.ROOT / "frontend" / "public" / image_path).is_file())
+
+    def test_28_closing_and_reopening_reconciles_with_actual_dispatch(self):
+        self.addCleanup(seed_data.seed_all, force_reset=True)
+        with TestClient(main.app) as client:
+            client.post("/api/session", json={"scope": "hf_lead"}).raise_for_status()
+            path = "/api/surplus/SUR-004?scope=hf_lead"
+            for state, expected in (("5", (30, 0, 0)), ("4", (30, 0, 20))):
+                item = client.patch(path, json={"state": state}).json()["item"]
+                self.assertEqual(tuple(item[k] for k in ("dbz_quantity", "ydb_quantity", "kdb_quantity")), expected)
+                with db.get_conn() as conn:
+                    detail = conn.execute("SELECT out_quantity, in_quantity FROM ygt_dispatch_apply WHERE id='DSP-003'").fetchone()
+                self.assertEqual(tuple(detail), (30, 0))
+            self.assertEqual(client.patch(path, json={"state": "3"}).status_code, 422)
+            with db.get_conn() as conn:
+                conn.execute("UPDATE ygt_surplus_detail SET state='5', dbz_quantity=0, ydb_quantity=50, kdb_quantity=0 WHERE id='SUR-004'")
+                conn.execute("UPDATE ygt_dispatch_apply SET in_quantity=10 WHERE id='DSP-003'")
+            item = client.patch(path, json={"state": "4"}).json()["item"]
+            self.assertEqual(tuple(item[k] for k in ("dbz_quantity", "ydb_quantity", "kdb_quantity")), (20, 10, 20))
+            with db.get_conn() as conn:
+                conn.execute("UPDATE ygt_surplus_detail SET state='5', dbz_quantity=0, ydb_quantity=50, kdb_quantity=0 WHERE id='SUR-004'")
+                conn.execute("UPDATE ygt_dispatch_apply SET response_state='2', in_quantity=30 WHERE id='DSP-003'")
+            item = client.patch(path, json={"state": "4"}).json()["item"]
+            self.assertEqual(tuple(item[k] for k in ("dbz_quantity", "ydb_quantity", "kdb_quantity")), (0, 50, 0))
+
+    def test_29_expiry_reduces_projection_restock_and_transfer_sources(self):
+        self.addCleanup(seed_data.seed_all, force_reset=True)
+        with db.get_conn() as conn:
+            conn.execute("UPDATE his_hos_drug_inventory SET expire_date='2026-11-30' WHERE std_org_id='tc_lead' AND std_drug_id='YP-1013'")
+            conn.execute("UPDATE his_hos_drug_inventory SET expire_date='2026-12-01' WHERE std_org_id='tc_lead' AND std_drug_id='YP-1003'")
+        for scenario in ("baseline", "chronic_holiday"):
+            items = analytics.get_inventory_and_forecast("tc_lead", scenario=scenario)["items"]
+            row = next(r for r in items if r["std_drug_id"] == "YP-1013")
+            self.assertEqual((row["inventory_num"], row["estimated_cover_days"], row["risk_level"], row["stockout_day"]), (164, 2, "high", 2))
+            self.assertGreater(row["recommended_restock_qty"], 0)
+            self.assertGreater(row["projection_14d"][1]["no_action_stock"], 0)
+            self.assertTrue(all(p["no_action_stock"] == 0 for p in row["projection_14d"][2:]))
+        sources = analytics.get_shortage_substitution_check("YP-1003", "hf_lead")["same_drug_transfer_sources"]
+        matches = analytics.get_surplus_matching("hubei")["matches"]
+        self.assertFalse(any(s["std_org_id"] == "tc_lead" for s in sources))
+        self.assertFalse(any(m["donor_org_id"] == "tc_lead" and m["std_drug_id"] == "YP-1003" for m in matches))
+        self.assertEqual(analytics._expiry_losses(100, 2, [(10, 1), (30, 60)], 2, 14), {1: 10, 2: 96})
+        self.assertEqual(analytics._expiry_losses(0, 0, [(10, 2), (30, 60)], 2, 14), {2: 6})
+
+    def test_30_scarce_batch_is_shared_once_by_receiver_in_both_views(self):
+        self.addCleanup(seed_data.seed_all, force_reset=True)
+        with db.get_conn() as conn:
+            conn.execute("""UPDATE his_hos_drug_inventory SET inventory_num=180, threshold_num=180, expire_date='2027-10-01'
+                            WHERE std_drug_id='YP-1003'""")
+            conn.executemany("""UPDATE his_hos_drug_inventory SET inventory_num=?, threshold_num=?
+                                WHERE std_drug_id='YP-1003' AND std_org_id=?""",
+                             [(0, 100, "hf_rm"), (35, 145, "hf_lead"), (160, 100, "tc_lead")])
+        with TestClient(main.app) as client:
+            client.post("/api/session", json={"scope": "hubei"}).raise_for_status()
+            items = client.get("/api/inventory?scope=hubei").json()["items"]
+            matches = client.get("/api/matching?scope=hubei").json()["matches"]
+            transfers = {m["receiver_org_id"]: m for m in matches if m["std_drug_id"] == "YP-1003"}
+            self.assertEqual({k: m["suggested_transfer_qty"] for k, m in transfers.items()}, {"hf_rm": 36, "hf_lead": 24})
+            for org, m in transfers.items():
+                row = next(i for i in items if i["std_drug_id"] == "YP-1003" and i["std_org_id"] == org)
+                self.assertEqual(row["suggested_donor_org_id"], m["donor_org_id"])
+                self.assertEqual(row["transfer_cover_qty"], m["suggested_transfer_qty"])
+                self.assertEqual(row["net_procure_qty"], m["net_procure_qty"])
+                self.assertEqual(row["recommended_restock_qty"], m["net_procure_qty"] + m["suggested_transfer_qty"])
+
+    def test_31_surplus_is_limited_by_batch_stock_dispatch_and_concurrent_reports(self):
+        from concurrent.futures import ThreadPoolExecutor
+
+        self.addCleanup(seed_data.seed_all, force_reset=True)
+        with TestClient(main.app) as client:
+            client.post("/api/session", json={"scope": "hf_lead"}).raise_for_status()
+            empty = {"std_org_id": "hf_lead", "std_drug_id": "YP-1003", "document_type": "1", "report_quantity": 10}
+            self.assertEqual(client.post("/api/surplus", json=empty).status_code, 422)
+            self.assertEqual(client.post("/api/surplus", json=dict(empty, document_type="2")).status_code, 201)
+            stock = next(d for d in analytics.list_drugs(org_id="hf_lead") if d["std_drug_id"] == "YP-1019")
+            form = dict(empty, std_drug_id="YP-1019", batch_no=stock["batch_no"], expire_date=stock["expire_date"])
+            with db.get_conn() as conn:
+                conn.execute("UPDATE his_hos_drug_inventory SET inventory_num=60 WHERE std_org_id='hf_lead' AND std_drug_id='YP-1019'")
+                conn.execute("""UPDATE ygt_dispatch_apply SET grant_org_id='hf_lead', std_drug_id='YP-1019',
+                                out_batch_no=?, transfer_quantity=15, out_quantity=15 WHERE id='DSP-003'""", (stock["batch_no"],))
+            def limit():
+                return next(d["reportable_surplus_qty"] for d in analytics.list_drugs(org_id="hf_lead") if d["std_drug_id"] == "YP-1019")
+            self.assertEqual(limit(), 45)
+            for invalid in (dict(form, report_quantity=46), dict(form, batch_no="未知批号"), dict(form, expire_date="2029-01-01")):
+                self.assertEqual(client.post("/api/surplus", json=invalid).status_code, 422)
+            def reserve():
+                try:
+                    return analytics.create_surplus_report(**dict(form, report_quantity=40))["id"]
+                except ValueError:
+                    return None
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                accepted = [rid for rid in pool.map(lambda _: reserve(), range(2)) if rid]
+            self.assertEqual(len(accepted), 1)
+            self.assertEqual(limit(), 5)
+            path = f"/api/surplus/{accepted[0]}?scope=hf_lead"
+            self.assertEqual(client.patch(path, json={"state": "3"}).status_code, 200)
+            self.assertEqual(limit(), 45)
+            self.assertEqual(client.post("/api/surplus", json=dict(form, report_quantity=44)).status_code, 201)
+            self.assertEqual(client.patch(path, json={"state": "2"}).status_code, 422)
+            self.assertEqual(limit(), 1)
+
+    def test_32_note_edit_keeps_september_close_date_and_audits_status_corrections(self):
+        import json
+
+        self.addCleanup(seed_data.seed_all, force_reset=True)
+        kpi = analytics.build_monthly_facts("hf_lead", "2026-09")["shortage_kpi"]
+        self.assertEqual((kpi["resolved"], kpi["pending"]), (2, 0))
+        path = "/api/shortages/PR-0901?scope=hf_lead"
+        original_date = "2026-09-06 16:20:00"
+        with TestClient(main.app) as client:
+            client.post("/api/session", json={"scope": "hf_lead"}).raise_for_status()
+            payload = {"status": "已满足", "verify_type": "临时断货", "resolution_note": "药师补记", "pharmacist_reviewed": True}
+            item = client.patch(path, json=payload).json()["item"]
+            self.assertEqual((item["resolution_note"], item["resolved_at"]), ("药师补记", original_date))
+            self.assertEqual(analytics.build_monthly_facts("hf_lead", "2026-09")["shortage_kpi"], kpi)
+            reopened = client.patch(path, json=dict(payload, status="处理中")).json()["item"]
+            self.assertEqual(reopened["resolved_at"], "")
+            reclosed = client.patch(path, json=payload).json()["item"]
+            self.assertTrue(reclosed["resolved_at"].startswith(config.SNAPSHOT_DATE))
+        with db.get_conn() as conn:
+            logs = [json.loads(row[0]) for row in conn.execute(
+                "SELECT detail_json FROM ops_audit_logs WHERE category='shortage' AND target LIKE 'QH20260904001%' ORDER BY rowid")]
+        self.assertEqual([(e["previous_status"], e["status"]) for e in logs], [("已满足", "已满足"), ("已满足", "处理中"), ("处理中", "已满足")])
+        self.assertEqual(logs[1]["previous_resolved_at"], original_date)
+        self.assertEqual(logs[2]["resolved_at"], reclosed["resolved_at"])
+
+    def test_33_retry_one_registration_per_patient_and_sku(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from uuid import uuid4
+
+        self.addCleanup(seed_data.seed_all, force_reset=True)
+        with TestClient(main.app) as patient:
+            progress = "/api/miniapp/shortages?org_id=hf_lead"
+            patient.get(progress).raise_for_status()
+            forms = [dict(std_org_id="hf_lead", std_drug_id=sku, age_group="成人", contact_phone="13000000000",
+                          client_request_id=str(uuid4())) for sku in ("YP-1001", "YP-1010", "YP-1004")]
+            def submit(data):
+                response = patient.post("/api/miniapp/shortages", json=data)
+                response.raise_for_status()
+                return response.json()["item"]["id"]
+            for form in forms:
+                with ThreadPoolExecutor(max_workers=2) as pool:
+                    self.assertEqual(len(set(pool.map(submit, (form, form)))), 1)
+            receipts = patient.get(progress).json()["items"]
+            self.assertCountEqual([r["std_drug_id"] for r in receipts], [f["std_drug_id"] for f in forms])
+            self.assertEqual(patient.post("/api/miniapp/shortages", json=dict(forms[0], requested_qty=2)).status_code, 422)
+
+    def test_34_dispatch_at_cutoff_and_partial_receipt(self):
+        self.addCleanup(seed_data.seed_all, force_reset=True)
+        nov = analytics.get_surplus_matching("hubei")
+        self.assertEqual({d["id"]: d["in_transit_quantity"] for d in nov["active_dispatches"]}, {"DSP-003": 30, "DSP-005": 40})
+        self.assertEqual(len(nov["dispatch_ledger"]), 5)
+        self.assertEqual(analytics.build_monthly_facts("hubei", "2026-09")["matching_summary"]["active_dispatch_count"], 0)
+        with db.get_conn() as conn:
+            conn.execute("UPDATE ygt_dispatch_apply SET in_quantity=10, warehouse_time='2026-11-29', response_state='2' WHERE id='DSP-003'")
+        def balance(day):
+            return next(d["in_transit_quantity"] for d in analytics.get_surplus_matching("hf_lead", day)["dispatch_ledger"] if d["id"] == "DSP-003")
+        self.assertEqual((balance("2026-11-28"), balance("2026-11-29")), (30, 20))
+        with db.get_conn() as conn:
+            conn.execute("UPDATE ygt_dispatch_apply SET in_quantity=30 WHERE id='DSP-003'")
+        self.assertEqual(balance("2026-11-29"), 0)
+
+    def test_35_scenario_receiver_and_sku_match_forecast(self):
+        with TestClient(main.app) as client:
+            client.post("/api/session", json={"scope": "hubei"}).raise_for_status()
+            for scenario, pct, expected in (("baseline", 0, 37), ("winter_respiratory", 35, 45)):
+                for scope in ("hubei", "tc_js"):
+                    params = dict(scope=scope, month="2026-11", scenario=scenario, surge_pct=pct)
+                    inv = client.get("/api/inventory", params=params).json()
+                    target = next(r for r in inv["items"] if (r["std_org_id"], r["std_drug_id"]) == ("tc_js", "YP-1018"))
+                    mt = client.get("/api/matching", params=dict(params, scope="tc_js", drug_id=target["std_drug_id"])).json()
+                    self.assertEqual(mt["scenario"]["id"], scenario)
+                    self.assertEqual([(r["receiver_org_id"], r["std_drug_id"], r["suggested_transfer_qty"]) for r in mt["matches"]],
+                                     [("tc_js", "YP-1018", expected)])
+                    self.assertEqual(target["transfer_cover_qty"], expected)
+
+    def test_36_missing_zero_positive_stock_and_topic_word(self):
+        self.addCleanup(seed_data.seed_all, force_reset=True)
+        past = analytics.list_patient_shortages("hf_lead", "2026-10")
+        self.assertEqual([r["current_stock"] for r in past], [None] * 4)
+        current = analytics.list_patient_shortages("hf_lead", "2026-11")
+        self.assertTrue(any(r["current_stock"] == 0 for r in current))
+        self.assertTrue(any(r["current_stock"] > 0 for r in current))
+        with db.get_conn() as conn:
+            conn.execute("UPDATE ygt_surplus_detail SET r_add_time='2026-10-20' WHERE id='SUR-004'")
+        self.assertIsNone(next(r for r in analytics.list_surplus_reports("hubei", month="2026-10") if r["id"] == "SUR-004")["current_stock"])
+        for scope, period, expected in (("hubei", "2026-09", "本期缺少库存快照"), ("hubei", "2026-11", "可撮合 14 组"),
+                                        ("tc_lead", "2026-11", "可撮合 0 组")):
+            out = report_service.export_topic_brief(scope=scope, month=period, title="库存复核", question="核对库存",
+                        answer="请按本期已上报的库存快照核对可调余量。", tools_used=[], monograph_citations=[])
+            with zipfile.ZipFile(report_service.report_file_path(out["id"])) as z:
+                doc = z.read("word/document.xml").decode()
+                self.assertIn(expected, doc)
+                if period == "2026-09":
+                    self.assertNotIn("可撮合 0 组", doc)
+
+    def test_37_samples_verifiable_on_start_and_archivable(self):
+        import hashlib
+        import json
+        from unittest.mock import patch
+        self.addCleanup(seed_data.seed_all, force_reset=True)
+        with tempfile.TemporaryDirectory() as temp, patch.object(report_service, "SAMPLES_DIR", Path(temp)):
+            root = Path(temp)
+            for name in report_service.SAMPLE_FILES:
+                (root / name).write_bytes(("旧版文件" + name).encode())
+            before = {name: (root / name).read_bytes() for name in report_service.SAMPLE_FILES}
+            report_service.generate_takeaway_samples(force=False)
+            manifest = json.loads((root / report_service.SAMPLE_MANIFEST).read_text())
+            archive = next((root / report_service.SAMPLE_ARCHIVE).iterdir())
+            self.assertTrue(archive.name.startswith("legacy-"))
+            for name, old in before.items():
+                self.assertEqual((archive / name).read_bytes(), old)
+                self.assertEqual(hashlib.sha256((root / name).read_bytes()).hexdigest(), manifest["files"][name])
+                with zipfile.ZipFile(root / name) as z:
+                    self.assertIn(manifest["snapshot_id"], z.read("docProps/core.xml").decode())
+                    self.assertIn(manifest["snapshot_id"], z.read("word/footer1.xml").decode())
+            self.assertEqual(manifest["facts"][0], analytics.build_monthly_facts("hubei"))
+            with zipfile.ZipFile(root / report_service.SAMPLE_FILES[0]) as z:
+                doc = z.read("word/document.xml").decode()
+                for text in ("可撮合 14 组", "处方 3124 张", "发药 5249 包装", "在途调拨 2 单"):
+                    self.assertIn(text, doc)
+            report_service.generate_takeaway_samples(force=False)
+            self.assertEqual(len(list((root / report_service.SAMPLE_ARCHIVE).iterdir())), 1)
+            with db.get_conn() as conn:
+                conn.execute("UPDATE ygt_dispatch_apply SET in_quantity=30, warehouse_time='2026-11-28' WHERE id='DSP-003'")
+            report_service.generate_takeaway_samples(force=False)
+            self.assertNotEqual(json.loads((root / report_service.SAMPLE_MANIFEST).read_text())["snapshot_id"], manifest["snapshot_id"])
+            self.assertTrue((root / report_service.SAMPLE_ARCHIVE / manifest["snapshot_id"] / report_service.SAMPLE_FILES[0]).is_file())
+
+    def test_38_pediatric_distinct_prescriptions_and_packages(self):
+        facts = analytics.build_monthly_facts("hubei")
+        trend = facts["monthly_pres_trend"]
+        self.assertEqual([(r["pediatric_pres_count"], r["pediatric_disp_qty"]) for r in (trend[0], trend[-1])], [(815, 1064), (1425, 2706)])
+        wording = report_service.pediatric_trend_text(trend, "2026-11")
+        for detail in ("815 张", "1425 张", "74.8%", "1064 包装", "2706 包装", "154.3%"):
+            self.assertIn(detail, wording)
+        self.assertNotIn("1425 张", report_service.pediatric_trend_text(trend, "2026-10"))
+        changed = [dict(trend[0], pediatric_pres_count=0, pediatric_disp_qty=100), dict(trend[-1], pediatric_pres_count=2, pediatric_disp_qty=80)]
+        word = report_service.pediatric_trend_text(changed, "2026-11")
+        self.assertIn("基期为零", word)
+        self.assertIn("下降 20.0%", word)
+        self.assertIn("持平", report_service.pediatric_trend_text([trend[0], dict(trend[0], month="2026-11")], "2026-11"))
+
+    def test_39_user_focus_job_dedup_and_real_prompt(self):
+        import json
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        self.addCleanup(seed_data.seed_all, force_reset=True)
+        focuses = ("只关注儿科与冷链", "只关注老年慢病")
+        a, b = [report_service.create_monthly_job("hubei", "2026-11", "provincial_monthly", focus=s) for s in focuses]
+        self.assertTrue(a[1] and b[1])
+        self.assertNotEqual(a[0], b[0])
+        self.assertEqual(report_service.create_monthly_job("hubei", "2026-11", "provincial_monthly", focus=" "+focuses[0]+" "), (a[0], False))
+        cfg = dict(ops_service.get_effective_llm_settings(), key_configured=True, api_key="local-fixture", base_url="http://127.0.0.1")
+        body = "请药剂科按照所选重点核对当月登记与库存，复核相关处置。"
+        draft = dict.fromkeys(("overview", "disease_population_analysis", "forecast_and_matching", "followup_actions"), body)
+        with patch.object(dsh_agent, "get_effective_llm_settings", return_value=cfg), patch.object(dsh_agent, "DeepSeekHarness") as stub, \
+             patch.object(dsh_agent, "_read_trace", return_value=[{"tool": "get_locked_monthly_facts"}]):
+            harness = stub.return_value.__enter__.return_value
+            harness.run.return_value = SimpleNamespace(finish_reason="completed", final_response=json.dumps(draft, ensure_ascii=False))
+            for job, focus in zip((a,b), focuses):
+                report_service.run_monthly_job(job[0])
+                record = report_service.get_report(job[0], "hubei")
+                self.assertEqual((record["status"], record["focus"]), ("ready", focus))
+                self.assertIn(focus, harness.run.call_args.args[0])
+                self.assertNotIn(focus, str(record["facts"]))
+            draft["overview"] += "未经证实的用量为 99999123 包装。"
+            harness.run.return_value.final_response = json.dumps(draft, ensure_ascii=False)
+            with self.assertRaisesRegex(ValueError, "未核验数字"):
+                dsh_agent.run_monthly_report_skill("hubei", "2026-11", record["facts"], focus="核查 99999123 包装")
+
+    def test_40_patient_callback_only_by_approving_hospital(self):
+        import json
+        self.addCleanup(seed_data.seed_all, force_reset=True)
+        with TestClient(main.app) as patient, TestClient(main.app) as staff:
+            form = dict(std_org_id="hf_lead", std_drug_id="YP-1001", age_group="成人")
+            for invalid in ({}, {"contact_phone":"130****0000"}, {"contact_phone":"abc"}):
+                self.assertEqual(patient.post("/api/miniapp/shortages", json={**form, **invalid}).status_code, 422)
+            number = "13000000001"
+            item = patient.post("/api/miniapp/shortages", json=dict(form, contact_phone=number)).json()["item"]
+            addr = f"/api/shortages/{item['id']}/contact"
+            self.assertNotIn(number, str(item))
+            self.assertNotIn("current_stock", item)
+            self.assertNotIn(number, patient.get("/api/miniapp/shortages?org_id=hf_lead").text)
+            self.assertEqual(patient.get(addr).status_code, 403)
+            for identity, status in (({"scope":"hubei"},403), ({"scope":"YGT_HF"},403), ({"account_id":"acc_hf_lead_viewer"},403),
+                                     ({"account_id":"acc_hf_rm_pharm"},404), ({"account_id":"acc_hf_lead_pharm"},200)):
+                staff.post("/api/session", json=identity).raise_for_status()
+                res = staff.get(addr)
+                self.assertEqual(res.status_code, status)
+                if status == 200:
+                    self.assertTrue(res.json()["phone"] == number)
+                else:
+                    self.assertNotIn(number, res.text)
+                self.assertNotIn(number, staff.get("/api/shortages").text)
+            self.assertIsNone(staff.get("/api/shortages/PR-0901/contact").json()["phone"])
+            with TestClient(main.app) as admin:
+                admin.post("/api/session", json={"scope": "hubei"}).raise_for_status()
+                for role_id, account_id in (("hospital_viewer", "acc_hf_lead_viewer"), ("hospital_pharmacist", "acc_hf_lead_pharm")):
+                    staff.post("/api/session", json={"account_id": account_id}).raise_for_status()
+                    original = staff.get("/api/bootstrap").json()["actor"]["permissions"]
+                    changed = set(original)
+                    if role_id == "hospital_viewer":
+                        changed.add("approve_shortage")
+                    else:
+                        changed.discard("approve_shortage")
+                    path = f"/api/admin/roles/{role_id}"
+                    try:
+                        admin.patch(path, json={"permissions": sorted(changed)}).raise_for_status()
+                        self.assertEqual(staff.get(addr).status_code, 403)
+                    finally:
+                        admin.patch(path, json={"permissions": original}).raise_for_status()
+
+            self.assertNotIn(number, json.dumps(analytics.build_monthly_facts("hubei")))
+            with db.get_conn() as conn:
+                logs = [str(tuple(r)) for r in conn.execute("SELECT * FROM ops_audit_logs WHERE target=? AND action='查看回电号码'", (item["id"],))]
+            self.assertTrue(logs)
+            self.assertNotIn(number, str(logs))
+
+    def test_41_read_permission_revocation_restoration_and_scope(self):
+        with TestClient(main.app) as admin, TestClient(main.app) as reader:
+            admin.post("/api/session", json={"scope":"hubei"}).raise_for_status()
+            reader.post("/api/session", json={"account_id":"acc_hf_lead_viewer"}).raise_for_status()
+            path = "/api/admin/roles/hospital_viewer"
+            original = reader.get("/api/bootstrap").json()["actor"]["permissions"]
+            try:
+                for perms, status in (([],403), (original,200)):
+                    admin.patch(path, json={"permissions":perms}).raise_for_status()
+                    for api_path in ("overview", "inventory", "matching", "shortages", "surplus", "reports"):
+                        self.assertEqual(reader.get(f"/api/{api_path}?scope=hf_lead").status_code, status)
+                    detail = reader.get("/api/monographs/YP-1001").json()
+                    self.assertEqual(detail["fields_count"], 37)
+                    expected_orgs = {"hf_lead"} if status == 200 else set()
+                    self.assertEqual({s["std_org_id"] for s in detail["hospital_stocks"]}, expected_orgs)
+                    self.assertEqual(reader.get("/api/inventory?scope=tc_lead").status_code, 403)
+            finally:
+                admin.patch(path, json={"permissions":original}).raise_for_status()
+
+    def test_42_packaged_and_runtime_sample_snapshots(self):
+        import hashlib
+        import json
+        self.addCleanup(seed_data.seed_all, force_reset=True)
+        packaged = config.ROOT / "样例"
+        manifest = json.loads((packaged / report_service.SAMPLE_MANIFEST).read_text())
+        facts = manifest["facts"][0]
+        self.assertEqual(facts, analytics.build_monthly_facts("hubei"))
+        self.assertEqual((facts["matching_summary"]["match_count"], facts["prescription_demand"]["total_pres_count"],
+                          facts["prescription_demand"]["total_disp_qty"]), (14,3124,5249))
+        with db.get_conn() as conn:
+            conn.execute("UPDATE ygt_dispatch_apply SET in_quantity=30, warehouse_time='2026-11-28' WHERE id='DSP-003'")
+        with TestClient(main.app) as client:
+            client.post("/api/session", json={"scope":"hubei"}).raise_for_status()
+            index = client.get("/api/samples").json()
+            self.assertNotEqual(index["snapshot_id"], manifest["snapshot_id"])
+            baseline = next(h for h in index["history"] if h["snapshot_id"] == manifest["snapshot_id"])
+            self.assertEqual(len(baseline["items"]), 3)
+            for item in baseline["items"]:
+                archived = client.get(item["download_url"])
+                archived.raise_for_status()
+                expected = (packaged / item["filename"]).read_bytes()
+                self.assertEqual(archived.content, expected)
+                self.assertEqual(hashlib.sha256(expected).hexdigest(), manifest["files"][item["filename"]])
+            self.assertTrue(any(h["snapshot_id"].startswith("legacy-") for h in index["history"]))
+            client.post("/api/session", json={"scope":"hf_lead"}).raise_for_status()
+            self.assertEqual(len(client.get("/api/samples").json()["items"]), 1)
+            self.assertEqual(client.get(baseline["items"][0]["download_url"]).status_code,404)
 
 
 if __name__ == "__main__":

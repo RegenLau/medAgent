@@ -74,6 +74,7 @@ function WorkbenchShell({ isDark, onToggleTheme }) {
     const targetScope = route === "hospital" ? hospitalId : route === "admin" ? "hubei" : commissionScope;
     let active = true;
     setBootError("");
+    setBoot(null);
     const setup =
       route === "miniapp"
         ? Promise.resolve({ ticket: "" })
@@ -292,6 +293,7 @@ function WorkbenchShell({ isDark, onToggleTheme }) {
           scope: effectiveScope,
           month,
           template_type: templateType,
+          focus: cleanQ,
         });
 
         let det = null;

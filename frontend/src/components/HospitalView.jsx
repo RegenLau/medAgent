@@ -63,6 +63,25 @@ const SURPLUS_STATE_META = {
   "5": { label: "已完成", color: "success" },
 };
 
+function PatientCallback({ requestId, onToast }) {
+  const [phone, setPhone] = useState(undefined);
+  const [loading, setLoading] = useState(false);
+  if (phone === null) return <Text type="secondary">这笔登记未留手机号</Text>;
+  if (phone) return <a href={`tel:${phone}`}>回电 {phone}</a>;
+  const readContact = async () => {
+    setLoading(true);
+    try {
+      const result = await api.patientContact(requestId);
+      setPhone(result.phone);
+    } catch (err) {
+      onToast?.(err.message, "error");
+    } finally {
+      setLoading(false);
+    }
+  };
+  return <Button size="small" loading={loading} onClick={readContact}>查看回电号码</Button>;
+}
+
 export default function HospitalView({
   orgs = [],
   orgId,
@@ -97,7 +116,9 @@ export default function HospitalView({
   onRevealDone,
 }) {
   const { notification } = AntdApp.useApp();
-  const [activeNav, setActiveNav] = useState("shortages");
+  const [requestedNav, setActiveNav] = useState("shortages");
+  const canView = Boolean(boot?.actor?.permissions?.includes("view_overview"));
+  const activeNav = canView ? requestedNav : "chat";
   const [shortageTab, setShortageTab] = useState("patient");
   const [overview, setOverview] = useState(null);
   const [shortages, setShortages] = useState([]);
@@ -148,6 +169,7 @@ export default function HospitalView({
 
   useEffect(() => {
     let active = true;
+    if (!canView) return;
     api
       .drugs("", "", orgId)
       .then((res) => active && setDrugCatalog(res?.items || []))
@@ -155,10 +177,11 @@ export default function HospitalView({
     return () => {
       active = false;
     };
-  }, [orgId, refreshKey]);
+  }, [orgId, refreshKey, canView]);
 
   useEffect(() => {
     let active = true;
+    if (!canView) return;
     Promise.all([
       api.overview(orgId, month),
       api.shortages(orgId, month),
@@ -186,10 +209,10 @@ export default function HospitalView({
       })
       .catch((e) => active && onToast?.(e.message, "error"));
     return () => { active = false; };
-  }, [orgId, month, refreshKey]);
+  }, [orgId, month, refreshKey, canView]);
 
   useEffect(() => {
-    if (!checkKey) return;
+    if (!canView || !checkKey) return;
     let active = true;
     setCheckResult(null);
     setSubLoading(true);
@@ -205,7 +228,7 @@ export default function HospitalView({
     return () => {
       active = false;
     };
-  }, [checkKey, checkAttempt]);
+  }, [canView, checkKey, checkAttempt]);
 
   const syncFormFromReq = (r) => {
     selectedRef.current = r;
@@ -658,24 +681,22 @@ export default function HospitalView({
   }, [drugCatalog]);
 
   const suggestQtyForDrug = (drugId, docType) => {
-    const invRow = orgInventoryByDrug.get(drugId);
-    if (!invRow) return 20;
-    if (docType === "2") {
-      return Math.max(1, invRow.recommended_restock_qty || invRow.forecast_14d_qty || 20);
+    if (docType === "1") {
+      const limit = drugById.get(drugId)?.reportable_surplus_qty || 0;
+      return limit > 0 ? Math.min(10000, Math.ceil(limit / 2)) : null;
     }
-    const stock = Number(invRow.inventory_num || 0);
-    if (stock <= 0) return 10;
-    return Math.max(1, Math.min(stock, Math.ceil(stock * 0.5)));
+    const invRow = orgInventoryByDrug.get(drugId);
+    return Math.max(1, invRow?.recommended_restock_qty || invRow?.forecast_14d_qty || 20);
   };
 
   const openSurplusModal = (preset = {}) => {
     const docType = preset.document_type || "2";
     const drugId = preset.std_drug_id || "";
-    const invRow = drugId ? orgInventoryByDrug.get(drugId) : null;
+    const invRow = drugById.get(drugId);
     setSurplusForm({
       document_type: docType,
       std_drug_id: drugId,
-      report_quantity: preset.report_quantity ?? (drugId ? suggestQtyForDrug(drugId, docType) : 20),
+      report_quantity: preset.report_quantity ?? suggestQtyForDrug(drugId, docType),
       batch_no: preset.batch_no ?? (invRow?.batch_no || ""),
       expire_date: preset.expire_date ?? (invRow?.expire_date || ""),
       contact_person: currentOrg?.leader || "",
@@ -687,21 +708,17 @@ export default function HospitalView({
 
   const openSurplusModalFromInventory = (row) => {
     const docType = row.risk_level === "high" || row.risk_level === "medium" ? "2" : "1";
-    const qty =
-      docType === "2"
-        ? Math.max(1, row.recommended_restock_qty || row.forecast_14d_qty || 20)
-        : Math.max(1, Math.min(Number(row.inventory_num || 20), Math.ceil(Number(row.inventory_num || 20) * 0.5)));
     openSurplusModal({
       document_type: docType,
       std_drug_id: row.std_drug_id,
-      report_quantity: qty,
+      report_quantity: docType === "2" ? row.recommended_restock_qty || row.forecast_14d_qty || 20 : null,
       batch_no: row.batch_no || "",
       expire_date: row.expire_date || "",
     });
   };
 
   const handleSurplusDrugChange = (drugId) => {
-    const invRow = orgInventoryByDrug.get(drugId);
+    const invRow = drugById.get(drugId);
     setSurplusForm((prev) => ({
       ...prev,
       std_drug_id: drugId,
@@ -712,11 +729,16 @@ export default function HospitalView({
   };
 
   const handleSurplusDocTypeChange = (docType) => {
-    setSurplusForm((prev) => ({
-      ...prev,
-      document_type: docType,
-      report_quantity: prev.std_drug_id ? suggestQtyForDrug(prev.std_drug_id, docType) : prev.report_quantity,
-    }));
+    setSurplusForm((prev) => {
+      const stock = drugById.get(prev.std_drug_id);
+      return {
+        ...prev,
+        document_type: docType,
+        report_quantity: suggestQtyForDrug(prev.std_drug_id, docType),
+        batch_no: docType === "1" ? stock?.batch_no || "" : prev.batch_no,
+        expire_date: docType === "1" ? stock?.expire_date || "" : prev.expire_date,
+      };
+    });
   };
 
   const handleSubmitSurplus = async () => {
@@ -858,6 +880,10 @@ export default function HospitalView({
     surplusTypeFilter !== "all" || surplusStateFilter !== "all" || Boolean(surplusQuery.trim());
 
   const surplusColumns = [
+    {
+      title: "本院可用库存", dataIndex: "current_stock", width: 108,
+      render: (qty, row) => qty == null ? "缺少库存快照" : `${qty} ${row.pkg_unit}`,
+    },
     {
       title: "单号 / 时间",
       key: "apply",
@@ -1048,6 +1074,8 @@ export default function HospitalView({
 
   const selectedModalDrug = surplusForm.std_drug_id ? drugById.get(surplusForm.std_drug_id) : null;
   const selectedModalInv = surplusForm.std_drug_id ? orgInventoryByDrug.get(surplusForm.std_drug_id) : null;
+  const reportingSurplus = surplusForm.document_type === "1";
+  const surplusLimit = Math.min(10000, selectedModalDrug?.reportable_surplus_qty || 0);
 
   const isChatView = activeNav === "chat";
   const isNewChatActive = isChatView && (!activeThread || activeThread.turns.length === 0);
@@ -1085,7 +1113,7 @@ export default function HospitalView({
       actorLabel={`${currentOrg?.dept_name || "医院端"} · 药剂科`}
       orgs={orgs}
       activeScopeKey={orgId}
-      navItems={navItems}
+      navItems={canView ? navItems : []}
       activeNav={activeNav}
       onSelectNav={setActiveNav}
       onNewChatTask={() => {
@@ -1093,7 +1121,7 @@ export default function HospitalView({
         setActiveNav("chat");
       }}
       isNewChatActive={isNewChatActive}
-      threads={threads}
+      threads={canView ? threads : []}
       activeThreadId={activeThreadId}
       onSelectThread={(id) => {
         onSelectThread?.(id);
@@ -1116,7 +1144,7 @@ export default function HospitalView({
       scrollResetKey={shortageTab}
       pageTitle={
         isChatView
-          ? activeThread?.title || "药事智能体"
+          ? (canView && activeThread?.title) || "药事智能体"
           : activeNav === "shortages"
             ? shortageTopbarTitle
             : `${currentOrg?.dept_name || "医院药师工作台"} · ${NAV_TITLES[activeNav] || ""}`
@@ -1157,7 +1185,8 @@ export default function HospitalView({
       }
     >
       {/* 视图 0：WorkBuddy 对话任务视图 */}
-      {isChatView && (
+      {boot?.actor && !canView && <Empty description="当前角色没有查看供需全景与库存的权限" />}
+      {isChatView && canView && (
         <AgentChatPane
           thread={activeThread}
           running={runningChat}
@@ -1213,6 +1242,10 @@ export default function HospitalView({
           </Col>
 
           <Col xs={24} xl={14}>
+            {selectedReq?.std_org_id === orgId && boot?.actor?.scope === orgId && boot.actor.portal_type === "hospital"
+              && boot.actor.role_id === "hospital_pharmacist" && boot.actor.permissions.includes("approve_shortage") && (
+                <PatientCallback key={`${boot.actor.account_id}-${selectedReq.id}`} requestId={selectedReq.id} onToast={onToast} />
+              )}
             {selectedReq ? (
               isSelectedResolved ? (
                 <Card
@@ -1419,7 +1452,8 @@ export default function HospitalView({
                           </Form.Item>
                         </Col>
                         <Col xs={24} sm={8}>
-                          <Form.Item label="拟调出方（选填）" style={{ marginBottom: 10 }}>
+                          <Form.Item label="拟调出方（选填）" style={{ marginBottom: 10 }}
+                            tooltip={subCard && `仅显示剩余效期超过 ${subCard.transfer_expiry_buffer_days} 天的可调批次`}>
                             <Select
                               allowClear
                               placeholder="本院自行处置"
@@ -1617,6 +1651,7 @@ export default function HospitalView({
         okText={surplusForm.state === "0" ? "保存待提交草稿" : "提交并上报省平台"}
         cancelText="取消"
         confirmLoading={surplusSubmitting}
+        okButtonProps={{ disabled: reportingSurplus && !(surplusForm.report_quantity > 0 && surplusForm.report_quantity <= surplusLimit) }}
       >
         <Form layout="vertical" style={{ marginTop: 12 }}>
           <Form.Item label="单据类型" required style={{ marginBottom: 14 }}>
@@ -1700,17 +1735,19 @@ export default function HospitalView({
             <Col xs={24} sm={12}>
               <Form.Item
                 label={surplusForm.document_type === "2" ? "短缺上报数量" : "可调积压数量"}
+                extra={reportingSurplus && selectedModalDrug ? `本批次可登记 ${selectedModalDrug.reportable_surplus_qty ?? 0} ${selectedModalDrug.pkg_unit}` : null}
                 required
                 style={{ marginBottom: 14 }}
               >
                 <Space.Compact style={{ width: "100%" }}>
                   <InputNumber
                     min={1}
-                    max={10000}
+                    max={reportingSurplus && surplusLimit > 0 ? surplusLimit : 10000}
+                    disabled={reportingSurplus && !surplusLimit}
                     precision={0}
                     style={{ width: "100%" }}
                     value={surplusForm.report_quantity}
-                    onChange={(v) => setSurplusForm((prev) => ({ ...prev, report_quantity: v ?? 1 }))}
+                    onChange={(v) => setSurplusForm((prev) => ({ ...prev, report_quantity: v }))}
                   />
                   <Button disabled style={{ color: token.colorTextSecondary }}>
                     {selectedModalDrug?.pkg_unit || "盒"}
@@ -1741,7 +1778,8 @@ export default function HospitalView({
                 style={{ marginBottom: 14 }}
               >
                 <Input
-                  placeholder={surplusForm.document_type === "1" ? "必填，如 B20260301" : "选填，默认带出 HIS 最近批号"}
+                  placeholder={reportingSurplus ? "由本院库存带出" : "选填，默认带出 HIS 最近批号"}
+                  readOnly={reportingSurplus}
                   value={surplusForm.batch_no}
                   onChange={(e) => setSurplusForm((prev) => ({ ...prev, batch_no: e.target.value }))}
                 />
@@ -1755,6 +1793,7 @@ export default function HospitalView({
               >
                 <Input
                   type="date"
+                  readOnly={reportingSurplus}
                   value={surplusForm.expire_date}
                   onChange={(e) => setSurplusForm((prev) => ({ ...prev, expire_date: e.target.value }))}
                 />

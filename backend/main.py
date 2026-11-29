@@ -8,17 +8,19 @@ import hashlib
 import hmac
 import json
 import queue
+import re
 import secrets
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from typing import Any, Literal
 from urllib.parse import urlsplit
+from uuid import UUID
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, SecretStr
 from sse_starlette.sse import EventSourceResponse
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
@@ -139,6 +141,11 @@ def require_permission(
         raise HTTPException(403, f"当前角色「{actor_ctx['role_name']}」缺少「{label}」权限，操作已拦截。")
 
 
+def overview_actor(actor_ctx: dict[str, Any] = Depends(current_actor_ctx)) -> str:
+    require_permission(actor_ctx, "view_overview", category="access", action="读取供需与库存", target=actor_ctx["scope"])
+    return str(actor_ctx["scope"])
+
+
 def staff_scope(actor: str, requested: str | None) -> str:
     if actor == "patient":
         raise HTTPException(403, "请先选择工作台演示身份。")
@@ -234,6 +241,8 @@ class PatientShortageCreate(BaseModel):
     source_channel: Literal["拍药盒OCR", "扫69码", "搜索选药", "处方码识别"] = "拍药盒OCR"
     requested_qty: int = Field(default=1, ge=1, le=20)
     expected_date: str = "2026-11-30"
+    contact_phone: SecretStr
+    client_request_id: UUID | None = None
 
 
 class ShortageUpdate(BaseModel):
@@ -261,6 +270,7 @@ class SurplusStateUpdate(BaseModel):
 
 
 class MonthlyReportCreate(BaseModel):
+    focus: str = Field(default="", max_length=600)
     scope: str | None = None
     month: str = DEFAULT_MONTH
     template_type: Literal["provincial_monthly", "hospital_monthly"] = "provincial_monthly"
@@ -419,11 +429,11 @@ def search_drugs(
     category: str = "",
     drug_type: str = "",
     org_id: str = "",
-    actor: str = Depends(current_actor),
+    actor_ctx: dict[str, Any] = Depends(current_actor_ctx),
 ):
     scoped_org = ""
     if org_id.strip():
-        scoped_org = staff_scope(actor, org_id.strip())
+        scoped_org = staff_scope(overview_actor(actor_ctx), org_id.strip())
         if not any(o["std_org_id"] == scoped_org for o in analytics.list_orgs()):
             raise HTTPException(422, "所选机构无效。")
     return {
@@ -437,15 +447,22 @@ def search_drugs(
 
 
 @app.get("/api/monographs/{std_drug_id}")
-def monograph_detail(std_drug_id: str):
+def monograph_detail(std_drug_id: str, actor_ctx: dict[str, Any] = Depends(current_actor_ctx)):
     try:
-        return analytics.get_monograph_detail(std_drug_id)
+        detail = analytics.get_monograph_detail(std_drug_id)
+        if not ops_service.has_permission(actor_ctx, "view_overview"):
+            detail["hospital_stocks"] = []
+        elif actor_ctx["scope"] != PROVINCE_SCOPE:
+            _, orgs = analytics.resolve_scope_orgs(actor_ctx["scope"])
+            allowed = {org["std_org_id"] for org in orgs}
+            detail["hospital_stocks"] = [row for row in detail["hospital_stocks"] if row["std_org_id"] in allowed]
+        return detail
     except ValueError as exc:
         raise HTTPException(404, str(exc)) from None
 
 
 @app.get("/api/substitution/{std_drug_id}")
-def substitution_card(std_drug_id: str, org_id: str = Query(default="hf_lead"), actor: str = Depends(current_actor)):
+def substitution_card(std_drug_id: str, org_id: str = Query(default="hf_lead"), actor: str = Depends(overview_actor)):
     staff_scope(actor, org_id)
     try:
         return analytics.get_shortage_substitution_check(std_drug_id, org_id)
@@ -488,7 +505,7 @@ def get_shortages(
     scope: str | None = None,
     month: str = "",
     status: str = "",
-    actor: str = Depends(current_actor),
+    actor: str = Depends(overview_actor),
 ):
     target_scope = staff_scope(actor, scope)
     try:
@@ -506,15 +523,20 @@ def patient_owner(req: Request, response: Response) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
 
+def _patient_receipt(row: dict) -> dict:
+    fields = ("id", "request_no", "std_org_id", "dept_name", "std_drug_id", "common_name", "trade_name", "pkg_spec", "image_url",
+              "requested_qty", "requested_unit",
+              "source_channel", "created_at", "status", "resolution_note")
+    return {key: row[key] for key in fields}
+
+
 @app.get("/api/miniapp/shortages")
 def patient_progress(org_id: str, owner: str = Depends(patient_owner)):
     try:
         rows = analytics.list_patient_shortages(org_id, owner_hash=owner)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from None
-    fields = ("id", "request_no", "common_name", "requested_qty", "requested_unit",
-              "source_channel", "created_at", "status", "resolution_note")
-    return {"items": [{key: row[key] for key in fields} for row in rows]}
+    return {"items": [_patient_receipt(row) for row in rows]}
 
 
 @app.post("/api/miniapp/shortages", status_code=201)
@@ -529,10 +551,30 @@ def submit_patient_shortage(body: PatientShortageCreate, owner: str = Depends(pa
             requested_qty=body.requested_qty,
             expected_date=body.expected_date,
             owner_hash=owner,
+            contact_phone=body.contact_phone.get_secret_value(),
+            client_request_id=str(body.client_request_id) if body.client_request_id else "",
         )
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from None
-    return {"item": created}
+    return {"item": _patient_receipt(created)}
+
+
+@app.get("/api/shortages/{req_id}/contact")
+def patient_callback_number(req_id: str, actor_ctx: dict[str, Any] = Depends(current_actor_ctx)):
+    if actor_ctx["portal_type"] != "hospital" or actor_ctx["role_id"] != "hospital_pharmacist":
+        raise HTTPException(403, "仅登记医院的审批药师可查看回电号码。")
+    require_permission(actor_ctx, "approve_shortage", category="shortage", action="查看回电号码", target=req_id)
+    with get_conn() as conn:
+        row = conn.execute(
+            """SELECT c.phone FROM patient_shortage_requests r
+               LEFT JOIN patient_shortage_contacts c ON c.request_id=r.id
+               WHERE r.id=? AND r.std_org_id=?""", (req_id, actor_ctx["scope"]),
+        ).fetchone()
+        if not row:
+            raise HTTPException(404, "本院没有这笔登记。")
+        ops_service.record_audit_log(connection=conn, actor_ctx=actor_ctx, category="shortage",
+                                     action="查看回电号码", target=req_id)
+        return {"phone": row["phone"]}
 
 
 @app.patch("/api/shortages/{req_id}")
@@ -559,22 +601,10 @@ def resolve_patient_shortage(
             resolution_note=body.resolution_note,
             alternative_drug_id=body.alternative_drug_id,
             pharmacist_reviewed=body.pharmacist_reviewed,
+            actor_ctx=actor_ctx,
         )
     except ValueError as exc:
         raise HTTPException(404, str(exc)) from None
-    ops_service.record_audit_log(
-        actor_ctx=actor_ctx,
-        category="shortage",
-        action="核查并更新缺药处置",
-        target=f"{updated.get('request_no') or req_id} · {updated.get('common_name') or ''}".strip(" ·"),
-        result="success",
-        detail={
-            "scope": target_scope,
-            "verify_type": body.verify_type,
-            "status": body.status,
-            "alternative_drug_id": body.alternative_drug_id,
-        },
-    )
     return {"item": updated}
 
 
@@ -584,7 +614,7 @@ def get_surplus_reports(
     month: str = "",
     document_type: str = "",
     state: str = "",
-    actor: str = Depends(current_actor),
+    actor: str = Depends(overview_actor),
 ):
     """查询云药房 2.4 医疗机构余缺药品登记台账（积压/短缺，与患者登记独立建账）。"""
     target_scope = staff_scope(actor, scope)
@@ -701,7 +731,7 @@ def update_surplus_state(
 def overview(
     scope: str | None = None,
     month: str = DEFAULT_MONTH,
-    actor: str = Depends(current_actor),
+    actor: str = Depends(overview_actor),
 ):
     target_scope = staff_scope(actor, scope)
     try:
@@ -719,7 +749,7 @@ def inventory_forecast(
     category: str = "",
     scenario: str = "baseline",
     surge_pct: int | None = None,
-    actor: str = Depends(current_actor),
+    actor: str = Depends(overview_actor),
 ):
     target_scope = staff_scope(actor, scope)
     try:
@@ -738,10 +768,12 @@ def inventory_forecast(
 
 
 @app.get("/api/matching")
-def surplus_matching(scope: str | None = None, actor: str = Depends(current_actor), month: str = DEFAULT_MONTH):
+def surplus_matching(scope: str | None = None, actor: str = Depends(overview_actor), month: str = DEFAULT_MONTH,
+                     scenario: str = "baseline", surge_pct: int | None = None, drug_id: str = ""):
     target_scope = staff_scope(actor, scope)
     try:
-        return analytics.get_surplus_matching(target_scope, as_of=analytics.month_bounds(month)[1])
+        return analytics.get_surplus_matching(target_scope, as_of=analytics.month_bounds(month)[1],
+                                              scenario=scenario, surge_pct=surge_pct, drug_id=drug_id)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from None
 
@@ -752,7 +784,7 @@ def surplus_matching(scope: str | None = None, actor: str = Depends(current_acto
 @app.post("/api/agent/chat/stream")
 async def agent_chat_stream(body: AgentChatRequest, actor_ctx: dict[str, Any] = Depends(current_actor_ctx)):
     """药事智能体 DSH 流式问数接口（SSE 实时推送工具调用过程、核查摘要与最终结论）。"""
-    target_scope = staff_scope(str(actor_ctx["scope"]), body.scope)
+    target_scope = staff_scope(overview_actor(actor_ctx), body.scope)
     require_permission(
         actor_ctx,
         "use_agent",
@@ -871,7 +903,7 @@ async def agent_chat_stream(body: AgentChatRequest, actor_ctx: dict[str, Any] = 
 
 
 @app.get("/api/reports")
-def list_reports(scope: str | None = None, actor: str = Depends(current_actor)):
+def list_reports(scope: str | None = None, actor: str = Depends(overview_actor)):
     target_scope = staff_scope(actor, scope)
     return {"items": report_service.list_reports(target_scope)}
 
@@ -882,7 +914,7 @@ def create_monthly_report(
     req: Request,
     actor_ctx: dict[str, Any] = Depends(current_actor_ctx),
 ):
-    target_scope = staff_scope(str(actor_ctx["scope"]), body.scope)
+    target_scope = staff_scope(overview_actor(actor_ctx), body.scope)
     require_permission(
         actor_ctx,
         "generate_report",
@@ -911,7 +943,7 @@ def create_monthly_report(
         )
     template = "provincial_monthly" if target_scope == PROVINCE_SCOPE else body.template_type
     with DEMO_LOCK:
-        job_id, is_new = report_service.create_monthly_job(target_scope, body.month, template)
+        job_id, is_new = report_service.create_monthly_job(target_scope, body.month, template, focus=body.focus)
         if is_new:
             req.app.state.pool.submit(report_service.run_monthly_job, job_id)
     ops_service.record_audit_log(
@@ -927,7 +959,7 @@ def create_monthly_report(
 
 @app.post("/api/reports/topic-brief", status_code=201)
 def create_topic_brief(body: TopicExportRequest, actor_ctx: dict[str, Any] = Depends(current_actor_ctx)):
-    target_scope = staff_scope(str(actor_ctx["scope"]), body.scope)
+    target_scope = staff_scope(overview_actor(actor_ctx), body.scope)
     require_permission(
         actor_ctx,
         "generate_report",
@@ -961,7 +993,7 @@ def create_topic_brief(body: TopicExportRequest, actor_ctx: dict[str, Any] = Dep
 
 
 @app.get("/api/reports/{job_id}")
-def get_report_detail(job_id: str, scope: str | None = None, actor: str = Depends(current_actor)):
+def get_report_detail(job_id: str, scope: str | None = None, actor: str = Depends(overview_actor)):
     target_scope = staff_scope(actor, scope)
     row = report_service.get_report(job_id, target_scope)
     if not row:
@@ -970,7 +1002,7 @@ def get_report_detail(job_id: str, scope: str | None = None, actor: str = Depend
 
 
 @app.get("/api/reports/{job_id}/word")
-def download_report_word(job_id: str, scope: str | None = None, actor: str = Depends(current_actor)):
+def download_report_word(job_id: str, scope: str | None = None, actor: str = Depends(overview_actor)):
     target_scope = staff_scope(actor, scope)
     row = report_service.get_report(job_id, target_scope)
     if not row:
@@ -986,33 +1018,55 @@ def download_report_word(job_id: str, scope: str | None = None, actor: str = Dep
     )
 
 
+def _sample_names(scope: str) -> tuple[str, ...]:
+    if scope == PROVINCE_SCOPE:
+        return report_service.SAMPLE_FILES
+    _, orgs = analytics.resolve_scope_orgs(scope)
+    return (report_service.SAMPLE_FILES[1],) if any(o["std_org_id"] == "hf_lead" for o in orgs) else ()
+
+
 @app.get("/api/samples")
-def list_samples():
-    from .config import SAMPLES_DIR
+def list_samples(actor: str = Depends(overview_actor)):
+    root = report_service.SAMPLES_DIR
+    allowed = _sample_names(actor)
 
-    files = sorted(SAMPLES_DIR.glob("*.docx")) if SAMPLES_DIR.is_dir() else []
-    return {
-        "items": [
-            {"filename": f.name, "size_kb": round(f.stat().st_size / 1024, 1), "download_url": f"/api/samples/{f.name}"}
-            for f in files
+    def describe(folder, base_url):
+        manifest = json.loads((folder / report_service.SAMPLE_MANIFEST).read_text())
+        return {
+            "snapshot_id": manifest["snapshot_id"], "as_of": manifest.get("as_of"),
+            "source": manifest.get("source", "按所存事实快照生成"),
+            "items": [
+                {"filename": name, "size_kb": round((folder / name).stat().st_size / 1024, 1),
+                 "snapshot_id": manifest["snapshot_id"], "sha256": manifest["files"][name],
+                 "download_url": f"{base_url}/{name}"}
+                for name in allowed if name in manifest["files"]
+            ],
+        }
+
+    with report_service.sample_lock(shared=True):
+        result = describe(root, "/api/samples")
+        result["history"] = [
+            describe(folder, f"/api/samples/history/{sid}") for sid, folder in report_service.sample_history().items()
+            if sid != result["snapshot_id"] and allowed
         ]
-    }
+    return result
 
 
+@app.get("/api/samples/history/{snapshot_id}/{filename}")
 @app.get("/api/samples/{filename}")
-def download_sample(filename: str):
-    from .config import SAMPLES_DIR
-
-    if "/" in filename or "\\" in filename or not filename.endswith(".docx"):
-        raise HTTPException(400, "非法文件名。")
-    path = (SAMPLES_DIR / filename).resolve()
-    if not path.is_file() or path.parent != SAMPLES_DIR.resolve():
-        raise HTTPException(404, "样稿不存在。")
-    return FileResponse(
-        path,
-        filename=filename,
-        media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-    )
+def download_sample(filename: str, actor: str = Depends(overview_actor), snapshot_id: str = ""):
+    root = report_service.SAMPLES_DIR
+    if snapshot_id:
+        if not re.fullmatch(r"(?:legacy-)?[0-9a-f]{16}", snapshot_id):
+            raise HTTPException(404, "样稿快照不存在。")
+        with report_service.sample_lock(shared=True):
+            root = report_service.sample_history().get(snapshot_id)
+        if root is None:
+            raise HTTPException(404, "样稿快照不存在。")
+    if filename not in _sample_names(actor) or not (root / filename).is_file():
+        raise HTTPException(404, "当前范围没有该样稿。")
+    return FileResponse(root / filename, filename=filename,
+                        media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document")
 
 
 # ---------------- Operations & Governance Admin APIs ----------------

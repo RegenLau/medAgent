@@ -634,7 +634,12 @@ export default function InventoryForecastPanel({
                 size="small"
                 type="primary"
                 ghost
-                onClick={() => onJumpTransfer(row.common_name)}
+                disabled={loading || forecastData?.scope !== scope || forecastData?.as_of?.slice(0, 7) !== month ||
+                  forecastData?.scenario.id !== scenario || forecastData?.scenario.surge_pct !== (scenario === "baseline" ? 0 : surgePct)}
+                onClick={() => onJumpTransfer({
+                  drugId: row.std_drug_id, orgId: row.std_org_id, orgName: row.dept_name, drugName: row.common_name,
+                  scenario: forecastData.scenario.id, surgePct: forecastData.scenario.surge_pct,
+                })}
               >
                 去调剂
               </Button>

@@ -237,8 +237,7 @@ export default function DecisionInbox({
                       fontWeight: item.current_stock === 0 ? 600 : 400,
                     }}
                   >
-                    本院现存 {item.current_stock}
-                    {item.pkg_unit}
+                    {item.current_stock == null ? "缺少库存快照" : `本院现存 ${item.current_stock}${item.pkg_unit}`}
                   </span>
                 </Flex>
 

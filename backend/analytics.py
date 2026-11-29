@@ -11,7 +11,7 @@ import re
 from collections import defaultdict
 from datetime import date, datetime, timedelta
 from typing import Any
-from uuid import uuid4
+from uuid import NAMESPACE_URL, uuid4, uuid5
 
 from .config import (
     DEFAULT_MONTH,
@@ -22,6 +22,10 @@ from .config import (
     SNAPSHOT_DATE,
 )
 from .db import get_conn
+from .ops_service import record_audit_log
+
+# 当前目录不列院内制剂。历史登记和说明书仍按原品规查询完整主表。
+ACTIVE_DRUG_CATALOG = "(SELECT * FROM drug_master WHERE release_type <> '院内制剂')"
 
 STORAGE_LABELS = {
     "normal": "常温密封",
@@ -109,7 +113,7 @@ def list_drugs(
                    inv.snapshot_rows,
                    COALESCE(NULLIF(inv.company_name_ps, ''), d.company_name_ps) AS company_name_ps
             FROM ygt_drug_directory d
-            JOIN drug_master m ON m.std_drug_id = d.std_drug_id
+            JOIN {ACTIVE_DRUG_CATALOG} m ON m.std_drug_id = d.std_drug_id
             LEFT JOIN (
                 SELECT std_org_id,
                        std_drug_id,
@@ -156,9 +160,12 @@ def list_drugs(
                 if item.get("org_purchase_price") is not None:
                     item["purchase_price"] = item["org_purchase_price"]
                 rows.append(item)
+            limits = _reportable_surplus(conn, org_clean, {r["std_drug_id"]: r for r in rows})
+            for item in rows:
+                item["reportable_surplus_qty"] = limits[item["std_drug_id"]]
             return rows
 
-    sql = "SELECT * FROM drug_master WHERE 1=1"
+    sql = f"SELECT * FROM {ACTIVE_DRUG_CATALOG} WHERE 1=1"
     if query.strip():
         q = f"%{query.strip()}%"
         sql += " AND (common_name LIKE ? OR trade_name LIKE ? OR license_info LIKE ? OR barcode_69 LIKE ? OR medicare_code LIKE ? OR category_l1 LIKE ?)"
@@ -242,7 +249,7 @@ def get_monograph_detail(std_drug_id: str, as_of: str = SNAPSHOT_DATE) -> dict[s
         peers = [
             dict(r)
             for r in conn.execute(
-                "SELECT * FROM drug_master WHERE substitution_group=? AND std_drug_id!=? ORDER BY std_drug_id",
+                f"SELECT * FROM {ACTIVE_DRUG_CATALOG} WHERE substitution_group=? AND std_drug_id!=? ORDER BY std_drug_id",
                 (master_d["substitution_group"], std_drug_id),
             )
         ]
@@ -355,10 +362,11 @@ def get_shortage_substitution_check(std_drug_id: str, std_org_id: str, as_of: st
                        CASE WHEN o.ygt_id = ? THEN 1 ELSE 0 END AS same_alliance
                 FROM {inventory_snapshot_sql(as_of)} i
                 JOIN orgs o ON o.std_org_id = i.std_org_id
-                WHERE i.days_to_expiry > 0 AND i.snapshot_rows=1 AND i.std_drug_id = ? AND i.std_org_id != ? AND i.inventory_num > i.threshold_num
-                ORDER BY same_alliance DESC, i.remaining_days_raw ASC, i.inventory_num DESC
+                JOIN {ACTIVE_DRUG_CATALOG} d ON d.std_drug_id = i.std_drug_id
+                WHERE i.days_to_expiry > ? AND i.snapshot_rows=1 AND i.std_drug_id = ? AND i.std_org_id != ? AND i.inventory_num > i.threshold_num
+                ORDER BY same_alliance DESC, i.days_to_expiry ASC, i.inventory_num DESC
                 """,
-                (org_info["ygt_id"], std_drug_id, std_org_id),
+                (org_info["ygt_id"], EXPIRY_SAFETY_BUFFER_DAYS, std_drug_id, std_org_id),
             )
         ]
 
@@ -394,6 +402,7 @@ def get_shortage_substitution_check(std_drug_id: str, std_org_id: str, as_of: st
         "target_ddi_rules": detail["ddi_rules"],
         "backup_candidates": candidates,
         "same_drug_transfer_sources": transfer_sources,
+        "transfer_expiry_buffer_days": EXPIRY_SAFETY_BUFFER_DAYS,
     }
 
 
@@ -446,13 +455,48 @@ def _scenario_surge_multiplier(row: dict[str, Any], scenario_id: str, surge_pct:
     return ((1.0 + surge_pct / 100.0) if affected else 1.0), affected
 
 
+def _expiry_losses(
+    available: float, expiry_days: int, incoming: list[tuple[int, int | None]], daily: float, horizon: int,
+) -> dict[int, float]:
+    """记录预测期内到期时仍未消耗的数量。在途批次沿用第 1 天到货的假设，按先到期先用计算。"""
+    expiring: dict[int, float] = {}
+    if available > 0 and 0 < expiry_days <= horizon:
+        expiring[expiry_days] = available
+    expired_on_arrival = 0
+    for qty, days in incoming:
+        if days is None or days > horizon:
+            continue
+        if days <= 1:
+            expired_on_arrival += qty
+        else:
+            # 第 1 天到货，效期内的在途批次参与当天预测消耗。
+            expiring[days] = expiring.get(days, 0) + qty
+    if not expiring and not expired_on_arrival:
+        return {}
+
+    losses = {}
+    for day in range(1, horizon + 1):
+        demand = daily
+        for expiry in sorted(expiring):
+            used = min(demand, expiring[expiry])
+            expiring[expiry] -= used
+            demand -= used
+        unused = round(expiring.pop(day, 0), 6)
+        if day == 1:
+            unused += expired_on_arrival
+        if unused > 0:
+            losses[day] = unused
+    return losses
+
+
 def _compute_demand_and_risk(
     *,
     available: float,
     threshold_num: float,
     lead_days: int,
     review_days: int,
-    transit: int,
+    incoming: list[tuple[int, int | None]],
+    expiry_days: int,
     effective_daily: float,
 ) -> dict[str, Any]:
     horizon_days = lead_days + review_days
@@ -460,8 +504,11 @@ def _compute_demand_and_risk(
     cycle_demand = math.ceil(effective_daily * horizon_days)
     safety_stock = max(int(threshold_num * 0.5), math.ceil(effective_daily * 4))
     target_stock = cycle_demand + safety_stock
-    recommended_restock = max(0, int(target_stock - available - transit))
+    losses = _expiry_losses(available, expiry_days, incoming, effective_daily, max(14, horizon_days))
+    planning_stock = round(available + sum(qty for qty, _ in incoming) - sum(losses.values()), 6)
+    recommended_restock = max(0, math.ceil(target_stock - planning_stock))
     cover_days = round(available / effective_daily, 1) if effective_daily > 0 else 999.0
+    cover_days = min(cover_days, max(0, expiry_days)) if available > 0 else 0
 
     if available == 0 or cover_days < 5:
         risk_level = "high"
@@ -479,6 +526,7 @@ def _compute_demand_and_risk(
         "cycle_demand": cycle_demand,
         "safety_stock": safety_stock,
         "target_stock": target_stock,
+        "expiry_losses": losses,
         "recommended_restock_qty": recommended_restock,
         "estimated_cover_days": cover_days,
         "risk_level": risk_level,
@@ -518,6 +566,7 @@ def _allocate_same_drug_transfers(all_items: list[dict[str, Any]]) -> dict[tuple
                 if raw_suggest <= 0:
                     continue
                 usable_days = max(0, cand_donor["expiry_days_left"] - EXPIRY_SAFETY_BUFFER_DAYS)
+                capped = False
                 if cand_donor["near_expiry"]:
                     if usable_days <= 0:
                         continue
@@ -527,6 +576,7 @@ def _allocate_same_drug_transfers(all_items: list[dict[str, Any]]) -> dict[tuple
                             continue
                         if raw_suggest > cand_cap:
                             raw_suggest = cand_cap
+                            capped = True
                 remaining[cand_donor["id"]] -= raw_suggest
                 allocated[(req["std_org_id"], drug_id)] = {
                     "qty": raw_suggest,
@@ -534,6 +584,7 @@ def _allocate_same_drug_transfers(all_items: list[dict[str, Any]]) -> dict[tuple
                     "donor_org_id": cand_donor["std_org_id"],
                     "same_alliance": cand_donor["ygt_id"] == req["ygt_id"],
                     "donor_near_expiry": cand_donor["near_expiry"],
+                    "expiry_capped": capped,
                 }
                 break
     return allocated
@@ -549,6 +600,7 @@ def _build_projection_14d(
     net_procure_qty: int,
     lead_days: int,
     effective_daily: float,
+    expiry_losses: dict[int, float],
 ) -> tuple[list[dict[str, Any]], int | None, int | None]:
     """生成 Day 0 至 Day +14 的不补货耗尽线 vs 调剂(2日达)+采购(提前期达)补齐线。"""
     points: list[dict[str, Any]] = []
@@ -556,10 +608,13 @@ def _build_projection_14d(
     below_threshold_day: int | None = 0 if available < threshold_num else None
     procure_day = max(2, lead_days)
 
+    expired = 0.0
     for d in range(15):
         dt_label = (snap_dt + timedelta(days=d)).strftime("%m-%d")
         in_transit_arrived = transit if d >= 1 else 0
-        no_action = max(0.0, round(available + in_transit_arrived - effective_daily * d, 1))
+        expired += expiry_losses.get(d, 0)
+        balance = available + in_transit_arrived - expired - effective_daily * d
+        no_action = max(0.0, round(balance, 1))
         if stockout_day is None and no_action <= 0 and effective_daily > 0:
             stockout_day = d
         if below_threshold_day is None and no_action < threshold_num and effective_daily > 0:
@@ -569,7 +624,7 @@ def _build_projection_14d(
         procure_arrived = net_procure_qty if d >= procure_day else 0
         planned = max(
             0.0,
-            round(available + in_transit_arrived + transfer_arrived + procure_arrived - effective_daily * d, 1),
+            round(balance + transfer_arrived + procure_arrived, 1),
         )
         points.append(
             {
@@ -625,7 +680,7 @@ def get_inventory_and_forecast(
                        d.image_url
                 FROM {inventory_snapshot_sql(as_of)} i
                 JOIN orgs o ON o.std_org_id = i.std_org_id
-                JOIN drug_master d ON d.std_drug_id = i.std_drug_id
+                JOIN {ACTIVE_DRUG_CATALOG} d ON d.std_drug_id = i.std_drug_id
                 ORDER BY i.std_drug_id, o.ygt_id, o.is_ld_org DESC
                 """
             )
@@ -662,18 +717,18 @@ def get_inventory_and_forecast(
         ):
             unmet_14d[(r["std_org_id"], r["std_drug_id"])] = int(r["unmet_qty"] or 0)
 
-        # 已核准在途调入量（云药房 2.5 state=2 且未入库 response_state IN ('0','1')）
-        in_transit: dict[tuple[str, str], int] = defaultdict(int)
+        # 截止当日已经出库、尚未入库的核准调拨余额（云药房 2.5）。
+        in_transit: dict[tuple[str, str], list[tuple[int, int | None]]] = defaultdict(list)
         for r in conn.execute(
             """
-            SELECT std_org_id, std_drug_id, SUM(transfer_quantity) AS qty
+            SELECT std_org_id, std_drug_id, MAX(0, out_quantity - CASE WHEN warehouse_time != '' AND substr(warehouse_time,1,10) <= ? THEN in_quantity ELSE 0 END) AS qty,
+                   CAST(julianday(out_expire_date) - julianday(?) AS INTEGER) AS expiry_days
             FROM ygt_dispatch_apply
-            WHERE substr(submit_time,1,10) <= ? AND state = '2' AND response_state IN ('0', '1')
-            GROUP BY std_org_id, std_drug_id
+            WHERE outbound_time != '' AND substr(outbound_time,1,10) <= ? AND substr(submit_time,1,10) <= ? AND state = '2'
             """,
-            (as_of,),
+            (as_of, as_of, as_of, as_of),
         ):
-            in_transit[(r["std_org_id"], r["std_drug_id"])] = int(r["qty"] or 0)
+            in_transit[(r["std_org_id"], r["std_drug_id"])].append((r["qty"], r["expiry_days"]))
 
     scoped_raw_rows = [r for r in all_inv_rows if r["std_org_id"] in scope_org_ids]
     unavailable_keys = set()
@@ -689,7 +744,8 @@ def get_inventory_and_forecast(
         qty_r14 = pres_recent.get(key, 0.0)
         qty_p14 = pres_prev.get(key, 0.0)
         unmet = unmet_14d.get(key, 0)
-        transit = in_transit.get(key, 0)
+        incoming = in_transit.get(key, [])
+        transit = sum(qty for qty, _ in incoming)
 
         # 以 30 天核定消耗为日均基线，与近 14 天门急诊处方日均趋势融合（受限幅 0.75~1.60 防噪）
         base_daily_expend = float(row["expend_num"]) / 30.0
@@ -719,7 +775,8 @@ def get_inventory_and_forecast(
             threshold_num=float(row["threshold_num"]),
             lead_days=lead_days,
             review_days=review_days,
-            transit=transit,
+            incoming=incoming,
+            expiry_days=expiry_days_left,
             effective_daily=baseline_daily,
         )
         curr_calc = (
@@ -730,7 +787,8 @@ def get_inventory_and_forecast(
                 threshold_num=float(row["threshold_num"]),
                 lead_days=lead_days,
                 review_days=review_days,
-                transit=transit,
+                incoming=incoming,
+                expiry_days=expiry_days_left,
                 effective_daily=effective_daily,
             )
         )
@@ -740,6 +798,8 @@ def get_inventory_and_forecast(
         cycle_demand = curr_calc["cycle_demand"]
         safety_stock = curr_calc["safety_stock"]
         recommended_restock = curr_calc["recommended_restock_qty"]
+        expiry_losses = curr_calc["expiry_losses"]
+        expiry_adjustment = f" + 到期未用{sum(expiry_losses.values()):g}" if expiry_losses else ""
         risk_rank = {"safe": 0, "medium": 1, "high": 2}
         is_newly_high = curr_calc["risk_level"] == "high" and base_calc["risk_level"] != "high"
         is_risk_escalated = risk_rank[curr_calc["risk_level"]] > risk_rank[base_calc["risk_level"]]
@@ -809,6 +869,7 @@ def get_inventory_and_forecast(
                 "is_risk_escalated": is_risk_escalated,
                 "confidence_note": scen_note,
                 "_lead_days": lead_days,
+                "_expiry_losses": expiry_losses,
                 "formula_breakdown": {
                     "base_daily_expend": round(base_daily_expend, 2),
                     "pres_recent_14d_qty": round(qty_r14, 1),
@@ -825,11 +886,16 @@ def get_inventory_and_forecast(
                     "safety_stock": safety_stock,
                     "target_stock": target_stock,
                     "in_transit": transit,
-                    "formula_text": f"{formula_prefix}目标库存({target_stock}) = 补货周期{horizon_days}天预计需求({cycle_demand}) + 安全库存({safety_stock})；建议备药 = max(0, {target_stock} - 可用{int(available)} - 在途{transit}) = {recommended_restock}{row['pkg_unit']}",
+                    "formula_text": f"{formula_prefix}目标库存({target_stock}) = 补货周期{horizon_days}天预计需求({cycle_demand}) + 安全库存({safety_stock})；建议备药 = max(0, {target_stock} - 现存{available:g} - 在途{transit}{expiry_adjustment})，向上取整为 {recommended_restock}{row['pkg_unit']}",
                 },
             }
         )
 
+    # 所有接收院先统一排队，批次分配完成后才按机构范围和搜索条件展示。
+    province_calc_items.sort(key=lambda r: (
+        {"high": 0, "medium": 1, "safe": 2}[r["risk_level"]], r["estimated_cover_days"],
+        r["std_drug_id"], r["std_org_id"],
+    ))
     transfer_alloc = _allocate_same_drug_transfers(province_calc_items)
 
     scoped_all_items: list[dict[str, Any]] = []
@@ -860,11 +926,14 @@ def get_inventory_and_forecast(
             net_procure_qty=net_procure,
             lead_days=lead_days,
             effective_daily=item["daily_demand"],
+            expiry_losses=item.pop("_expiry_losses"),
         )
 
         item["transfer_cover_qty"] = transfer_qty
         item["net_procure_qty"] = net_procure
         item["suggested_donor_org"] = alloc["donor_org"] if alloc else ""
+        item["suggested_donor_org_id"] = alloc["donor_org_id"] if alloc else ""
+        item["transfer_expiry_capped"] = bool(alloc and alloc["expiry_capped"])
         item["same_alliance_cover"] = bool(alloc["same_alliance"]) if alloc else False
         item["donor_near_expiry"] = bool(alloc["donor_near_expiry"]) if alloc else False
         item["supply_action"] = supply_action
@@ -875,10 +944,6 @@ def get_inventory_and_forecast(
         item["formula_breakdown"]["net_procure_qty"] = net_procure
         item["_search_license"] = item_license
         scoped_all_items.append(item)
-
-    scoped_all_items.sort(
-        key=lambda x: ({"high": 0, "medium": 1, "safe": 2}[x["risk_level"]], x["estimated_cover_days"], x["std_drug_id"])
-    )
 
     q_low = query.strip().lower()
     cat_clean = category.strip()
@@ -929,7 +994,7 @@ def get_inventory_and_forecast(
         "total_records": len(scoped_all_items),
         "filtered_count": len(items),
         "unconfirmed_count": len(unavailable_keys),
-        "snapshot_available": bool(scoped_raw_rows),
+        "snapshot_available": bool(scoped_all_items),
         "scenario": scen_id,
         "scenario_label": scen_meta["label"],
         "surge_pct": eff_surge_pct,
@@ -1102,10 +1167,11 @@ def _build_counseling_pack(
     }
 
 
-def get_surplus_matching(scope: str, as_of: str = SNAPSHOT_DATE) -> dict[str, Any]:
+def get_surplus_matching(scope: str, as_of: str = SNAPSHOT_DATE, *, scenario: str = "baseline",
+                         surge_pct: int | None = None, drug_id: str = "") -> dict[str, Any]:
     """三级跨院余缺调剂与 AI 数智人药师安全把关引擎（L1 同品规 / L2 异规格红线 / L3 全网短缺备选）。"""
     # 无论当前在医院还是省级视角，撮合需要对照全省可调剂池，再按 scope 过滤相关记录
-    all_fc_resp = get_inventory_and_forecast(PROVINCE_SCOPE, as_of=as_of)
+    all_fc_resp = get_inventory_and_forecast(PROVINCE_SCOPE, as_of=as_of, scenario=scenario, surge_pct=surge_pct)
     all_fc = all_fc_resp["items"]
     scope_name, orgs = resolve_scope_orgs(scope)
     scope_org_ids = {o["std_org_id"] for o in orgs}
@@ -1156,83 +1222,27 @@ def get_surplus_matching(scope: str, as_of: str = SNAPSHOT_DATE) -> dict[str, An
             by_group[m["substitution_group"]].append(d_id)
 
     matches: list[dict[str, Any]] = []
-    l1_covered: dict[tuple[str, str], int] = defaultdict(int)
 
-    for drug_id, rows in by_drug.items():
-        master = masters_by_id.get(drug_id, {})
-        mono = monos_by_id.get(drug_id, {})
+    for sku, rows in by_drug.items():
+        master = masters_by_id.get(sku, {})
+        mono = monos_by_id.get(sku, {})
         ddi_alerts = ddi_by_common.get(master.get("common_name", ""), [])
 
-        needy = [r for r in rows if r["risk_level"] in ("high", "medium") and r["recommended_restock_qty"] > 0]
-        donors = [
-            r
-            for r in rows
-            if r["risk_level"] == "safe"
-            and (r["inventory_num"] - r["threshold_num"]) >= 15
-            and (not r["near_expiry"] or r["expiry_days_left"] > EXPIRY_SAFETY_BUFFER_DAYS)
-        ]
-        remaining = {d["id"]: d["inventory_num"] - d["threshold_num"] for d in donors}
-
-        for req in needy:
-            # 优先同医共体、再按近效期优先消化
-            ranked_donors = sorted(
-                [d for d in donors if d["std_org_id"] != req["std_org_id"] and remaining[d["id"]] > 0],
-                key=lambda d: (0 if d["ygt_id"] == req["ygt_id"] else 1, 0 if d["near_expiry"] else 1, -d["inventory_num"]),
-            )
-            if not ranked_donors:
+        donors_by_org = {r["std_org_id"]: r for r in rows}
+        for req in rows:
+            suggest_qty = req["transfer_cover_qty"]
+            if not suggest_qty or req["std_org_id"] not in scope_org_ids:
                 continue
+            donor = donors_by_org[req["suggested_donor_org_id"]]
+            surplus_qty = donor["inventory_num"] - donor["threshold_num"]
+            usable_days = donor["expiry_days_left"] - EXPIRY_SAFETY_BUFFER_DAYS
+            daily = req["daily_demand"]
+            digestion_days = math.ceil(suggest_qty / daily) if daily > 0 else None
+            digestion_cap = int(daily * usable_days) if donor["near_expiry"] and daily > 0 else None
+            digestion_safe = not donor["near_expiry"] or (digestion_days is not None and digestion_days <= usable_days)
+            digestion_capped = req["transfer_expiry_capped"]
 
-            selected_donor = None
-            suggest_qty = 0
-            surplus_qty = 0
-            digestion_cap: int | None = None
-            digestion_days: int | None = None
-            digestion_safe = True
-            digestion_capped = False
-
-            for cand_donor in ranked_donors:
-                cand_surplus = max(0, cand_donor["inventory_num"] - cand_donor["threshold_num"])
-                raw_suggest = min(req["recommended_restock_qty"], remaining[cand_donor["id"]], max(10, int(cand_surplus * 0.6)))
-                if raw_suggest <= 0:
-                    continue
-                usable_days = max(0, cand_donor["expiry_days_left"] - EXPIRY_SAFETY_BUFFER_DAYS)
-                cand_cap: int | None = None
-                cand_capped = False
-                cand_safe = True
-                if cand_donor["near_expiry"]:
-                    if usable_days <= 0:
-                        continue
-                    if req["daily_demand"] > 0:
-                        cand_cap = int(req["daily_demand"] * usable_days)
-                        if cand_cap <= 0:
-                            continue
-                        if raw_suggest > cand_cap:
-                            raw_suggest = cand_cap
-                            cand_capped = True
-                    else:
-                        cand_safe = False
-                cand_days = math.ceil(raw_suggest / req["daily_demand"]) if req["daily_demand"] > 0 else None
-                if cand_donor["near_expiry"] and cand_days is not None:
-                    cand_safe = cand_days <= usable_days
-                selected_donor = cand_donor
-                suggest_qty = raw_suggest
-                surplus_qty = cand_surplus
-                digestion_cap = cand_cap
-                digestion_days = cand_days
-                digestion_safe = cand_safe
-                digestion_capped = cand_capped
-                break
-
-            if not selected_donor or suggest_qty <= 0:
-                continue
-
-            donor = selected_donor
-            remaining[donor["id"]] -= suggest_qty
-            l1_covered[(req["std_org_id"], drug_id)] += suggest_qty
-            if req["std_org_id"] not in scope_org_ids:
-                continue
-
-            open_info = open_shortages_map.get((req["std_org_id"], drug_id), {"count": 0, "age_groups": set()})
+            open_info = open_shortages_map.get((req["std_org_id"], sku), {"count": 0, "age_groups": set()})
             age_groups = sorted(open_info["age_groups"])
 
             checks: list[str] = []
@@ -1312,9 +1322,9 @@ def get_surplus_matching(scope: str, as_of: str = SNAPSHOT_DATE) -> dict[str, An
 
             matches.append(
                 {
-                    "match_id": f"M-{req['std_org_id']}-{donor['std_org_id']}-{drug_id}",
+                    "match_id": f"M-{req['std_org_id']}-{donor['std_org_id']}-{sku}",
                     "tier": "L1",
-                    "std_drug_id": drug_id,
+                    "std_drug_id": sku,
                     "common_name": req["common_name"],
                     "trade_name": req["trade_name"],
                     "spec": req["spec"],
@@ -1344,6 +1354,7 @@ def get_surplus_matching(scope: str, as_of: str = SNAPSHOT_DATE) -> dict[str, An
                     "donor_expiry_days": donor["expiry_days_left"],
                     "donor_near_expiry": donor["near_expiry"],
                     "suggested_transfer_qty": suggest_qty,
+                    "net_procure_qty": req["net_procure_qty"],
                     "expiry_digestion_days": digestion_days,
                     "expiry_digestion_cap": digestion_cap,
                     "expiry_digestion_safe": digestion_safe,
@@ -1366,7 +1377,7 @@ def get_surplus_matching(scope: str, as_of: str = SNAPSHOT_DATE) -> dict[str, An
             continue
         target_id = row["std_drug_id"]
         # 常规预警且 L1 同品规已完全覆盖缺口时，不再重复弹出异规格调剂
-        if row["risk_level"] == "medium" and l1_covered.get((row["std_org_id"], target_id), 0) >= row["recommended_restock_qty"]:
+        if row["risk_level"] == "medium" and row["transfer_cover_qty"] >= row["recommended_restock_qty"]:
             continue
         target_master = masters_by_id.get(target_id, {})
         target_stem = _generic_stem(row["common_name"])
@@ -1531,6 +1542,8 @@ def get_surplus_matching(scope: str, as_of: str = SNAPSHOT_DATE) -> dict[str, An
     # 兼容既有 redhead_docx 与 MCP 结构：由通用 L2 近效期换算结果动态产出 spec_conversion_alerts
     spec_alerts: list[dict[str, Any]] = []
     seen_alert_keys: set[tuple[str, str]] = set()
+    if drug_id:
+        spec_alternatives = [a for a in spec_alternatives if a["target_drug_id"] == drug_id]
     for alt in spec_alternatives:
         if alt["action_level"] != "conditional" or not alt["donor_near_expiry"]:
             continue
@@ -1555,7 +1568,7 @@ def get_surplus_matching(scope: str, as_of: str = SNAPSHOT_DATE) -> dict[str, An
             continue
         if row["risk_level"] != "high" or row["recommended_restock_qty"] <= 0:
             continue
-        covered = l1_covered.get((row["std_org_id"], row["std_drug_id"]), 0)
+        covered = row["transfer_cover_qty"]
         gap = max(0, row["recommended_restock_qty"] - covered)
         if gap > 0:
             uncovered_by_drug[row["std_drug_id"]].append({**row, "uncovered_gap": gap, "l1_covered": covered})
@@ -1714,7 +1727,7 @@ def get_surplus_matching(scope: str, as_of: str = SNAPSHOT_DATE) -> dict[str, An
     with get_conn() as conn:
         org_ids = [o["std_org_id"] for o in orgs]
         marks = ",".join("?" for _ in org_ids)
-        active_dispatches = [
+        dispatch_ledger = [
             dict(r)
             for r in conn.execute(
                 f"""
@@ -1731,6 +1744,17 @@ def get_surplus_matching(scope: str, as_of: str = SNAPSHOT_DATE) -> dict[str, An
             )
         ]
 
+    if drug_id:
+        matches = [m for m in matches if m["std_drug_id"] == drug_id]
+        therapeutic_backups = [a for a in therapeutic_backups if a["target_drug_id"] == drug_id]
+        dispatch_ledger = [d for d in dispatch_ledger if d["std_drug_id"] == drug_id and d["std_org_id"] in scope_org_ids]
+    for d in dispatch_ledger:
+        if not d["outbound_time"] or d["outbound_time"][:10] > as_of:
+            d.update(outbound_time="", out_quantity=0, response_state="0")
+        if not d["warehouse_time"] or d["warehouse_time"][:10] > as_of:
+            d.update(warehouse_time="", in_quantity=0, response_state="1" if d["out_quantity"] else "0")
+        d["in_transit_quantity"] = max(0, d["out_quantity"] - d["in_quantity"]) if d["state"] == "2" else 0
+    active_dispatches = [d for d in dispatch_ledger if d["in_transit_quantity"] > 0]
     matches.sort(
         key=lambda m: (
             0 if m["receiver_risk"] == "断货高危" else 1,
@@ -1750,7 +1774,7 @@ def get_surplus_matching(scope: str, as_of: str = SNAPSHOT_DATE) -> dict[str, An
         "spec_alt_count": len(spec_alternatives),
         "therapeutic_backup_count": len(therapeutic_backups),
         "active_dispatch_count": len(active_dispatches),
-        "snapshot_available": all_fc_resp["summary"]["snapshot_available"],
+        "snapshot_available": any(r["std_org_id"] in scope_org_ids for r in all_fc),
     }
 
     return {
@@ -1763,6 +1787,8 @@ def get_surplus_matching(scope: str, as_of: str = SNAPSHOT_DATE) -> dict[str, An
         "therapeutic_backups": therapeutic_backups,
         "spec_conversion_alerts": spec_alerts,
         "active_dispatches": active_dispatches,
+        "dispatch_ledger": dispatch_ledger,
+        "scenario": all_fc_resp["scenario"],
     }
 
 
@@ -1851,6 +1877,7 @@ def get_prescription_demand_summary(scope: str, month: str = DEFAULT_MONTH) -> d
             for r in conn.execute(
                 f"""
                 SELECT substr(p.pres_date, 1, 7) AS month,
+                       COUNT(DISTINCT CASE WHEN p.age_group='儿童' THEN p.pres_no END) AS pediatric_pres_count,
                        ROUND(SUM(p.disp_qty), 0) AS total_disp_qty,
                        ROUND(SUM(CASE WHEN p.age_group = '儿童' THEN p.disp_qty ELSE 0 END), 0) AS pediatric_disp_qty,
                        ROUND(SUM(CASE WHEN d.category_l1 IN ('呼吸系统', '全身用抗感染药', '肌肉骨骼系统') THEN p.disp_qty ELSE 0 END), 0) AS resp_antipyretic_qty
@@ -1886,13 +1913,14 @@ def list_patient_shortages(scope: str, month: str = "", status: str = "", *, own
         SELECT r.*, o.dept_name, o.ygt_name, o.hosp_level,
                d.common_name, d.trade_name, d.spec, d.pkg_spec, d.pkg_unit, d.dose_form,
                d.category_l1, d.storage_mode, d.pediatric_tag, d.amend_date, d.image_url,
-               COALESCE(i.inventory_num, 0) AS current_stock,
+               i.inventory_num AS current_stock,
                COALESCE(alt.common_name, '') AS alternative_drug_name
         FROM patient_shortage_requests r
         JOIN orgs o ON o.std_org_id = r.std_org_id
         JOIN drug_master d ON d.std_drug_id = r.std_drug_id
         LEFT JOIN (
-            SELECT std_org_id, std_drug_id, CASE WHEN MAX(snapshot_rows)=1 AND MAX(days_to_expiry)>0 THEN MAX(inventory_num) END AS inventory_num
+            SELECT std_org_id, std_drug_id, CASE WHEN MAX(snapshot_rows)=1 AND MAX(days_to_expiry)>0 THEN MAX(inventory_num)
+                        WHEN MAX(snapshot_rows)=1 AND MAX(days_to_expiry)<=0 THEN 0 END AS inventory_num
             FROM {inventory_snapshot_sql(month_bounds(month)[1] if month else SNAPSHOT_DATE)}
             GROUP BY std_org_id, std_drug_id
         ) i ON i.std_org_id = r.std_org_id AND i.std_drug_id = r.std_drug_id
@@ -1924,19 +1952,38 @@ def create_patient_shortage(
     source_channel: str,
     requested_qty: int,
     expected_date: str,
+    contact_phone: str,
     owner_hash: str | None = None,
+    client_request_id: str = "",
 ) -> dict[str, Any]:
     """患者小程序 H5 提交缺药需求（立即落库，医院端与卫健委端实时 +1）。"""
+    phone = contact_phone.strip()
+    if not re.fullmatch(r"1[3-9][0-9]{9}", phone):
+        raise ValueError("请填写可回电的 11 位手机号。")
+    req_key = uuid5(NAMESPACE_URL, f"pharmacy-dsh:{owner_hash}:{std_org_id}:{client_request_id}") if owner_hash and client_request_id else uuid4()
+    req_id = f"PR-LIVE-{req_key.hex.upper()}"
     with get_conn() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        existing = conn.execute(
+            """SELECT r.*, c.phone FROM patient_shortage_requests r
+               JOIN patient_shortage_contacts c ON c.request_id=r.id WHERE r.id=?""", (req_id,),
+        ).fetchone()
+        if existing:
+            fields = ("std_org_id", "std_drug_id", "patient_alias", "age_group", "source_channel", "requested_qty", "expected_date", "phone")
+            if tuple(existing[k] for k in fields) != (
+                std_org_id, std_drug_id, patient_alias.strip() or "患者**", age_group, source_channel,
+                requested_qty, expected_date or "2026-11-30", phone,
+            ):
+                raise ValueError("该次提交已登记，请在办理进度中核对原单。")
+            return next(r for r in list_patient_shortages(std_org_id, owner_hash=owner_hash) if r["id"] == req_id)
         if not conn.execute("SELECT 1 FROM orgs WHERE std_org_id=?", (std_org_id,)).fetchone():
             raise ValueError("请选择一家登记医院。")
-        drug = conn.execute("SELECT * FROM drug_master WHERE std_drug_id=?", (std_drug_id,)).fetchone()
+        drug = conn.execute(f"SELECT * FROM {ACTIVE_DRUG_CATALOG} WHERE std_drug_id=?", (std_drug_id,)).fetchone()
         if not drug:
             raise ValueError("所选药品不存在。")
         now_time = datetime.now().strftime("%H:%M:%S")
         # 归入演示截止日 2026-11-28，确保立刻反映在 2026-11 月度统计和闭环列表顶部
         created_at = f"{SNAPSHOT_DATE} {now_time}"
-        req_id = f"PR-LIVE-{uuid4().hex.upper()}"
         req_no = f"QH20261128{uuid4().hex[:12].upper()}"
         conn.execute(
             """
@@ -1965,6 +2012,7 @@ def create_patient_shortage(
         )
         if owner_hash:
             conn.execute("INSERT INTO patient_receipts VALUES (?,?)", (req_id, owner_hash))
+        conn.execute("INSERT INTO patient_shortage_contacts(request_id, phone) VALUES (?,?)", (req_id, phone))
     rows = list_patient_shortages(std_org_id)
     return next(r for r in rows if r["id"] == req_id)
 
@@ -1978,12 +2026,18 @@ def update_patient_shortage(
     resolution_note: str = "",
     alternative_drug_id: str = "",
     pharmacist_reviewed: bool = True,
+    actor_ctx: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """医院药师核实并推进缺药处置闭环。"""
     _, orgs = resolve_scope_orgs(scope)
     allowed = {o["std_org_id"] for o in orgs}
     with get_conn() as conn:
-        cur = conn.execute("SELECT * FROM patient_shortage_requests WHERE id=?", (req_id,)).fetchone()
+        conn.execute("BEGIN IMMEDIATE")
+        cur = conn.execute(
+            """SELECT r.*, d.common_name FROM patient_shortage_requests r
+               JOIN drug_master d ON d.std_drug_id=r.std_drug_id WHERE r.id=?""",
+            (req_id,),
+        ).fetchone()
         if not cur or cur["std_org_id"] not in allowed:
             raise ValueError("无权操作或未找到该缺药登记。")
         if not pharmacist_reviewed and (status == "已满足" or alternative_drug_id):
@@ -1996,7 +2050,9 @@ def update_patient_shortage(
                 alt = conn.execute("SELECT * FROM drug_monographs WHERE std_drug_id=?", (alternative_drug_id,)).fetchone()
                 if not alt or missing_review_fields(dict(alt)):
                     raise ValueError("所选备选品规的说明书核查字段不完整。")
-        resolved_at = f"{SNAPSHOT_DATE} {datetime.now().strftime('%H:%M:%S')}" if status == "已满足" else ""
+        resolved_at = cur["resolved_at"]
+        if status != cur["status"]:
+            resolved_at = f"{SNAPSHOT_DATE} {datetime.now().strftime('%H:%M:%S')}" if status == "已满足" else ""
         conn.execute(
             """
             UPDATE patient_shortage_requests
@@ -2014,6 +2070,14 @@ def update_patient_shortage(
                 req_id,
             ),
         )
+        if actor_ctx is not None:
+            record_audit_log(
+                connection=conn, actor_ctx=actor_ctx, category="shortage", action="核查并更新缺药处置",
+                target=f"{cur['request_no']} · {cur['common_name']}",
+                detail={"scope": scope, "verify_type": verify_type, "alternative_drug_id": alternative_drug_id,
+                        "previous_status": cur["status"], "previous_resolved_at": cur["resolved_at"],
+                        "status": status, "resolved_at": resolved_at},
+            )
     rows = list_patient_shortages(scope)
     return next(r for r in rows if r["id"] == req_id)
 
@@ -2039,14 +2103,15 @@ def list_surplus_reports(
                o.dept_name, o.ygt_name, o.hosp_level,
                d.common_name, d.trade_name, d.spec, d.pkg_spec, d.pkg_unit, d.dose_form,
                d.category_l1, d.storage_mode, d.amend_date, d.image_url,
-               COALESCE(i.inventory_num, 0) AS current_stock,
+               i.inventory_num AS current_stock,
                COALESCE(dp.dispatch_count, 0) AS dispatch_count
         FROM ygt_surplus_detail s
         JOIN orgs o ON o.std_org_id = s.std_org_id
         JOIN drug_master d ON d.std_drug_id = s.std_drug_id
         LEFT JOIN (
             SELECT std_org_id, std_drug_id,
-                   CASE WHEN MAX(snapshot_rows)=1 AND MAX(days_to_expiry)>0 THEN MAX(inventory_num) END AS inventory_num
+                   CASE WHEN MAX(snapshot_rows)=1 AND MAX(days_to_expiry)>0 THEN MAX(inventory_num)
+                        WHEN MAX(snapshot_rows)=1 AND MAX(days_to_expiry)<=0 THEN 0 END AS inventory_num
             FROM {inventory_snapshot_sql(as_of)}
             GROUP BY std_org_id, std_drug_id
         ) i ON i.std_org_id = s.std_org_id AND i.std_drug_id = s.std_drug_id
@@ -2078,6 +2143,75 @@ def list_surplus_reports(
     return rows
 
 
+def _dispatch_quantities(dispatch) -> tuple[int, int]:
+    """已占用但未入库、已入库；申请量只在履约尚未完成时占用。"""
+    received = dispatch["in_quantity"]
+    committed = dispatch["out_quantity"]
+    if dispatch["response_state"] != "2":
+        committed = max(committed, dispatch["transfer_quantity"])
+    return max(0, committed - received), received
+
+
+def _registration_stock(conn, org_id: str, drug_id: str):
+    return conn.execute(
+        f"""SELECT batch_no, expire_date, inventory_num, inventory_date, snapshot_rows, days_to_expiry AS expiry_days_left
+            FROM {inventory_snapshot_sql(SNAPSHOT_DATE)}
+            WHERE std_org_id=? AND std_drug_id=? ORDER BY expire_date, id LIMIT 1""",
+        (org_id, drug_id),
+    ).fetchone()
+
+
+def _reportable_surplus(conn, org_id: str, stocks: dict, *, exclude_report: str = "") -> dict[str, int]:
+    """当期单批实存，扣除本院的未释放报余量和已占用出库量。"""
+    limits = {
+        drug: int(stock["inventory_num"]) if stock["snapshot_rows"] == 1 and (stock["expiry_days_left"] or 0) > 0 else 0
+        for drug, stock in stocks.items()
+    }
+    # 一笔履约可能同时记录在 2.4 和 2.5；按申请归属汇总，同一占用只扣一次。
+    dispatch_holds: dict[tuple[str, str], int] = defaultdict(int)
+    for dispatch in conn.execute(
+        """SELECT d.*, COALESCE(NULLIF(d.out_batch_no, ''),
+                   CASE WHEN s.document_type='1' THEN NULLIF(s.batch_no, '') END) AS donor_batch
+           FROM ygt_dispatch_apply d JOIN ygt_surplus_detail s ON s.id=d.apply_id
+           WHERE d.grant_org_id=? AND d.state IN ('1','2')""", (org_id,),
+    ):
+        drug = dispatch["std_drug_id"]
+        stock = stocks.get(drug)
+        if not limits.get(drug) or (dispatch["donor_batch"] and dispatch["donor_batch"] != stock["batch_no"]):
+            continue
+        pending, received = _dispatch_quantities(dispatch)
+        # 同日及之后的出库无法确认已反映到按天上报的库存中。
+        if (dispatch["outbound_time"] or "")[:10] >= stock["inventory_date"]:
+            pending += received
+        dispatch_holds[(drug, dispatch["apply_id"])] += pending
+
+    for report in conn.execute(
+        """SELECT id, std_drug_id, batch_no, state, dbz_quantity, kdb_quantity FROM ygt_surplus_detail
+           WHERE document_type='1' AND std_org_id=?""", (org_id,),
+    ):
+        drug = report["std_drug_id"]
+        if drug not in stocks or report["batch_no"] != stocks[drug]["batch_no"]:
+            continue
+        limits[drug] -= max(report["dbz_quantity"], dispatch_holds.pop((drug, report["id"]), 0))
+        if report["id"] != exclude_report and report["state"] not in ("3", "5"):
+            limits[drug] -= report["kdb_quantity"]
+    for (drug, _), quantity in dispatch_holds.items():
+        limits[drug] -= quantity
+    return {drug: max(0, qty) for drug, qty in limits.items()}
+
+
+def _check_surplus_capacity(conn, org_id, drug_id, batch, expiry, qty, stock, *, exclude_report=""):
+    if not stock or stock["snapshot_rows"] != 1 or stock["expiry_days_left"] is None:
+        raise ValueError("本院缺少可确认的单批库存快照，无法登记可调余量。")
+    if stock["expiry_days_left"] <= 0:
+        raise ValueError("该批次已到期，无法登记可调余量。")
+    if batch != stock["batch_no"] or expiry != stock["expire_date"]:
+        raise ValueError("积压登记的批号与有效期须与本院当期库存快照一致。")
+    available = _reportable_surplus(conn, org_id, {drug_id: stock}, exclude_report=exclude_report)[drug_id]
+    if qty > available:
+        raise ValueError(f"该批次可登记余量为 {available}，本次数量为 {qty}，请核对库存和已有单据。")
+
+
 def create_surplus_report(
     *,
     std_org_id: str,
@@ -2100,23 +2234,15 @@ def create_surplus_report(
         raise ValueError("上报数量须为 1 至 10000 之间的整数。")
 
     with get_conn() as conn:
+        conn.execute("BEGIN IMMEDIATE")
         org = conn.execute("SELECT * FROM orgs WHERE std_org_id=?", (std_org_id,)).fetchone()
         if not org:
             raise ValueError("请选择有效的医疗机构。")
-        drug = conn.execute("SELECT * FROM drug_master WHERE std_drug_id=?", (std_drug_id,)).fetchone()
+        drug = conn.execute(f"SELECT * FROM {ACTIVE_DRUG_CATALOG} WHERE std_drug_id=?", (std_drug_id,)).fetchone()
         if not drug:
             raise ValueError("所选药品不存在。")
 
-        inv = conn.execute(
-            """
-            SELECT batch_no, expire_date, inventory_num
-            FROM his_hos_drug_inventory
-            WHERE std_org_id=? AND std_drug_id=?
-            ORDER BY inventory_date DESC, expire_date ASC
-            LIMIT 1
-            """,
-            (std_org_id, std_drug_id),
-        ).fetchone()
+        inv = _registration_stock(conn, std_org_id, std_drug_id)
 
         clean_batch = batch_no.strip() or (inv["batch_no"] if inv and inv["batch_no"] else ("待补录" if document_type == "2" else ""))
         if document_type == "1" and not clean_batch:
@@ -2131,8 +2257,7 @@ def create_surplus_report(
         if document_type == "1":
             if not clean_expire:
                 raise ValueError("积压余量登记须填写有效期至（YYYY-MM-DD）。")
-            if clean_expire < SNAPSHOT_DATE:
-                raise ValueError("已过期批次不可登记为可调积压余量。")
+            _check_surplus_capacity(conn, std_org_id, std_drug_id, clean_batch, clean_expire, qty, inv)
 
         clean_contact = contact_person.strip() or (org["leader"] or "药剂科值班药师")
         clean_phone = contact_phone.strip() or (org["phone"] or "")
@@ -2185,28 +2310,35 @@ def update_surplus_report_state(
     _, orgs = resolve_scope_orgs(scope)
     allowed = {o["std_org_id"] for o in orgs}
     with get_conn() as conn:
+        conn.execute("BEGIN IMMEDIATE")
         cur = conn.execute("SELECT * FROM ygt_surplus_detail WHERE id=?", (surplus_id,)).fetchone()
         if not cur or cur["std_org_id"] not in allowed:
             raise LookupError("无权操作或未找到该余缺登记单。")
-        if cur["state"] == "4" and state == "3":
-            raise ValueError("单据已进入调拨中，不可直接撤单。")
         report_qty = int(cur["report_quantity"])
         dbz_qty = int(cur["dbz_quantity"])
         ydb_qty = int(cur["ydb_quantity"])
-        if state == "3":
-            kdb_qty = 0
-        elif state == "5":
-            dbz_qty = 0
-            ydb_qty = report_qty
-            kdb_qty = 0
-        else:
-            if cur["state"] == "5":
-                completed_in = conn.execute(
-                    "SELECT COALESCE(SUM(in_quantity), 0) FROM ygt_dispatch_apply WHERE apply_id=? AND response_state='2'",
-                    (surplus_id,),
-                ).fetchone()[0]
-                ydb_qty = int(completed_in or 0)
-            kdb_qty = max(0, report_qty - dbz_qty - ydb_qty)
+        dispatches = conn.execute(
+            """SELECT * FROM ygt_dispatch_apply WHERE apply_id=? AND state IN ('1','2')""", (surplus_id,)
+        ).fetchall()
+        if dispatches:
+            quantities = [_dispatch_quantities(d) for d in dispatches]
+            pending = sum(p for p, _ in quantities)
+            received = sum(r for _, r in quantities)
+            if cur["state"] == "5" and dbz_qty == 0 and ydb_qty == report_qty and pending > 0:
+                # 旧版手工办结会把整单写成已调出，重报时从仍保留的履约单还原。
+                dbz_qty, ydb_qty = pending, received
+            else:
+                # 上游 2.4 可能还有本地 2.5 未覆盖的占用。保留它，已入库部分从占用转为已调。
+                committed = max(dbz_qty + ydb_qty, pending + received)
+                ydb_qty = max(ydb_qty, received)
+                dbz_qty = max(pending, committed - ydb_qty)
+        if state == "3" and (cur["state"] == "4" or dbz_qty):
+            raise ValueError("单据已进入调拨中，不可直接撤单。")
+        kdb_qty = 0 if state in ("3", "5") else max(0, report_qty - dbz_qty - ydb_qty)
+        if cur["document_type"] == "1" and cur["state"] in ("3", "5") and kdb_qty:
+            stock = _registration_stock(conn, cur["std_org_id"], cur["std_drug_id"])
+            _check_surplus_capacity(conn, cur["std_org_id"], cur["std_drug_id"], cur["batch_no"],
+                                    cur["expire_date"], kdb_qty, stock, exclude_report=surplus_id)
         conn.execute(
             """
             UPDATE ygt_surplus_detail
@@ -2386,7 +2518,7 @@ def build_monthly_facts(scope: str, month: str = DEFAULT_MONTH) -> dict[str, Any
         "monthly_shortage_trend": monthly_shortage_trend,
         "inventory_summary": forecast["summary"],
         "matching_summary": {
-            "match_count": len(matching["matches"]),
+            "match_count": len(matching["matches"]) if matching["summary"]["snapshot_available"] else None,
             "priority_count": matching["summary"]["priority_count"],
             "cross_alliance_count": matching["summary"]["cross_alliance_count"],
             "cold_chain_match_count": sum(1 for m in matching["matches"] if m["storage_mode"] == "cold_chain"),

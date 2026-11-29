@@ -129,6 +129,7 @@ export const api = {
     request(
       `/api/shortages?scope=${encodeURIComponent(scope)}&month=${encodeURIComponent(month)}&status=${encodeURIComponent(status)}`
     ),
+  patientContact: (reqId) => request(`/api/shortages/${encodeURIComponent(reqId)}/contact`),
   updateShortage: (reqId, scope, payload) =>
     request(`/api/shortages/${encodeURIComponent(reqId)}?scope=${encodeURIComponent(scope)}`, {
       method: "PATCH",
@@ -175,7 +176,15 @@ export const api = {
       `/api/inventory?scope=${encodeURIComponent(scope)}&query=${encodeURIComponent(queryOrOpts)}&risk_filter=${encodeURIComponent(riskFilter)}&category=${encodeURIComponent(category)}`
     );
   },
-  matching: (scope, month) => request(`/api/matching?scope=${encodeURIComponent(scope)}&month=${encodeURIComponent(month)}`),
+  matching: (scope, month, focus) => {
+    const params = new URLSearchParams({ scope, month });
+    if (focus) {
+      params.set("drug_id", focus.drugId);
+      params.set("scenario", focus.scenario);
+      params.set("surge_pct", String(focus.surgePct));
+    }
+    return request(`/api/matching?${params}`);
+  },
 
   reports: (scope) => request(`/api/reports?scope=${encodeURIComponent(scope)}`),
   createMonthlyReport: (payload) =>
