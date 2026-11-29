@@ -14,6 +14,7 @@ import {
 import {
   BankOutlined,
   CalendarOutlined,
+  ControlOutlined,
   DeleteOutlined,
   MedicineBoxOutlined,
   MenuFoldOutlined,
@@ -44,6 +45,7 @@ export default function AdminLayout({
   navItems = [],
   activeNav,
   onSelectNav,
+  onGoHome,
   onNewChatTask,
   isNewChatActive = false,
   threads = [],
@@ -64,6 +66,7 @@ export default function AdminLayout({
   scrollResetKey = "",
   headerExtra = null,
   isChatView = false,
+  hideChatSidebar = false,
   isDark = false,
   onToggleTheme,
   children,
@@ -91,9 +94,11 @@ export default function AdminLayout({
     }
 
     const currentKey =
-      portal === "commission"
-        ? `commission:${activeScopeKey || "hubei"}`
-        : `hospital:${activeScopeKey || "hf_lead"}`;
+      portal === "admin"
+        ? "admin:ops"
+        : portal === "commission"
+          ? `commission:${activeScopeKey || "hubei"}`
+          : `hospital:${activeScopeKey || "hf_lead"}`;
 
     return {
       selectedKeys: [currentKey],
@@ -130,6 +135,20 @@ export default function AdminLayout({
         },
         { type: "divider" },
         {
+          key: "grp-ops",
+          type: "group",
+          label: "平台运营与治理",
+          children: [
+            {
+              key: "admin:ops",
+              icon: <ControlOutlined />,
+              label: "运营后台（账号 · 技能 · 审计）",
+              onClick: () => onSwitchOrganization?.("admin", "hubei"),
+            },
+          ],
+        },
+        { type: "divider" },
+        {
           key: "miniapp",
           icon: <MobileOutlined />,
           label: "患者小程序 H5 演示 ↗",
@@ -155,19 +174,14 @@ export default function AdminLayout({
           }}
         >
           {!collapsed && (
-            <span
-              style={{
-                fontWeight: 600,
-                fontSize: 14,
-                lineHeight: 1,
-                minWidth: 0,
-                overflow: "hidden",
-                textOverflow: "ellipsis",
-                whiteSpace: "nowrap",
-              }}
+            <button
+              type="button"
+              className="wb-brand-btn"
+              onClick={() => (onGoHome || onNewChatTask)?.()}
+              aria-label="返回默认首页"
             >
               湖北省药事工作台
-            </span>
+            </button>
           )}
 
           <Space size={2} style={{ flexShrink: 0 }}>
@@ -207,7 +221,7 @@ export default function AdminLayout({
 
         {/* 2. 中部可滚动操作区：新建任务 + 业务模块入口 + 最近对话（Conversations） */}
         <div className="wb-sidebar-scroll">
-          {collapsed ? (
+          {!hideChatSidebar && (collapsed ? (
             <Tooltip title="新建对话任务" placement="right">
               <button
                 type="button"
@@ -230,7 +244,7 @@ export default function AdminLayout({
                 <span>新建任务</span>
               </Flex>
             </button>
-          )}
+          ))}
 
           <Flex vertical gap={2}>
             {navItems.map((item) => {
@@ -296,7 +310,7 @@ export default function AdminLayout({
             })}
           </Flex>
 
-          {!collapsed && (
+          {!collapsed && !hideChatSidebar && (
             <>
               <div className="wb-nav-section-label">最近</div>
               {threads.length === 0 ? (
@@ -401,7 +415,7 @@ export default function AdminLayout({
                       flexShrink: 0,
                     }}
                   >
-                    {portal === "commission" ? "省" : "院"}
+                    {portal === "admin" ? "运" : portal === "commission" ? "省" : "院"}
                   </span>
                   <span
                     style={{
@@ -413,7 +427,7 @@ export default function AdminLayout({
                       flex: 1,
                     }}
                   >
-                    {actorLabel}
+                    {boot?.actor?.is_simulated_account ? boot.actor.display_name : actorLabel}
                   </span>
                   <SwapOutlined style={{ fontSize: 11, color: token.colorTextTertiary, flexShrink: 0 }} />
                 </button>
@@ -429,23 +443,26 @@ export default function AdminLayout({
                     aria-label="患者小程序"
                   />
                 </Tooltip>
-                {portal === "commission" && activeScopeKey === "hubei" && <Popconfirm
-                  title="恢复初始演示数据？"
-                  description="将清空本轮登记、审批、会话和报告台账。已导出的 Word 保留在本机报告目录。"
-                  okText="确认复位"
-                  cancelText="取消"
-                  onConfirm={onResetDemo}
-                >
-                  <Tooltip title="复位演示数据">
-                    <Button
-                      type="text"
-                      size="small"
-                      loading={resetting}
-                      icon={<ReloadOutlined />}
-                      aria-label="复位演示"
-                    />
-                  </Tooltip>
-                </Popconfirm>}
+                {((portal === "commission" && activeScopeKey === "hubei") || portal === "admin") &&
+                  (boot?.actor?.permissions || []).includes("manage_accounts") && (
+                  <Popconfirm
+                    title="恢复初始演示数据？"
+                    description="将清空本轮登记、审批、会话、报告及运营自定义配置。已导出的 Word 保留在本机报告目录。"
+                    okText="确认复位"
+                    cancelText="取消"
+                    onConfirm={onResetDemo}
+                  >
+                    <Tooltip title="复位演示数据">
+                      <Button
+                        type="text"
+                        size="small"
+                        loading={resetting}
+                        icon={<ReloadOutlined />}
+                        aria-label="复位演示"
+                      />
+                    </Tooltip>
+                  </Popconfirm>
+                )}
               </Space>
             </Flex>
           )}

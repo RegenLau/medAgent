@@ -386,6 +386,404 @@ class PharmacyWorkbenchTests(unittest.TestCase):
             self.assertEqual(client.post("/api/demo/reset", headers=hospital_tab).status_code, 403)
             self.assertEqual(client.get("/api/shortages?scope=hubei").status_code, 200)
 
+    def test_16_multi_skill_resolution_and_prompt_builder(self):
+        self.assertEqual(
+            dsh_agent.resolve_chat_skills(
+                "adhoc-topic-report",
+                ["shortage-substitution", "restock-dispatch", "shortage-substitution", "unknown-skill"],
+            ),
+            ["shortage-substitution", "restock-dispatch"],
+        )
+        self.assertEqual(
+            dsh_agent.resolve_chat_skills("unknown-skill", []),
+            ["adhoc-topic-report"],
+        )
+        prompt = dsh_agent.build_chat_prompt(
+            ["shortage-substitution", "restock-dispatch"],
+            "2026-11",
+            "核查鹤峰布洛芬备选与补货",
+        )
+        self.assertTrue(prompt.startswith("/shortage-substitution /restock-dispatch "))
+        self.assertIn("综合运用上述所有指定技能", prompt)
+
+        mixed_prompt = dsh_agent.build_chat_prompt(
+            ["monthly-redhead-report", "shortage-substitution"],
+            "2026-11",
+            "出月报并补充儿科替代核查",
+        )
+        self.assertNotIn("/monthly-redhead-report", mixed_prompt)
+        self.assertTrue(mixed_prompt.startswith("/shortage-substitution "))
+        self.assertIn("get_locked_monthly_facts", mixed_prompt)
+        self.assertIn("Markdown", mixed_prompt)
+
+    def test_17_ops_accounts_roles_and_live_enforcement(self):
+        self.addCleanup(seed_data.seed_all, force_reset=True)
+        with TestClient(main.app) as client:
+            # 未登录或非管理员禁止访问运营后台
+            self.assertEqual(client.get("/api/admin/overview").status_code, 403)
+            admin_sess = client.post("/api/session", json={"scope": "hubei"}).json()
+            admin_hdr = {"x-dsh-session": admin_sess["ticket"]}
+
+            ov = client.get("/api/admin/overview", headers=admin_hdr)
+            self.assertEqual(ov.status_code, 200)
+            self.assertGreaterEqual(ov.json()["kpi"]["accounts_active"], 8)
+            self.assertEqual(ov.json()["kpi"]["skills_enabled"], 4)
+
+            # 创建自定义医院药师账号并模拟登录
+            created = client.post(
+                "/api/admin/accounts",
+                headers=admin_hdr,
+                json={
+                    "username": "hf.pharm.demo",
+                    "display_name": "赵药师（测试）",
+                    "role_id": "hospital_pharmacist",
+                    "scope_id": "hf_lead",
+                    "phone": "0718-5280001",
+                },
+            )
+            self.assertEqual(created.status_code, 201)
+            new_acc_id = created.json()["item"]["account_id"]
+
+            custom_sess = client.post("/api/session", json={"account_id": new_acc_id})
+            self.assertEqual(custom_sess.status_code, 200)
+            custom_hdr = {"x-dsh-session": custom_sess.json()["ticket"]}
+            self.assertEqual(client.get("/api/shortages?scope=hf_lead", headers=custom_hdr).status_code, 200)
+            # 普通医院药师不能访问运营后台
+            self.assertEqual(client.get("/api/admin/accounts", headers=custom_hdr).status_code, 403)
+
+            # 停用该账号后，已有会话票据立即失效，且不可重新登录
+            dis = client.patch(f"/api/admin/accounts/{new_acc_id}", headers=admin_hdr, json={"status": "disabled"})
+            self.assertEqual(dis.status_code, 200)
+            self.assertEqual(client.get("/api/shortages?scope=hf_lead", headers=custom_hdr).status_code, 403)
+            self.assertEqual(client.post("/api/session", json={"account_id": new_acc_id}).status_code, 403)
+            self.assertEqual(client.delete(f"/api/admin/accounts/{new_acc_id}", headers=admin_hdr).status_code, 200)
+
+            # 模拟只读观察员账号：缺药审批与智能体问数均应返回 403 并写入 blocked 审计日志
+            viewer_sess = client.post("/api/session", json={"account_id": "acc_hf_lead_viewer"})
+            self.assertEqual(viewer_sess.status_code, 200)
+            viewer_hdr = {"x-dsh-session": viewer_sess.json()["ticket"]}
+            shortages = client.get("/api/shortages?scope=hf_lead", headers=viewer_hdr).json()["items"]
+            self.assertTrue(shortages)
+            req_id = shortages[0]["id"]
+            blocked_approve = client.patch(
+                f"/api/shortages/{req_id}?scope=hf_lead",
+                headers=viewer_hdr,
+                json={"verify_type": "临时断货", "status": "处理中", "resolution_note": "尝试越权"},
+            )
+            self.assertEqual(blocked_approve.status_code, 403)
+            blocked_chat = client.post(
+                "/api/agent/chat/stream",
+                headers=viewer_hdr,
+                json={"scope": "hf_lead", "month": "2026-11", "question": "查缺药趋势"},
+            )
+            self.assertEqual(blocked_chat.status_code, 403)
+
+            # 在运营后台实时为该角色授予审批权限，再次审批即放行
+            grant = client.patch(
+                "/api/admin/roles/hospital_viewer",
+                headers=admin_hdr,
+                json={"permissions": ["view_overview", "approve_shortage"]},
+            )
+            self.assertEqual(grant.status_code, 200)
+            allowed_approve = client.patch(
+                f"/api/shortages/{req_id}?scope=hf_lead",
+                headers=viewer_hdr,
+                json={"verify_type": "临时断货", "status": "处理中", "resolution_note": "授权后复核"},
+            )
+            self.assertEqual(allowed_approve.status_code, 200)
+
+            # 核对审计日志已记录越权拦截
+            blocked_logs = client.get("/api/admin/audit-logs?result=blocked", headers=admin_hdr).json()["items"]
+            self.assertTrue(any(l["action"] == "核查与批准缺药处置" for l in blocked_logs))
+            self.assertTrue(any(l["action"] == "调用药事智能体问数" for l in blocked_logs))
+
+    def test_18_ops_skills_runtime_and_sandbox_sync(self):
+        self.addCleanup(seed_data.seed_all, force_reset=True)
+        with TestClient(main.app) as client:
+            admin_sess = client.post("/api/session", json={"scope": "hubei"}).json()
+            admin_hdr = {"x-dsh-session": admin_sess["ticket"]}
+            hosp_sess = client.post("/api/session", json={"scope": "hf_lead"}).json()
+            hosp_hdr = {"x-dsh-session": hosp_sess["ticket"]}
+
+            # 1. 停用预置技能 shortage-substitution，业务端 bootstrap 立即下线且调用被 403 拦截
+            off = client.patch(
+                "/api/admin/skills/shortage-substitution",
+                headers=admin_hdr,
+                json={"enabled": False},
+            )
+            self.assertEqual(off.status_code, 200)
+            boot_prov = client.get("/api/bootstrap", headers=admin_hdr).json()
+            self.assertNotIn("shortage-substitution", [s["id"] for s in boot_prov["enabled_skills"]])
+            blocked_skill = client.post(
+                "/api/agent/chat/stream",
+                headers=admin_hdr,
+                json={
+                    "scope": "hubei",
+                    "month": "2026-11",
+                    "skill_hint": "shortage-substitution",
+                    "question": "核查布洛芬替代",
+                },
+            )
+            self.assertEqual(blocked_skill.status_code, 403)
+
+            # 2. 新建仅向医院端开放的自定义技能，验证端隔离与沙箱 SKILL.md 写入
+            custom_md = "---\nname: coldchain-audit\ndescription: 冷链核查\n---\n\n# 冷链核查\n核查 2-8℃ 冷链库存。\n"
+            created_sk = client.post(
+                "/api/admin/skills",
+                headers=admin_hdr,
+                json={
+                    "skill_id": "coldchain-audit",
+                    "name": "冷链专项核查",
+                    "category": "chat",
+                    "description": "专用于院内冷链药品效期与库存核查",
+                    "prompt_template": "核查本院胰岛素冷链库存",
+                    "instruction_md": custom_md,
+                    "allowed_portals": ["hospital"],
+                    "allowed_tools": ["query_inventory_forecast"],
+                    "required_tool": "query_inventory_forecast",
+                    "enabled": True,
+                },
+            )
+            self.assertEqual(created_sk.status_code, 201)
+            boot_hosp = client.get("/api/bootstrap", headers=hosp_hdr).json()
+            boot_prov2 = client.get("/api/bootstrap", headers=admin_hdr).json()
+            self.assertIn("coldchain-audit", [s["id"] for s in boot_hosp["enabled_skills"]])
+            self.assertNotIn("coldchain-audit", [s["id"] for s in boot_prov2["enabled_skills"]])
+            self.assertEqual(
+                client.post(
+                    "/api/agent/chat/stream",
+                    headers=admin_hdr,
+                    json={
+                        "scope": "hubei",
+                        "month": "2026-11",
+                        "skill_hint": "coldchain-audit",
+                        "question": "查冷链",
+                    },
+                ).status_code,
+                403,
+            )
+
+            with tempfile.TemporaryDirectory(prefix="dsh-skill-sync-") as td:
+                ws = dsh_agent._prepare_workspace(Path(td), ("coldchain-audit",))
+                written = (ws / ".dsh" / "skills" / "coldchain-audit" / "SKILL.md").read_text(encoding="utf-8")
+                self.assertIn("核查 2-8℃ 冷链库存", written)
+
+            # 3. 更新模型运行配置，核对脱敏保护且不暴露真实 api_key
+            upd_rt = client.patch(
+                "/api/admin/runtime",
+                headers=admin_hdr,
+                json={
+                    "base_url": "https://api.deepseek.com/anthropic",
+                    "model": "deepseek-chat",
+                    "request_timeout_seconds": 60,
+                    "number_whitelist_enabled": True,
+                },
+            )
+            self.assertEqual(upd_rt.status_code, 200)
+            self.assertEqual(upd_rt.json()["model"], "deepseek-chat")
+            self.assertNotIn("api_key", upd_rt.json())
+            boot_after = client.get("/api/bootstrap", headers=admin_hdr).json()
+            self.assertEqual(boot_after["llm"]["model"], "deepseek-chat")
+            self.assertNotIn("api_key", boot_after["llm"])
+
+            # 4. 复位演示数据恢复全部默认运营配置
+            rst = client.post("/api/demo/reset", headers=admin_hdr)
+            self.assertEqual(rst.status_code, 200)
+            boot_reset = client.get("/api/bootstrap", headers=admin_hdr).json()
+            self.assertEqual(len(boot_reset["dsh_skills"]), 3)
+            self.assertIn("shortage-substitution", [s["id"] for s in boot_reset["enabled_skills"]])
+            self.assertNotIn("coldchain-audit", [s["id"] for s in boot_reset["enabled_skills"]])
+
+    def test_19_graded_transfer_guardrails_and_counseling_pack(self):
+        self.addCleanup(seed_data.seed_all, force_reset=True)
+        with TestClient(main.app) as client:
+            client.post("/api/session", json={"scope": "hubei"})
+            resp = client.get("/api/matching?scope=hubei&month=2026-11")
+            self.assertEqual(resp.status_code, 200)
+            data = resp.json()
+
+            # 1. 基础汇总与 L1 药学把关/交代包结构
+            self.assertTrue(data["summary"]["snapshot_available"])
+            self.assertGreater(data["summary"]["priority_count"], 0)
+            self.assertTrue(data["matches"])
+            sample_l1 = next(m for m in data["matches"] if m["storage_mode"] == "cold_chain")
+            self.assertTrue(sample_l1["image_url"].startswith("/drugs/"))
+            self.assertIn("clinician_checks", sample_l1["counseling_pack"])
+            self.assertIn("patient_guidance", sample_l1["counseling_pack"])
+            self.assertIn("2-8℃", sample_l1["counseling_pack"]["patient_copy_text"])
+
+            # 2. L2 通用异规格换算与异剂型红线拦截
+            cond = [a for a in data["spec_alternatives"] if a["action_level"] == "conditional"]
+            blocked = [a for a in data["spec_alternatives"] if a["action_level"] == "blocked"]
+            self.assertTrue(
+                any(
+                    a["target_drug_id"] == "YP-1011"
+                    and a["candidate_drug_id"] == "YP-1013"
+                    and "2 片/粒 = 原 1 片/粒" in a["conversion_note"]
+                    for a in cond
+                )
+            )
+            self.assertTrue(any(a["target_drug_id"] == "YP-1011" and a["candidate_drug_id"] == "YP-1012" for a in blocked))
+            self.assertTrue(all(a["target_image_url"] and a["candidate_image_url"] for a in cond))
+
+            # 3. L3 全网紧缺与未覆盖缺口的临床备选红线
+            l3_map = {(b["target_drug_id"], b["candidate_drug_id"]): b for b in data["therapeutic_backups"]}
+            self.assertIn(("YP-1001", "YP-1002"), l3_map)
+            self.assertTrue(l3_map[("YP-1001", "YP-1002")]["no_same_spec_supply"])
+            self.assertTrue(any(d["risk_level"] == "禁用" for d in l3_map[("YP-1001", "YP-1002")]["ddi_alerts"]))
+            self.assertIn(("YP-1004", "YP-1005"), l3_map)
+            self.assertEqual(l3_map[("YP-1004", "YP-1005")]["action_level"], "redline_caution")
+            self.assertIn(("YP-1008", "YP-1020"), l3_map)
+            self.assertEqual(l3_map[("YP-1008", "YP-1020")]["action_level"], "redline_caution")
+
+            # 4. 历史无库存快照月份应平滑返回
+            sept = client.get("/api/matching?scope=hubei&month=2026-09").json()
+            self.assertFalse(sept["summary"]["snapshot_available"])
+            self.assertEqual(sept["matches"], [])
+
+        # 5. 近效期消化上限核算：剩 18 天（安全窗 4 天）时必须限额防报废；剩 10 天（不足缓冲期）时禁止调出
+        with db.get_conn() as conn:
+            conn.execute(
+                "UPDATE his_hos_drug_inventory SET expire_date='2026-12-16' WHERE std_org_id='tc_lead' AND std_drug_id='YP-1003'"
+            )
+        capped = analytics.get_surplus_matching("hubei")["matches"]
+        m_cap = next(
+            m for m in capped if m["donor_org_id"] == "tc_lead" and m["receiver_org_id"] == "hf_lead" and m["std_drug_id"] == "YP-1003"
+        )
+        self.assertTrue(m_cap["expiry_digestion_capped"])
+        self.assertLessEqual(m_cap["suggested_transfer_qty"], int(m_cap["receiver_daily_demand"] * 4))
+
+        with db.get_conn() as conn:
+            conn.execute(
+                "UPDATE his_hos_drug_inventory SET expire_date='2026-12-08' WHERE std_org_id='tc_lead' AND std_drug_id='YP-1003'"
+            )
+        blocked_exp = analytics.get_surplus_matching("hubei")["matches"]
+        self.assertFalse(any(m["donor_org_id"] == "tc_lead" and m["std_drug_id"] == "YP-1003" for m in blocked_exp))
+
+    def test_20_hospital_surplus_and_shortage_registration(self):
+        self.addCleanup(seed_data.seed_all, force_reset=True)
+        with TestClient(main.app) as client:
+            # 1. 未选演示身份不可读取或新增机构余缺登记
+            self.assertEqual(client.get("/api/surplus").status_code, 403)
+            self.assertEqual(
+                client.post(
+                    "/api/surplus",
+                    json={"std_org_id": "hf_lead", "std_drug_id": "YP-1001", "document_type": "2", "report_quantity": 20},
+                ).status_code,
+                403,
+            )
+
+            before_kpi = analytics.build_monthly_facts("hubei", "2026-11")["shortage_kpi"]["registered"]
+
+            # 2. 只读观察员可查本院台账，但尝试新增登记应被 RBAC 拦截并返回 403
+            viewer = client.post("/api/session", json={"account_id": "acc_hf_lead_viewer"}).json()
+            viewer_hdr = {"x-dsh-session": viewer["ticket"]}
+            self.assertEqual(client.get("/api/surplus?scope=hf_lead&month=2026-11", headers=viewer_hdr).status_code, 200)
+            self.assertEqual(
+                client.post(
+                    "/api/surplus",
+                    headers=viewer_hdr,
+                    json={"std_org_id": "hf_lead", "std_drug_id": "YP-1001", "document_type": "2", "report_quantity": 15},
+                ).status_code,
+                403,
+            )
+
+            # 3. 医院审批药师可登记本院短缺(2)与积压余量(1)，跨院登记返回 403
+            pharm = client.post("/api/session", json={"scope": "hf_lead"}).json()
+            hf_hdr = {"x-dsh-session": pharm["ticket"]}
+            self.assertEqual(
+                client.post(
+                    "/api/surplus",
+                    headers=hf_hdr,
+                    json={"std_org_id": "tc_lead", "std_drug_id": "YP-1001", "document_type": "2", "report_quantity": 10},
+                ).status_code,
+                403,
+            )
+
+            # 短缺报缺：留空批号/效期/联系人时自动从 HIS 与机构表带出
+            short_resp = client.post(
+                "/api/surplus",
+                headers=hf_hdr,
+                json={"std_org_id": "hf_lead", "std_drug_id": "YP-1001", "document_type": "2", "report_quantity": 35},
+            )
+            self.assertEqual(short_resp.status_code, 201)
+            short_item = short_resp.json()["item"]
+            self.assertEqual(short_item["document_type"], "2")
+            self.assertEqual(short_item["document_type_label"], "短缺")
+            self.assertEqual(short_item["state"], "2")
+            self.assertEqual(short_item["kdb_quantity"], 35)
+            self.assertTrue(short_item["batch_no"])
+            self.assertTrue(short_item["contact_person"])
+            self.assertTrue(short_item["r_add_time"].startswith("2026-11-28"))
+
+            # 积压余量：已过期批次拦截，正常批次登记成功
+            expired = client.post(
+                "/api/surplus",
+                headers=hf_hdr,
+                json={
+                    "std_org_id": "hf_lead",
+                    "std_drug_id": "YP-1019",
+                    "document_type": "1",
+                    "report_quantity": 50,
+                    "batch_no": "EX202501",
+                    "expire_date": "2026-10-01",
+                },
+            )
+            self.assertEqual(expired.status_code, 422)
+
+            surplus_resp = client.post(
+                "/api/surplus",
+                headers=hf_hdr,
+                json={
+                    "std_org_id": "hf_lead",
+                    "std_drug_id": "YP-1019",
+                    "document_type": "1",
+                    "report_quantity": 60,
+                    "batch_no": "ORS202608",
+                    "expire_date": "2027-06-30",
+                },
+            )
+            self.assertEqual(surplus_resp.status_code, 201)
+            surplus_item = surplus_resp.json()["item"]
+            self.assertEqual(surplus_item["document_type"], "1")
+            self.assertEqual(surplus_item["document_type_label"], "积压")
+            self.assertEqual(surplus_item["kdb_quantity"], 60)
+
+            # 4. 状态流转：撤单->恢复->办结；调拨中单据(SUR-004)不可直接撤单
+            cancelled = client.patch(
+                f"/api/surplus/{surplus_item['id']}?scope=hf_lead",
+                headers=hf_hdr,
+                json={"state": "3"},
+            )
+            self.assertEqual(cancelled.status_code, 200)
+            self.assertEqual(cancelled.json()["item"]["kdb_quantity"], 0)
+
+            restored = client.patch(
+                f"/api/surplus/{surplus_item['id']}?scope=hf_lead",
+                headers=hf_hdr,
+                json={"state": "2"},
+            )
+            self.assertEqual(restored.status_code, 200)
+            self.assertEqual(restored.json()["item"]["kdb_quantity"], 60)
+
+            blocked_cancel = client.patch(
+                "/api/surplus/SUR-004?scope=hf_lead",
+                headers=hf_hdr,
+                json={"state": "3"},
+            )
+            self.assertEqual(blocked_cancel.status_code, 422)
+
+            # 5. 省端实时可见两笔新单，且患者缺药登记 KPI 独立统计未累加
+            prov = client.post("/api/session", json={"scope": "hubei"}).json()
+            prov_hdr = {"x-dsh-session": prov["ticket"]}
+            prov_res = client.get("/api/surplus?scope=hubei&month=2026-11", headers=prov_hdr)
+            self.assertEqual(prov_res.status_code, 200)
+            ids = {row["id"] for row in prov_res.json()["items"]}
+            self.assertIn(short_item["id"], ids)
+            self.assertIn(surplus_item["id"], ids)
+            after_kpi = analytics.build_monthly_facts("hubei", "2026-11")["shortage_kpi"]["registered"]
+            self.assertEqual(after_kpi, before_kpi)
+
 
 if __name__ == "__main__":
     unittest.main()

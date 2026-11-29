@@ -321,70 +321,128 @@ body,
   font-weight: 500;
 }
 
-/* 输入框底部「技能」选择控件（与 Sender.Switch 视觉高度、字号与圆角对齐） */
-.wb-composer-skill-group {
+/* 输入框正文开头的多技能标识条（对齐 WorkBuddy 风格） */
+.wb-sender-skill-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 12px 14px 2px;
+  cursor: text;
+}
+
+.wb-composer-tray.has-skill-tags .ant-sender-content {
+  padding-top: 4px;
+}
+
+.wb-input-skill-tag {
   display: inline-flex;
   align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 4px 0 9px;
+  border-radius: 999px;
+  border: 1px solid var(--ant-color-border-secondary);
+  background: #f2f3f5;
+  color: var(--ant-color-text);
+  font-size: 13px;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.wb-dark .wb-input-skill-tag {
+  background: #2a2a32;
+}
+
+.wb-input-skill-remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ant-color-text-tertiary);
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.wb-input-skill-remove:hover {
+  background: rgba(0, 0, 0, 0.08);
+  color: var(--ant-color-text);
+}
+
+.wb-dark .wb-input-skill-remove:hover {
+  background: rgba(255, 255, 255, 0.12);
+}
+
+/* 输入框底部「技能」选择按钮（与 Sender.Switch 视觉高度、字号与圆角对齐） */
+.wb-composer-skill-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   height: 32px;
+  padding: 0 12px;
   border-radius: var(--ant-border-radius, 10px);
   border: 1px solid var(--ant-color-border);
   background: var(--ant-color-bg-container);
   color: var(--ant-color-text);
   font-size: 14px;
   line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
   transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
 }
 
-.wb-composer-skill-group:hover {
+.wb-composer-skill-btn:hover {
   border-color: var(--ant-color-primary-hover);
   color: var(--ant-color-primary-hover);
 }
 
-.wb-composer-skill-group.is-active {
+.wb-composer-skill-btn.is-active {
   border-color: var(--ant-color-primary);
   background: var(--ant-color-primary-bg);
   color: var(--ant-color-primary);
 }
 
-.wb-composer-skill-trigger {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 100%;
-  padding: 0 12px;
-  border: 0;
-  background: transparent;
-  color: inherit;
-  font-size: inherit;
-  line-height: inherit;
-  white-space: nowrap;
-  cursor: pointer;
-}
-
-.wb-composer-skill-group.is-active .wb-composer-skill-trigger {
-  padding-right: 6px;
-}
-
-.wb-composer-skill-clear {
+/* 对话态超屏悬浮回底小箭头（位于输入框正上方居中） */
+.wb-scroll-bottom-btn {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 14px;
+  margin-inline: auto;
+  z-index: 20;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 24px;
-  height: 24px;
-  margin-right: 4px;
+  width: 34px;
+  height: 34px;
   padding: 0;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: inherit;
-  opacity: 0.72;
+  border-radius: 999px;
+  border: 1px solid var(--ant-color-border);
+  background: var(--ant-color-bg-elevated);
+  color: var(--ant-color-text-secondary);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.1);
   cursor: pointer;
-  transition: background-color 0.15s ease, opacity 0.15s ease;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
 }
 
-.wb-composer-skill-clear:hover {
-  opacity: 1;
-  background: rgba(22, 119, 255, 0.12);
+.wb-dark .wb-scroll-bottom-btn {
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.38);
+}
+
+.wb-scroll-bottom-btn:hover {
+  border-color: var(--ant-color-primary);
+  color: var(--ant-color-primary);
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.14);
+}
+
+.wb-scroll-bottom-btn:focus-visible {
+  outline: 2px solid var(--ant-color-primary);
+  outline-offset: 2px;
 }
 
 /* 自定义技能图标（深色模式下自动反相保持锐利） */
@@ -397,6 +455,40 @@ body,
 
 .wb-dark .wb-skill-icon {
   filter: invert(1) brightness(1.1);
+}
+
+/* 左上角工作台品牌标题按钮（点击返回默认首页） */
+.wb-brand-btn {
+  display: block;
+  min-width: 0;
+  padding: 5px 6px;
+  margin-left: -6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ant-color-text);
+  font-weight: 600;
+  font-size: 14px;
+  line-height: 1;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 0.15s ease, opacity 0.15s ease;
+}
+
+.wb-brand-btn:hover {
+  background: rgba(0, 0, 0, 0.05);
+}
+
+.wb-dark .wb-brand-btn:hover {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.wb-brand-btn:focus-visible {
+  outline: 2px solid var(--ant-color-primary);
+  outline-offset: 2px;
 }
 
 /* 左侧栏底部组织切换入口悬停态 */
@@ -573,11 +665,13 @@ body,
 
 @media (prefers-reduced-motion: reduce) {
   .wb-sidebar,
+  .wb-brand-btn,
   .wb-nav-item,
   .wb-composer-tray,
   .wb-scene-pill,
-  .wb-composer-skill-group,
-  .wb-composer-skill-clear,
+  .wb-composer-skill-btn,
+  .wb-input-skill-remove,
+  .wb-scroll-bottom-btn,
   .dsh-kpi-card,
   .gov-decision-row {
     transition: none;

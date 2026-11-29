@@ -35,6 +35,7 @@ from backend.config import DEFAULT_MONTH, MONTHS
 SCOPE = sys.argv[1] if len(sys.argv) > 1 else "hubei"
 TRACE_FILE = Path(sys.argv[2]) if len(sys.argv) > 2 else None
 LOCKED_FACTS_FILE = Path(sys.argv[3]) if len(sys.argv) > 3 and sys.argv[3] else None
+ALLOWED_TOOLS = {t.strip() for t in (sys.argv[4] if len(sys.argv) > 4 else "").split(",") if t.strip()}
 
 # 模型省略月份时，沿用当前任务的截止日。
 if LOCKED_FACTS_FILE and LOCKED_FACTS_FILE.is_file():
@@ -49,6 +50,12 @@ TOOL_LABELS = {
 }
 
 server = FastMCP("pharmacy")
+
+
+def _register_tool(fn):
+    if not ALLOWED_TOOLS or fn.__name__ in ALLOWED_TOOLS:
+        server.tool()(fn)
+    return fn
 
 
 def _record_trace(tool_name: str, args: dict[str, Any], summary: str, payload: Any) -> None:
@@ -74,7 +81,7 @@ def _compact_excerpt(payload: Any) -> Any:
     return {"truncated": True, "size": len(raw)}
 
 
-@server.tool()
+@_register_tool
 def get_locked_monthly_facts() -> dict[str, Any]:
     """读取本次定期红头月报任务锁定的全量脱敏统计快照（仅用于月报编制技能）。"""
     if LOCKED_FACTS_FILE and LOCKED_FACTS_FILE.is_file():
@@ -90,7 +97,7 @@ def get_locked_monthly_facts() -> dict[str, Any]:
     return facts
 
 
-@server.tool()
+@_register_tool
 def query_supply_shortage(month: str = DEFAULT_MONTH, status: str = "") -> dict[str, Any]:
     """查询当前权限范围内的患者缺药登记、机构分布、核实原因与近三个月缺药趋势。"""
     m = month if month in MONTHS else DEFAULT_MONTH
@@ -126,7 +133,7 @@ def query_supply_shortage(month: str = DEFAULT_MONTH, status: str = "") -> dict[
     return result
 
 
-@server.tool()
+@_register_tool
 def query_inventory_forecast(query: str = "", risk_filter: str = "") -> dict[str, Any]:
     """查询实时库存、近效期批次、预计可撑天数、未来 14 天需求预测、建议备药量及跨院余缺撮合清单。"""
     cutoff = month_bounds(DEFAULT_MONTH)[1]
@@ -136,21 +143,33 @@ def query_inventory_forecast(query: str = "", risk_filter: str = "") -> dict[str
         "scope_name": fc["scope_name"],
         "as_of": fc["as_of"],
         "inventory_summary": fc["summary"],
+        "matching_summary": matching["summary"],
         "top_risk_items": fc["items"][:12],
-        "matching_suggestions": matching["matches"][:8],
+        "matching_suggestions": [
+            {k: v for k, v in m.items() if k != "counseling_pack"}
+            for m in matching["matches"][:8]
+        ],
+        "spec_alternatives": [
+            {k: v for k, v in a.items() if k != "counseling_pack"}
+            for a in matching["spec_alternatives"][:6]
+        ],
+        "therapeutic_backups": [
+            {k: v for k, v in b.items() if k != "counseling_pack"}
+            for b in matching["therapeutic_backups"][:6]
+        ],
         "spec_conversion_alerts": matching["spec_conversion_alerts"],
         "active_dispatches": matching["active_dispatches"][:6],
     }
     _record_trace(
         "query_inventory_forecast",
         {"query": query, "risk_filter": risk_filter},
-        f"识别高危品规 {fc['summary']['high_risk_count']} 条、预警 {fc['summary']['medium_risk_count']} 条、可撮合调剂 {len(matching['matches'])} 对",
+        f"识别高危 {fc['summary']['high_risk_count']} 条、同品规调剂 {len(matching['matches'])} 对、异规格与备选 {len(matching['spec_alternatives']) + len(matching['therapeutic_backups'])} 项",
         result,
     )
     return result
 
 
-@server.tool()
+@_register_tool
 def query_prescription_demand(month: str = DEFAULT_MONTH) -> dict[str, Any]:
     """查询去标识化的门急诊处方消耗、关联诊断趋势、14西药/11中成药治疗领域及人群用药分布。"""
     m = month if month in MONTHS else DEFAULT_MONTH
@@ -165,7 +184,7 @@ def query_prescription_demand(month: str = DEFAULT_MONTH) -> dict[str, Any]:
     return demand
 
 
-@server.tool()
+@_register_tool
 def lookup_drug_monograph(
     keyword: str = "",
     std_drug_id: str = "",

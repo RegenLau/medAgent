@@ -9,9 +9,10 @@ from typing import Any
 from uuid import uuid4
 
 from .analytics import build_monthly_facts, get_monograph_detail
-from .config import DEFAULT_MONTH, PROVINCE_SCOPE, REPORTS_DIR, SAMPLES_DIR, get_llm_settings
+from .config import DEFAULT_MONTH, PROVINCE_SCOPE, REPORTS_DIR, SAMPLES_DIR
 from .db import get_conn
 from .dsh_agent import conflicting_report_counts, friendly_agent_error, run_monthly_report_skill
+from .ops_service import get_effective_llm_settings
 from .redhead_docx import render_redhead_docx
 
 
@@ -22,7 +23,7 @@ def report_file_path(job_id: str) -> Path:
 
 def create_monthly_job(scope: str, month: str, template_type: str) -> tuple[str, bool]:
     facts = build_monthly_facts(scope, month)
-    cfg = get_llm_settings()
+    cfg = get_effective_llm_settings()
     year_s, mon_s = month.split("-")
     title = (
         f"{year_s}年{int(mon_s)}月湖北省试点医共体药品供需监测月报"
@@ -217,7 +218,7 @@ def export_topic_brief(
                 json.dumps(facts, ensure_ascii=False),
                 json.dumps(draft, ensure_ascii=False),
                 str(out_path),
-                str(get_llm_settings()["model"]),
+                str(get_effective_llm_settings()["model"]),
                 json.dumps(draft["tools_used"], ensure_ascii=False),
             ),
         )

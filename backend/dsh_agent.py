@@ -20,7 +20,8 @@ from deepseek_harness import DeepSeekHarness
 from pydantic import BaseModel, ConfigDict, Field
 
 from .analytics import build_monthly_facts, list_drugs
-from .config import DATA_DIR, DEFAULT_MONTH, ROOT, SKILLS_DIR, get_llm_settings
+from .config import DATA_DIR, DEFAULT_MONTH, ROOT, SKILLS_DIR
+from .ops_service import get_effective_llm_settings, get_skill, list_skills
 
 DISABLED_BUILTIN_PLUGINS = (
     "tool-plugin-manager tool-working-directory tool-bash tool-pwsh tool-jobs tool-fs "
@@ -37,6 +38,55 @@ SKILL_LIST = (
 )
 
 
+def resolve_chat_skills(
+    skill_hint: str = "adhoc-topic-report",
+    skill_hints: list[str] | tuple[str, ...] | None = None,
+) -> list[str]:
+    """规范化对话技能列表：保留选择顺序、去重并过滤未启用/无效技能，至少保留一个有效技能。"""
+    enabled_ids = [s["skill_id"] for s in list_skills(only_enabled=True)]
+    valid_ids = set(enabled_ids) if enabled_ids else set(SKILL_LIST)
+    candidates = list(skill_hints) if skill_hints else []
+    if not candidates and skill_hint:
+        candidates = [skill_hint]
+    resolved: list[str] = []
+    for item in candidates:
+        if item in valid_ids and item not in resolved:
+            resolved.append(item)
+    if resolved:
+        return resolved
+    if "adhoc-topic-report" in valid_ids:
+        return ["adhoc-topic-report"]
+    return [enabled_ids[0]] if enabled_ids else ["adhoc-topic-report"]
+
+
+def build_chat_prompt(active_skills: list[str], month: str, question: str) -> str:
+    """将单技能或多技能组合为安全的沙箱指令；混用月报技能时要求输出 Markdown 而非纯 JSON。"""
+    chat_skills = [s for s in active_skills if s != "monthly-redhead-report"]
+    include_monthly = "monthly-redhead-report" in active_skills
+
+    prefix = " ".join(f"/{s}" for s in chat_skills)
+    if prefix:
+        prefix += " "
+    elif not include_monthly:
+        prefix = "/adhoc-topic-report "
+
+    extra_notes: list[str] = []
+    if include_monthly:
+        extra_notes.append(
+            "请同时调用 mcp__pharmacy__get_locked_monthly_facts 读取本期锁定月度事实快照，"
+            "按月报口径以清晰 Markdown 分节输出（不要只输出纯 JSON）。"
+        )
+    if len(active_skills) > 1:
+        extra_notes.append("请综合运用上述所有指定技能的核查维度，完整调用对应的只读药学 MCP 工具后再作答。")
+
+    extra_text = "".join(extra_notes)
+    return (
+        f"{prefix}当前统计默认月份为 {month}（样本覆盖 2026-09 至 2026-11 截至 2026-11-28）。"
+        f"{extra_text}"
+        f"请先调用合适的只读药学 MCP 工具获取真实数据，再回答用户问题：\n{question}"
+    )
+
+
 class MonthlyDraft(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     overview: str = Field(min_length=20, max_length=600)
@@ -45,11 +95,20 @@ class MonthlyDraft(BaseModel):
     followup_actions: str = Field(min_length=20, max_length=600)
 
 
-def build_sandbox_patch(scope: str, trace_file: Path, locked_facts_file: Path | None = None) -> list[dict[str, Any]]:
-    """构建只读药学沙箱补丁：禁用高危内置工具，仅挂载只读药学 MCP 工具。"""
-    args = [str(ROOT / "backend" / "mcp_server.py"), scope, str(trace_file)]
-    if locked_facts_file is not None:
-        args.append(str(locked_facts_file))
+def build_sandbox_patch(
+    scope: str,
+    trace_file: Path,
+    locked_facts_file: Path | None = None,
+    allowed_tools: list[str] | None = None,
+) -> list[dict[str, Any]]:
+    """构建只读药学沙箱补丁：禁用高危内置工具，仅挂载技能已授权的只读药学 MCP 工具。"""
+    args = [
+        str(ROOT / "backend" / "mcp_server.py"),
+        scope,
+        str(trace_file),
+        str(locked_facts_file) if locked_facts_file is not None else "",
+        ",".join(allowed_tools) if allowed_tools else "",
+    ]
     return [
         *({"id": name, "disabled": True} for name in DISABLED_BUILTIN_PLUGINS.split()),
         {"id": "session-log-deepseek", "config": {"enabled": False}},
@@ -82,11 +141,17 @@ def build_sandbox_patch(scope: str, trace_file: Path, locked_facts_file: Path | 
 
 
 def _prepare_workspace(job_dir: Path, skill_names: tuple[str, ...]) -> Path:
+    """将运营后台已启用技能（优先数据库实时正文，兜底 .dsh/skills/）写入沙箱临时目录。"""
     workspace = job_dir / "workspace"
+    db_skills = {s["skill_id"]: s for s in list_skills(only_enabled=True)}
     for name in skill_names:
+        dst = workspace / ".dsh" / "skills" / name / "SKILL.md"
+        if name in db_skills and db_skills[name].get("instruction_md"):
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            dst.write_text(db_skills[name]["instruction_md"], encoding="utf-8")
+            continue
         src = SKILLS_DIR / name / "SKILL.md"
         if src.is_file():
-            dst = workspace / ".dsh" / "skills" / name / "SKILL.md"
             dst.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(src, dst)
     return workspace
@@ -185,9 +250,14 @@ def run_monthly_report_skill(
     facts: dict[str, Any],
 ) -> dict[str, Any]:
     """触发药事智能体 DSH 的 /monthly-redhead-report 技能，生成经数字白名单核验的月报四段正文。"""
-    cfg = get_llm_settings()
+    cfg = get_effective_llm_settings()
     if not cfg["key_configured"]:
         raise RuntimeError("未检测到 DEEPSEEK_API_KEY，请在本机 .env 中配置后重试。")
+
+    monthly_skill = get_skill("monthly-redhead-report")
+    if monthly_skill is not None and not monthly_skill["enabled"]:
+        raise ValueError("技能「月度供需报告」已在运营后台停用，请联系管理员。")
+    allowed_tools = (monthly_skill or {}).get("allowed_tools") or ["get_locked_monthly_facts"]
 
     DATA_DIR.mkdir(parents=True, exist_ok=True, mode=0o700)
     with TemporaryDirectory(prefix="dsh-monthly-", dir=DATA_DIR) as temp:
@@ -198,7 +268,7 @@ def run_monthly_report_skill(
         facts_file.write_text(json.dumps(facts, ensure_ascii=False), encoding="utf-8")
         patch_file = job_dir / "sandbox.patch.json"
         patch_file.write_text(
-            json.dumps(build_sandbox_patch(scope, trace_file, facts_file), ensure_ascii=False),
+            json.dumps(build_sandbox_patch(scope, trace_file, facts_file, allowed_tools), ensure_ascii=False),
             encoding="utf-8",
         )
 
@@ -218,7 +288,7 @@ def run_monthly_report_skill(
             cwd=str(workspace),
             env={"AGENTS_HOME": str(job_dir / "agents")},
             patches=(str(patch_file),),
-            request_timeout_seconds=90,
+            request_timeout_seconds=int(cfg["request_timeout_seconds"]),
         ) as harness:
             result = harness.run(prompt)
 
@@ -237,9 +307,10 @@ def run_monthly_report_skill(
             draft.forecast_and_matching,
             draft.followup_actions,
         ]
-        ok, unknown_nums = verify_numbers_against_facts(blocks, facts)
-        if not ok:
-            raise ValueError(f"正文包含快照以外的未核验数字（{', '.join(unknown_nums[:6])}），已拦截出稿，请重试。")
+        if cfg["number_whitelist_enabled"]:
+            ok, unknown_nums = verify_numbers_against_facts(blocks, facts)
+            if not ok:
+                raise ValueError(f"正文包含快照以外的未核验数字（{', '.join(unknown_nums[:6])}），已拦截出稿，请重试。")
 
         return {
             "draft": draft.model_dump(),
@@ -255,13 +326,32 @@ def run_workbuddy_chat(
     question: str,
     *,
     skill_hint: str = "adhoc-topic-report",
+    skill_hints: list[str] | tuple[str, ...] | None = None,
     month: str = DEFAULT_MONTH,
     on_event: Callable[[dict[str, Any]], None] | None = None,
 ) -> dict[str, Any]:
-    """运行「药事智能体 DSH」对话问数与专题分析，支持实时推送工具调用轨迹，并输出可转红头专报的结构化载荷。"""
-    cfg = get_llm_settings()
+    """运行「药事智能体 DSH」对话问数与专题分析，支持单技能或多技能组合及实时推送工具调用轨迹。"""
+    cfg = get_effective_llm_settings()
     if not cfg["key_configured"]:
         raise RuntimeError("未检测到 DEEPSEEK_API_KEY，请在本机 .env 中配置后重试。")
+
+    requested_ids = list(skill_hints) if skill_hints else ([skill_hint] if skill_hint else [])
+    for sid in requested_ids:
+        rec = get_skill(sid)
+        if rec is not None and not rec["enabled"]:
+            raise ValueError(f"技能「{rec['name']}」已在运营后台停用，请联系管理员。")
+
+    active_skills = resolve_chat_skills(skill_hint, skill_hints)
+    enabled_skills = list_skills(only_enabled=True)
+    enabled_map = {s["skill_id"]: s for s in enabled_skills}
+    allowed_tools: list[str] = []
+    for sid in active_skills:
+        for tool_name in (enabled_map.get(sid) or {}).get("allowed_tools") or []:
+            if tool_name not in allowed_tools:
+                allowed_tools.append(tool_name)
+    if "monthly-redhead-report" in active_skills and "get_locked_monthly_facts" not in allowed_tools:
+        allowed_tools.append("get_locked_monthly_facts")
+    workspace_skills = tuple(enabled_map.keys()) if enabled_map else SKILL_LIST
 
     facts = build_monthly_facts(scope, month)
 
@@ -272,13 +362,13 @@ def run_workbuddy_chat(
     DATA_DIR.mkdir(parents=True, exist_ok=True, mode=0o700)
     with TemporaryDirectory(prefix="dsh-chat-", dir=DATA_DIR) as temp:
         job_dir = Path(temp)
-        workspace = _prepare_workspace(job_dir, SKILL_LIST)
+        workspace = _prepare_workspace(job_dir, workspace_skills)
         trace_file = job_dir / "trace.jsonl"
         patch_file = job_dir / "sandbox.patch.json"
         facts_file = job_dir / "locked_facts.json"
         facts_file.write_text(json.dumps(facts, ensure_ascii=False), encoding="utf-8")
         patch_file.write_text(
-            json.dumps(build_sandbox_patch(scope, trace_file, facts_file), ensure_ascii=False),
+            json.dumps(build_sandbox_patch(scope, trace_file, facts_file, allowed_tools or None), ensure_ascii=False),
             encoding="utf-8",
         )
 
@@ -319,11 +409,7 @@ def run_workbuddy_chat(
                 if block.get("type") == "text" and block.get("text") and seen_trace_count:
                     emit({"type": "token", "text": block["text"]})
 
-        skill_prefix = f"/{skill_hint} " if skill_hint in SKILL_LIST else "/adhoc-topic-report "
-        full_prompt = (
-            f"{skill_prefix}当前统计默认月份为 {month}（样本覆盖 2026-09 至 2026-11 截至 2026-11-28）。"
-            f"请先调用合适的只读药学 MCP 工具获取真实数据，再回答用户问题：\n{question}"
-        )
+        full_prompt = build_chat_prompt(active_skills, month, question)
 
         emit({"type": "status", "message": "药事智能体正在解析问题并规划只读药学工具..."})
         watcher = threading.Thread(target=watch_trace, daemon=True)
@@ -340,7 +426,7 @@ def run_workbuddy_chat(
                 cwd=str(workspace),
                 env={"AGENTS_HOME": str(job_dir / "agents")},
                 patches=(str(patch_file),),
-                request_timeout_seconds=90,
+                request_timeout_seconds=int(cfg["request_timeout_seconds"]),
             ) as harness:
                 result = harness.run(full_prompt, on_notification=handle_notification)
         finally:
@@ -352,13 +438,13 @@ def run_workbuddy_chat(
 
         answer = (result.final_response or "").strip()
         traces = _read_trace(trace_file)
-        required_tools = {
-            "shortage-substitution": "lookup_drug_monograph",
-            "restock-dispatch": "query_inventory_forecast",
-        }
         actual_tools = {t["tool"] for t in traces}
-        required = required_tools.get(skill_hint)
-        if not actual_tools or (required and required not in actual_tools):
+        missing_tools = []
+        for sid in active_skills:
+            req_tool = (enabled_map.get(sid) or {}).get("required_tool") or ""
+            if req_tool and req_tool not in actual_tools:
+                missing_tools.append(req_tool)
+        if not actual_tools or missing_tools:
             raise ValueError("缺少该项分析所需的数据查询回执，请重新核查。")
         cited_ids = {
             t["args"].get("std_drug_id") for t in traces if t["tool"] == "lookup_drug_monograph"
@@ -367,7 +453,8 @@ def run_workbuddy_chat(
 
         return {
             "question": question,
-            "skill": skill_hint,
+            "skill": active_skills[0],
+            "skills": active_skills,
             "answer": answer,
             "tools_used": [t["tool"] for t in traces],
             "trace_steps": [
@@ -393,6 +480,6 @@ def friendly_agent_error(exc: Exception) -> str:
         return "DeepSeek 账户余额不足，任务未完成。"
     if "429" in msg or "rate_limit" in low:
         return "模型接口当前限流，请稍等几秒后重试。"
-    if isinstance(exc, ValueError) and ("快照" in msg or "未核验数字" in msg or "未调用" in msg):
+    if isinstance(exc, ValueError) and ("快照" in msg or "未核验数字" in msg or "未调用" in msg or "停用" in msg):
         return msg
     return f"药事智能体执行未完成：{msg[:160]}"

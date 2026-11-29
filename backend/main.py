@@ -22,7 +22,7 @@ from pydantic import BaseModel, Field
 from sse_starlette.sse import EventSourceResponse
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from . import analytics, report_service
+from . import analytics, ops_service, report_service
 from .config import (
     DATA_DIR,
     DEFAULT_MONTH,
@@ -32,7 +32,6 @@ from .config import (
     REDHEAD_TITLE,
     SNAPSHOT_DATE,
     STATIC_DIR,
-    get_llm_settings,
 )
 from .dsh_agent import friendly_agent_error, run_workbuddy_chat
 from .seed_data import seed_all
@@ -79,9 +78,9 @@ async def security_headers(req: Request, call_next):
     return resp
 
 
-def _sign(identity: str) -> str:
-    mac = hmac.new(SIGNING_KEY, identity.encode(), hashlib.sha256).hexdigest()
-    return f"{identity}.{mac}"
+def _sign(payload: str) -> str:
+    mac = hmac.new(SIGNING_KEY, payload.encode(), hashlib.sha256).hexdigest()
+    return f"{payload}.{mac}"
 
 
 def _valid_identities() -> set[str]:
@@ -89,12 +88,55 @@ def _valid_identities() -> set[str]:
     return {PROVINCE_SCOPE, *{o["std_org_id"] for o in orgs}, *{o["ygt_id"] for o in orgs}}
 
 
-def current_actor(req: Request) -> str:
+def _portal_for_scope(scope: str) -> str:
+    if scope == PROVINCE_SCOPE or scope.startswith("YGT_"):
+        return "commission"
+    if scope == "patient":
+        return ""
+    return "hospital"
+
+
+def current_actor_ctx(req: Request) -> dict[str, Any]:
     raw = req.headers.get("x-dsh-session", req.cookies.get(COOKIE_NAME, ""))
-    identity = raw.partition(".")[0]
-    if identity and identity in _valid_identities() and secrets.compare_digest(raw.encode(), _sign(identity).encode()):
-        return identity
-    return "patient"
+    payload, sep, _ = raw.rpartition(".")
+    if sep and payload and secrets.compare_digest(raw.encode(), _sign(payload).encode()):
+        scope_part, _, acc_id = payload.partition("|")
+        if scope_part in _valid_identities():
+            try:
+                return ops_service.resolve_actor_context(scope_part, acc_id or None)
+            except PermissionError as exc:
+                raise HTTPException(403, str(exc)) from None
+    return ops_service.resolve_actor_context("patient")
+
+
+def current_actor(actor_ctx: dict[str, Any] = Depends(current_actor_ctx)) -> str:
+    return str(actor_ctx["scope"])
+
+
+_PERM_LABELS: dict[str, str] = {p["key"]: p["label"] for p in ops_service.ALL_PERMISSIONS}
+
+
+def require_permission(
+    actor_ctx: dict[str, Any],
+    perm: str,
+    *,
+    category: str,
+    action: str,
+    target: str,
+) -> None:
+    if actor_ctx["scope"] == "patient":
+        raise HTTPException(403, "请先选择工作台演示身份。")
+    if not ops_service.has_permission(actor_ctx, perm):
+        label = _PERM_LABELS.get(perm, perm)
+        ops_service.record_audit_log(
+            actor_ctx=actor_ctx,
+            category=category,
+            action=action,
+            target=target,
+            result="blocked",
+            detail={"required_permission": perm, "role_id": actor_ctx["role_id"]},
+        )
+        raise HTTPException(403, f"当前角色「{actor_ctx['role_name']}」缺少「{label}」权限，操作已拦截。")
 
 
 def staff_scope(actor: str, requested: str | None) -> str:
@@ -116,7 +158,67 @@ def staff_scope(actor: str, requested: str | None) -> str:
 
 
 class SessionSelect(BaseModel):
-    scope: str
+    scope: str | None = None
+    account_id: str | None = None
+
+
+class AdminAccountCreate(BaseModel):
+    username: str = Field(min_length=3, max_length=32)
+    display_name: str = Field(min_length=2, max_length=40)
+    role_id: str
+    scope_id: str
+    phone: str = Field(default="", max_length=30)
+
+
+class AdminAccountUpdate(BaseModel):
+    display_name: str | None = Field(default=None, min_length=2, max_length=40)
+    role_id: str | None = None
+    scope_id: str | None = None
+    phone: str | None = Field(default=None, max_length=30)
+    status: Literal["active", "disabled"] | None = None
+
+
+class AdminRoleUpdate(BaseModel):
+    role_name: str | None = Field(default=None, min_length=2, max_length=30)
+    description: str | None = Field(default=None, max_length=200)
+    permissions: list[str]
+
+
+class AdminOrgUpdate(BaseModel):
+    leader: str = Field(default="", max_length=30)
+    phone: str = Field(default="", max_length=30)
+    status: Literal["0", "1"] = "0"
+
+
+class AdminSkillCreate(BaseModel):
+    skill_id: str = Field(min_length=2, max_length=39)
+    name: str = Field(min_length=2, max_length=30)
+    category: Literal["chat", "report"] = "chat"
+    description: str = Field(default="", max_length=240)
+    prompt_template: str = Field(default="", max_length=400)
+    instruction_md: str = Field(min_length=10, max_length=8000)
+    allowed_portals: list[str] = Field(default_factory=lambda: ["commission", "hospital"])
+    allowed_tools: list[str] = Field(default_factory=lambda: ["query_supply_shortage"])
+    required_tool: str = ""
+    enabled: bool = True
+
+
+class AdminSkillUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=2, max_length=30)
+    description: str | None = Field(default=None, max_length=240)
+    prompt_template: str | None = Field(default=None, max_length=400)
+    instruction_md: str | None = Field(default=None, min_length=10, max_length=8000)
+    allowed_portals: list[str] | None = None
+    allowed_tools: list[str] | None = None
+    required_tool: str | None = None
+    enabled: bool | None = None
+
+
+class AdminRuntimeUpdate(BaseModel):
+    base_url: str = Field(default="", max_length=200)
+    model: str = Field(default="", max_length=80)
+    request_timeout_seconds: int = Field(default=90, ge=15, le=300)
+    number_whitelist_enabled: bool = True
 
 
 class PatientShortageCreate(BaseModel):
@@ -137,6 +239,22 @@ class ShortageUpdate(BaseModel):
     pharmacist_reviewed: bool = True
 
 
+class SurplusReportCreate(BaseModel):
+    std_org_id: str
+    std_drug_id: str
+    document_type: Literal["1", "2"]
+    report_quantity: int = Field(ge=1, le=10000)
+    batch_no: str = Field(default="", max_length=40)
+    expire_date: str = Field(default="", max_length=20)
+    contact_person: str = Field(default="", max_length=30)
+    contact_phone: str = Field(default="", max_length=30)
+    state: Literal["0", "1", "2"] = "2"
+
+
+class SurplusStateUpdate(BaseModel):
+    state: Literal["0", "1", "2", "3", "4", "5"]
+
+
 class MonthlyReportCreate(BaseModel):
     scope: str | None = None
     month: str = DEFAULT_MONTH
@@ -148,6 +266,7 @@ class AgentChatRequest(BaseModel):
     scope: str | None = None
     month: str = DEFAULT_MONTH
     skill_hint: str = "adhoc-topic-report"
+    skill_hints: list[str] = Field(default_factory=list)
     question: str = Field(min_length=2, max_length=600)
 
 
@@ -171,42 +290,101 @@ def health():
 
 
 @app.get("/api/bootstrap")
-def bootstrap(actor: str = Depends(current_actor)):
+def bootstrap(actor_ctx: dict[str, Any] = Depends(current_actor_ctx)):
+    actor = str(actor_ctx["scope"])
+    portal = _portal_for_scope(actor)
     orgs = analytics.list_orgs()
-    llm = get_llm_settings()
+    llm = ops_service.get_effective_llm_settings()
+    chat_skills = ops_service.list_skills(portal=portal, only_enabled=True, category="chat")
+    all_enabled = ops_service.list_skills(portal=portal, only_enabled=True)
+    accounts = [
+        {
+            "account_id": a["account_id"],
+            "username": a["username"],
+            "display_name": a["display_name"],
+            "role_id": a["role_id"],
+            "role_name": a["role_name"],
+            "portal_type": a["portal_type"],
+            "scope_id": a["scope_id"],
+            "org_label": a["org_label"],
+        }
+        for a in ops_service.list_accounts(status="active")
+    ]
     return {
         "current_scope": actor,
+        "actor": actor_ctx,
         "province": {"id": PROVINCE_SCOPE, "name": PROVINCE_NAME, "redhead_title": REDHEAD_TITLE},
         "orgs": orgs,
+        "accounts_preview": accounts,
         "months": MONTHS,
         "default_month": DEFAULT_MONTH,
         "snapshot_date": SNAPSHOT_DATE,
         "privacy_notice": "门急诊处方明细 idCardNo 已执行不可逆脱敏，仅留年龄段与性别用于供需分析",
         "llm": {
             "key_configured": llm["key_configured"],
+            "api_key_masked": llm["api_key_masked"],
             "model": llm["model"],
+            "base_url": llm["base_url"],
             "deployment_mode": llm["deployment_mode"],
+            "number_whitelist_enabled": llm["number_whitelist_enabled"],
         },
         "dsh_skills": [
-            {"id": "adhoc-topic-report", "name": "领导专题问数", "prompt": "分析 11 月试点医共体儿科呼吸道与退热用药的缺药、处方消耗趋势，以及可跨院调剂的余量情况。"},
-            {"id": "shortage-substitution", "name": "缺药替代安全核查", "prompt": "鹤峰中心医院布洛芬混悬液告急、隽水镇社区卫生服务中心二甲双胍0.5g零库存，请结合37字段说明书和DDI库给出带合规红线的临床备选参考。"},
-            {"id": "restock-dispatch", "name": "备药与余缺调剂方案", "prompt": "起草一份未来14天高危品规备药与跨院余缺调剂建议单，重点标注预混胰岛素冷链核查与临期批次优先消化。"},
+            {
+                "id": s["skill_id"],
+                "name": s["name"],
+                "prompt": s["prompt_template"],
+                "category": s["category"],
+                "allowed_tools": s["allowed_tools"],
+                "version": s["version"],
+            }
+            for s in chat_skills
+        ],
+        "enabled_skills": [
+            {
+                "id": s["skill_id"],
+                "name": s["name"],
+                "prompt": s["prompt_template"],
+                "category": s["category"],
+                "allowed_tools": s["allowed_tools"],
+                "version": s["version"],
+            }
+            for s in all_enabled
         ],
     }
 
 
 @app.post("/api/session")
 def set_session(body: SessionSelect, response: Response):
-    if body.scope not in _valid_identities():
+    if body.account_id:
+        try:
+            ctx = ops_service.resolve_actor_context("", body.account_id)
+        except PermissionError as exc:
+            raise HTTPException(403, str(exc)) from None
+        ops_service.touch_account_login(ctx["account_id"])
+        token = _sign(f"{ctx['scope']}|{ctx['account_id']}")
+        response.set_cookie(COOKIE_NAME, token, httponly=True, samesite="strict")
+        return {"scope": ctx["scope"], "account_id": ctx["account_id"], "actor": ctx, "ticket": token}
+
+    if not body.scope or body.scope not in _valid_identities():
         raise HTTPException(422, "所选演示身份范围无效。")
-    response.set_cookie(COOKIE_NAME, _sign(body.scope), httponly=True, samesite="strict")
-    return {"scope": body.scope, "ticket": _sign(body.scope)}
+    ctx = ops_service.resolve_actor_context(body.scope)
+    token = _sign(body.scope)
+    response.set_cookie(COOKIE_NAME, token, httponly=True, samesite="strict")
+    return {"scope": body.scope, "account_id": "", "actor": ctx, "ticket": token}
 
 
 @app.post("/api/demo/reset")
-def reset_demo(actor: str = Depends(current_actor)):
+def reset_demo(actor_ctx: dict[str, Any] = Depends(current_actor_ctx)):
+    actor = str(actor_ctx["scope"])
     if actor != PROVINCE_SCOPE:
         raise HTTPException(403, "请在省级演示管理入口复位。")
+    require_permission(
+        actor_ctx,
+        "manage_accounts",
+        category="system",
+        action="复位演示数据",
+        target="全库演示数据",
+    )
     with DEMO_LOCK:
         with get_conn() as conn:
             busy = conn.execute("SELECT 1 FROM reports WHERE status IN ('queued','running') LIMIT 1").fetchone()
@@ -214,6 +392,14 @@ def reset_demo(actor: str = Depends(current_actor)):
             raise HTTPException(409, "仍有任务正在生成，请在完成后复位。")
         counts = seed_all(force_reset=True)
         samples = report_service.generate_takeaway_samples(force=False)
+        ops_service.record_audit_log(
+            actor_ctx=actor_ctx,
+            category="system",
+            action="复位演示数据",
+            target="全库演示与运营初始数据",
+            result="success",
+            detail={"sample_count": len(samples)},
+        )
     return {"ok": True, "counts": counts, "sample_count": len(samples)}
 
 
@@ -325,8 +511,20 @@ def submit_patient_shortage(body: PatientShortageCreate, owner: str = Depends(pa
 
 
 @app.patch("/api/shortages/{req_id}")
-def resolve_patient_shortage(req_id: str, body: ShortageUpdate, scope: str | None = None, actor: str = Depends(current_actor)):
-    target_scope = staff_scope(actor, scope)
+def resolve_patient_shortage(
+    req_id: str,
+    body: ShortageUpdate,
+    scope: str | None = None,
+    actor_ctx: dict[str, Any] = Depends(current_actor_ctx),
+):
+    target_scope = staff_scope(str(actor_ctx["scope"]), scope)
+    require_permission(
+        actor_ctx,
+        "approve_shortage",
+        category="shortage",
+        action="核查与批准缺药处置",
+        target=req_id,
+    )
     try:
         updated = analytics.update_patient_shortage(
             req_id,
@@ -339,6 +537,135 @@ def resolve_patient_shortage(req_id: str, body: ShortageUpdate, scope: str | Non
         )
     except ValueError as exc:
         raise HTTPException(404, str(exc)) from None
+    ops_service.record_audit_log(
+        actor_ctx=actor_ctx,
+        category="shortage",
+        action="核查并更新缺药处置",
+        target=f"{updated.get('request_no') or req_id} · {updated.get('common_name') or ''}".strip(" ·"),
+        result="success",
+        detail={
+            "scope": target_scope,
+            "verify_type": body.verify_type,
+            "status": body.status,
+            "alternative_drug_id": body.alternative_drug_id,
+        },
+    )
+    return {"item": updated}
+
+
+@app.get("/api/surplus")
+def get_surplus_reports(
+    scope: str | None = None,
+    month: str = "",
+    document_type: str = "",
+    state: str = "",
+    actor: str = Depends(current_actor),
+):
+    """查询云药房 2.4 医疗机构余缺药品登记台账（积压/短缺，与患者登记独立建账）。"""
+    target_scope = staff_scope(actor, scope)
+    try:
+        items = analytics.list_surplus_reports(
+            target_scope,
+            month=month,
+            document_type=document_type,
+            state=state,
+        )
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
+    summary = {
+        "total": len(items),
+        "shortage_count": sum(1 for r in items if r["document_type"] == "2"),
+        "surplus_count": sum(1 for r in items if r["document_type"] == "1"),
+        "active_count": sum(1 for r in items if r["state"] in ("0", "1", "2", "4")),
+    }
+    return {"scope": target_scope, "summary": summary, "items": items}
+
+
+@app.post("/api/surplus", status_code=201)
+def create_surplus_report(
+    body: SurplusReportCreate,
+    actor_ctx: dict[str, Any] = Depends(current_actor_ctx),
+):
+    """医院内部登记云药房 2.4 余缺药品（同时支持短缺=2 与积压余量=1）。"""
+    target_scope = staff_scope(str(actor_ctx["scope"]), body.std_org_id)
+    if target_scope == PROVINCE_SCOPE or target_scope.startswith("YGT_"):
+        raise HTTPException(422, "余缺登记须指定具体医疗机构。")
+    doc_label = analytics.SURPLUS_DOC_TYPES.get(body.document_type, body.document_type)
+    require_permission(
+        actor_ctx,
+        "approve_shortage",
+        category="shortage",
+        action=f"登记院内余缺（{doc_label}）",
+        target=f"{target_scope} · {body.std_drug_id}",
+    )
+    try:
+        created = analytics.create_surplus_report(
+            std_org_id=target_scope,
+            std_drug_id=body.std_drug_id,
+            document_type=body.document_type,
+            report_quantity=body.report_quantity,
+            batch_no=body.batch_no,
+            expire_date=body.expire_date,
+            contact_person=body.contact_person,
+            contact_phone=body.contact_phone,
+            state=body.state,
+        )
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
+    ops_service.record_audit_log(
+        actor_ctx=actor_ctx,
+        category="shortage",
+        action=f"登记院内余缺（{doc_label}）",
+        target=f"{created.get('apply_no') or created['id']} · {created.get('common_name') or ''}".strip(" ·"),
+        result="success",
+        detail={
+            "scope": target_scope,
+            "document_type": body.document_type,
+            "report_quantity": body.report_quantity,
+            "state": created.get("state"),
+        },
+    )
+    return {"item": created}
+
+
+@app.patch("/api/surplus/{surplus_id}")
+def update_surplus_state(
+    surplus_id: str,
+    body: SurplusStateUpdate,
+    scope: str | None = None,
+    actor_ctx: dict[str, Any] = Depends(current_actor_ctx),
+):
+    """更新医院内部余缺登记单状态（上报、撤单、办结等）。"""
+    target_scope = staff_scope(str(actor_ctx["scope"]), scope)
+    require_permission(
+        actor_ctx,
+        "approve_shortage",
+        category="shortage",
+        action="更新余缺登记状态",
+        target=surplus_id,
+    )
+    try:
+        updated = analytics.update_surplus_report_state(
+            surplus_id,
+            scope=target_scope,
+            state=body.state,
+        )
+    except LookupError as exc:
+        raise HTTPException(404, str(exc)) from None
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
+    ops_service.record_audit_log(
+        actor_ctx=actor_ctx,
+        category="shortage",
+        action="更新余缺登记状态",
+        target=f"{updated.get('apply_no') or surplus_id} · {updated.get('common_name') or ''}".strip(" ·"),
+        result="success",
+        detail={
+            "scope": target_scope,
+            "state": body.state,
+            "state_label": updated.get("state_label"),
+        },
+    )
     return {"item": updated}
 
 
@@ -388,11 +715,44 @@ def surplus_matching(scope: str | None = None, actor: str = Depends(current_acto
 
 
 @app.post("/api/agent/chat/stream")
-async def agent_chat_stream(body: AgentChatRequest, actor: str = Depends(current_actor)):
+async def agent_chat_stream(body: AgentChatRequest, actor_ctx: dict[str, Any] = Depends(current_actor_ctx)):
     """药事智能体 DSH 流式问数接口（SSE 实时推送工具调用过程、核查摘要与最终结论）。"""
-    target_scope = staff_scope(actor, body.scope)
+    target_scope = staff_scope(str(actor_ctx["scope"]), body.scope)
+    require_permission(
+        actor_ctx,
+        "use_agent",
+        category="agent",
+        action="调用药事智能体问数",
+        target=body.skill_hint or "adhoc-topic-report",
+    )
     if body.month not in MONTHS:
         raise HTTPException(422, "不支持的统计月份。")
+
+    requested_skills = body.skill_hints if body.skill_hints else ([body.skill_hint] if body.skill_hint else [])
+    target_portal = _portal_for_scope(target_scope)
+    for sid in requested_skills:
+        sk = ops_service.get_skill(sid)
+        if sk is not None:
+            if not sk["enabled"]:
+                ops_service.record_audit_log(
+                    actor_ctx=actor_ctx,
+                    category="agent",
+                    action="调用已停用技能",
+                    target=f"{sk['name']} ({sid})",
+                    result="blocked",
+                    detail={"reason": "技能已在运营后台停用"},
+                )
+                raise HTTPException(403, f"技能「{sk['name']}」已在运营后台停用，请联系平台运营管理员。")
+            if target_portal and target_portal not in sk["allowed_portals"]:
+                ops_service.record_audit_log(
+                    actor_ctx=actor_ctx,
+                    category="agent",
+                    action="越权调用未授权技能",
+                    target=f"{sk['name']} ({sid})",
+                    result="blocked",
+                    detail={"target_portal": target_portal, "allowed_portals": sk["allowed_portals"]},
+                )
+                raise HTTPException(403, f"技能「{sk['name']}」未向当前工作台端开放，请在运营后台调整授权。")
 
     previous = None
     if body.previous_turn_id:
@@ -410,19 +770,44 @@ async def agent_chat_stream(body: AgentChatRequest, actor: str = Depends(current
 
     def worker():
         try:
+            chat_kwargs = {"skill_hints": body.skill_hints} if body.skill_hints else {}
             res = run_workbuddy_chat(
                 target_scope,
                 prompt,
                 skill_hint=body.skill_hint,
                 month=body.month,
                 on_event=lambda e: ev_q.put(e),
+                **chat_kwargs,
             )
             res["question"] = body.question
             facts = res.pop("_facts")
             res["turn_id"] = report_service.archive_answer(res, facts)
+            ops_service.record_audit_log(
+                actor_ctx=actor_ctx,
+                category="agent",
+                action="调用智能体问数",
+                target=",".join(res.get("skills") or [res.get("skill") or body.skill_hint]),
+                result="success",
+                detail={
+                    "scope": target_scope,
+                    "month": body.month,
+                    "model": res.get("model", ""),
+                    "tools_used": res.get("tools_used", []),
+                    "question": body.question[:120],
+                },
+            )
             ev_q.put({"type": "done", "result": res})
         except Exception as exc:
-            ev_q.put({"type": "error", "message": friendly_agent_error(exc)})
+            err_msg = friendly_agent_error(exc)
+            ops_service.record_audit_log(
+                actor_ctx=actor_ctx,
+                category="agent",
+                action="调用智能体问数",
+                target=body.skill_hint or "adhoc-topic-report",
+                result="failed",
+                detail={"scope": target_scope, "error": err_msg[:200]},
+            )
+            ev_q.put({"type": "error", "message": err_msg})
         finally:
             with DEMO_LOCK:
                 ACTIVE_CHATS.discard(run_id)
@@ -457,26 +842,64 @@ def list_reports(scope: str | None = None, actor: str = Depends(current_actor)):
 
 
 @app.post("/api/reports", status_code=202)
-def create_monthly_report(body: MonthlyReportCreate, req: Request, actor: str = Depends(current_actor)):
-    target_scope = staff_scope(actor, body.scope)
+def create_monthly_report(
+    body: MonthlyReportCreate,
+    req: Request,
+    actor_ctx: dict[str, Any] = Depends(current_actor_ctx),
+):
+    target_scope = staff_scope(str(actor_ctx["scope"]), body.scope)
+    require_permission(
+        actor_ctx,
+        "generate_report",
+        category="report",
+        action="编制月度供需报告",
+        target=f"{target_scope} · {body.month}",
+    )
     if body.month not in MONTHS:
         raise HTTPException(422, "不支持的统计月份。")
-    if not get_llm_settings()["key_configured"]:
+    monthly_sk = ops_service.get_skill("monthly-redhead-report")
+    target_portal = _portal_for_scope(target_scope)
+    if monthly_sk is not None and (not monthly_sk["enabled"] or (target_portal and target_portal not in monthly_sk["allowed_portals"])):
+        ops_service.record_audit_log(
+            actor_ctx=actor_ctx,
+            category="report",
+            action="调用月度供需报告技能",
+            target="monthly-redhead-report",
+            result="blocked",
+            detail={"enabled": monthly_sk["enabled"], "allowed_portals": monthly_sk["allowed_portals"]},
+        )
+        raise HTTPException(403, "技能「月度供需报告」已在运营后台停用或未向当前端开放。")
+    if not ops_service.get_effective_llm_settings()["key_configured"]:
         raise HTTPException(409, "请先在项目根目录 .env 填写 DEEPSEEK_API_KEY 后再生成月报。")
     template = "provincial_monthly" if target_scope == PROVINCE_SCOPE else body.template_type
     with DEMO_LOCK:
         job_id, is_new = report_service.create_monthly_job(target_scope, body.month, template)
         if is_new:
             req.app.state.pool.submit(report_service.run_monthly_job, job_id)
+    ops_service.record_audit_log(
+        actor_ctx=actor_ctx,
+        category="report",
+        action="提交月度供需报告任务",
+        target=f"{job_id} ({target_scope} · {body.month})",
+        result="success",
+        detail={"template_type": template, "queued": is_new},
+    )
     return {"id": job_id, "queued": is_new}
 
 
 @app.post("/api/reports/topic-brief", status_code=201)
-def create_topic_brief(body: TopicExportRequest, actor: str = Depends(current_actor)):
-    target_scope = staff_scope(actor, body.scope)
+def create_topic_brief(body: TopicExportRequest, actor_ctx: dict[str, Any] = Depends(current_actor_ctx)):
+    target_scope = staff_scope(str(actor_ctx["scope"]), body.scope)
+    require_permission(
+        actor_ctx,
+        "generate_report",
+        category="report",
+        action="导出 Word 分析报告",
+        target=body.title or body.turn_id or target_scope,
+    )
     try:
         with DEMO_LOCK:
-            return report_service.export_topic_brief(
+            out = report_service.export_topic_brief(
                 scope=target_scope,
                 month=body.month,
                 title=body.title,
@@ -488,6 +911,15 @@ def create_topic_brief(body: TopicExportRequest, actor: str = Depends(current_ac
             )
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from None
+    ops_service.record_audit_log(
+        actor_ctx=actor_ctx,
+        category="report",
+        action="导出 Word 分析报告",
+        target=out.get("title") or out.get("id") or target_scope,
+        result="success",
+        detail={"report_id": out.get("id"), "scope": target_scope, "month": body.month},
+    )
+    return out
 
 
 @app.get("/api/reports/{job_id}")
@@ -545,6 +977,250 @@ def download_sample(filename: str):
     )
 
 
+# ---------------- Operations & Governance Admin APIs ----------------
+
+
+def _require_any_admin_perm(actor_ctx: dict[str, Any], target: str) -> None:
+    if actor_ctx["scope"] == "patient":
+        raise HTTPException(403, "请先选择平台运营管理员身份。")
+    perms = set(actor_ctx.get("permissions") or [])
+    if not (perms & {"manage_accounts", "manage_skills", "view_audit_log"}):
+        ops_service.record_audit_log(
+            actor_ctx=actor_ctx,
+            category="system",
+            action="访问运营后台",
+            target=target,
+            result="blocked",
+            detail={"role_id": actor_ctx["role_id"]},
+        )
+        raise HTTPException(403, f"当前角色「{actor_ctx['role_name']}」无运营后台访问权限。")
+
+
+@app.get("/api/admin/overview")
+def admin_overview(actor_ctx: dict[str, Any] = Depends(current_actor_ctx)):
+    _require_any_admin_perm(actor_ctx, "/api/admin/overview")
+    return ops_service.get_ops_overview()
+
+
+@app.get("/api/admin/accounts")
+def admin_list_accounts(
+    scope_id: str = "",
+    role_id: str = "",
+    status: str = "",
+    query: str = "",
+    actor_ctx: dict[str, Any] = Depends(current_actor_ctx),
+):
+    require_permission(actor_ctx, "manage_accounts", category="account", action="查询账号列表", target="ops_accounts")
+    return {"items": ops_service.list_accounts(scope_id=scope_id, role_id=role_id, status=status, query=query)}
+
+
+@app.post("/api/admin/accounts", status_code=201)
+def admin_create_account(body: AdminAccountCreate, actor_ctx: dict[str, Any] = Depends(current_actor_ctx)):
+    require_permission(actor_ctx, "manage_accounts", category="account", action="新建运营账号", target=body.username)
+    try:
+        item = ops_service.create_account(
+            username=body.username,
+            display_name=body.display_name,
+            role_id=body.role_id,
+            scope_id=body.scope_id,
+            phone=body.phone,
+            actor_ctx=actor_ctx,
+        )
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
+    return {"item": item}
+
+
+@app.patch("/api/admin/accounts/{account_id}")
+def admin_update_account(
+    account_id: str,
+    body: AdminAccountUpdate,
+    actor_ctx: dict[str, Any] = Depends(current_actor_ctx),
+):
+    require_permission(actor_ctx, "manage_accounts", category="account", action="更新账号配置", target=account_id)
+    try:
+        item = ops_service.update_account(
+            account_id,
+            display_name=body.display_name,
+            role_id=body.role_id,
+            scope_id=body.scope_id,
+            phone=body.phone,
+            status=body.status,
+            actor_ctx=actor_ctx,
+        )
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
+    return {"item": item}
+
+
+@app.delete("/api/admin/accounts/{account_id}")
+def admin_delete_account(account_id: str, actor_ctx: dict[str, Any] = Depends(current_actor_ctx)):
+    require_permission(actor_ctx, "manage_accounts", category="account", action="删除账号", target=account_id)
+    try:
+        ops_service.delete_account(account_id, actor_ctx=actor_ctx)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
+    return {"ok": True}
+
+
+@app.get("/api/admin/roles")
+def admin_list_roles(actor_ctx: dict[str, Any] = Depends(current_actor_ctx)):
+    require_permission(actor_ctx, "manage_accounts", category="role", action="查询角色权限矩阵", target="ops_roles")
+    return {
+        "items": ops_service.list_roles(),
+        "permission_catalog": list(ops_service.ALL_PERMISSIONS),
+    }
+
+
+@app.patch("/api/admin/roles/{role_id}")
+def admin_update_role(role_id: str, body: AdminRoleUpdate, actor_ctx: dict[str, Any] = Depends(current_actor_ctx)):
+    require_permission(actor_ctx, "manage_accounts", category="role", action="更新角色权限", target=role_id)
+    try:
+        item = ops_service.update_role_permissions(
+            role_id,
+            role_name=body.role_name,
+            description=body.description,
+            permissions=body.permissions,
+            actor_ctx=actor_ctx,
+        )
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
+    return {"item": item}
+
+
+@app.get("/api/admin/orgs")
+def admin_list_orgs(actor_ctx: dict[str, Any] = Depends(current_actor_ctx)):
+    require_permission(actor_ctx, "manage_accounts", category="org", action="查询机构三源映射", target="orgs")
+    return {"items": ops_service.list_orgs_mapping()}
+
+
+@app.patch("/api/admin/orgs/{std_org_id}")
+def admin_update_org(std_org_id: str, body: AdminOrgUpdate, actor_ctx: dict[str, Any] = Depends(current_actor_ctx)):
+    require_permission(actor_ctx, "manage_accounts", category="org", action="维护机构三源映射", target=std_org_id)
+    try:
+        item = ops_service.update_org_mapping(
+            std_org_id,
+            leader=body.leader,
+            phone=body.phone,
+            status=body.status,
+            actor_ctx=actor_ctx,
+        )
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
+    return {"item": item}
+
+
+@app.get("/api/admin/skills")
+def admin_list_skills(actor_ctx: dict[str, Any] = Depends(current_actor_ctx)):
+    require_permission(actor_ctx, "manage_skills", category="skill", action="查询技能列表", target="ops_skills")
+    return {
+        "items": ops_service.list_skills(),
+        "mcp_tools": list(ops_service.MCP_TOOL_CATALOG),
+    }
+
+
+@app.post("/api/admin/skills", status_code=201)
+def admin_create_skill(body: AdminSkillCreate, actor_ctx: dict[str, Any] = Depends(current_actor_ctx)):
+    require_permission(actor_ctx, "manage_skills", category="skill", action="新建自定义技能", target=body.skill_id)
+    try:
+        item = ops_service.create_skill(
+            skill_id=body.skill_id,
+            name=body.name,
+            category=body.category,
+            description=body.description,
+            prompt_template=body.prompt_template,
+            instruction_md=body.instruction_md,
+            allowed_portals=body.allowed_portals,
+            allowed_tools=body.allowed_tools,
+            required_tool=body.required_tool,
+            enabled=body.enabled,
+            actor_ctx=actor_ctx,
+        )
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
+    return {"item": item}
+
+
+@app.patch("/api/admin/skills/{skill_id}")
+def admin_update_skill(skill_id: str, body: AdminSkillUpdate, actor_ctx: dict[str, Any] = Depends(current_actor_ctx)):
+    require_permission(actor_ctx, "manage_skills", category="skill", action="更新技能配置", target=skill_id)
+    try:
+        item = ops_service.update_skill(
+            skill_id,
+            name=body.name,
+            description=body.description,
+            prompt_template=body.prompt_template,
+            instruction_md=body.instruction_md,
+            allowed_portals=body.allowed_portals,
+            allowed_tools=body.allowed_tools,
+            required_tool=body.required_tool,
+            enabled=body.enabled,
+            actor_ctx=actor_ctx,
+        )
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
+    return {"item": item}
+
+
+@app.post("/api/admin/skills/{skill_id}/reset")
+def admin_reset_skill(skill_id: str, actor_ctx: dict[str, Any] = Depends(current_actor_ctx)):
+    require_permission(actor_ctx, "manage_skills", category="skill", action="恢复技能默认配置", target=skill_id)
+    try:
+        item = ops_service.reset_builtin_skill(skill_id, actor_ctx=actor_ctx)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
+    return {"item": item}
+
+
+@app.delete("/api/admin/skills/{skill_id}")
+def admin_delete_skill(skill_id: str, actor_ctx: dict[str, Any] = Depends(current_actor_ctx)):
+    require_permission(actor_ctx, "manage_skills", category="skill", action="删除自定义技能", target=skill_id)
+    try:
+        ops_service.delete_skill(skill_id, actor_ctx=actor_ctx)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
+    return {"ok": True}
+
+
+@app.get("/api/admin/runtime")
+def admin_get_runtime(actor_ctx: dict[str, Any] = Depends(current_actor_ctx)):
+    require_permission(actor_ctx, "manage_skills", category="runtime", action="查看模型配置", target="ops_runtime")
+    return ops_service.get_runtime_config_public()
+
+
+@app.patch("/api/admin/runtime")
+def admin_update_runtime(body: AdminRuntimeUpdate, actor_ctx: dict[str, Any] = Depends(current_actor_ctx)):
+    require_permission(actor_ctx, "manage_skills", category="runtime", action="更新模型与沙箱配置", target=body.model or "default")
+    try:
+        return ops_service.update_runtime_config(
+            base_url=body.base_url,
+            model=body.model,
+            request_timeout_seconds=body.request_timeout_seconds,
+            number_whitelist_enabled=body.number_whitelist_enabled,
+            actor_ctx=actor_ctx,
+        )
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
+
+
+@app.post("/api/admin/runtime/test")
+def admin_test_runtime(actor_ctx: dict[str, Any] = Depends(current_actor_ctx)):
+    require_permission(actor_ctx, "manage_skills", category="runtime", action="执行模型连通性检测", target="ops_runtime")
+    return ops_service.test_runtime_connectivity(actor_ctx)
+
+
+@app.get("/api/admin/audit-logs")
+def admin_audit_logs(
+    category: str = "",
+    result: str = "",
+    query: str = "",
+    limit: int = Query(default=120, ge=1, le=300),
+    actor_ctx: dict[str, Any] = Depends(current_actor_ctx),
+):
+    require_permission(actor_ctx, "view_audit_log", category="system", action="查询审计日志", target="ops_audit_logs")
+    return {"items": ops_service.list_audit_logs(category=category, result=result, query=query, limit=limit)}
+
+
 # ---------------- SPA Frontend Serving ----------------
 
 
@@ -552,6 +1228,7 @@ def download_sample(filename: str):
 @app.get("/miniapp")
 @app.get("/hospital")
 @app.get("/commission")
+@app.get("/admin")
 def spa_entry():
     index = STATIC_DIR / "index.html"
     if index.is_file():

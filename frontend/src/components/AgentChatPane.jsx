@@ -1,6 +1,7 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Alert, Button, Dropdown, Flex, Space, Typography, theme } from "antd";
 import {
+  ArrowDownOutlined,
   ArrowUpOutlined,
   CalendarOutlined,
   CloseOutlined,
@@ -27,13 +28,14 @@ import AgentHandoffCard from "./governance/AgentHandoffCard";
 
 const { Text } = Typography;
 
-const SkillIcon = ({ size = 14 }) => (
+const SkillIcon = ({ size = 14, className = "", style }) => (
   <img
     src="/icons/skill-icon.png"
     alt=""
     width={size}
     height={size}
-    className="wb-skill-icon"
+    className={`wb-skill-icon ${className}`.trim()}
+    style={style}
   />
 );
 
@@ -48,10 +50,107 @@ const AgentAvatarIcon = ({ size = 28 }) => (
 );
 
 /**
- * 渐进式流式 Markdown 渲染器：
- * - 结合实时 SSE token 增量与 requestAnimationFrame 自适应速率平滑步进，杜绝整篇内容瞬间弹出；
- * - 使用 @ant-design/x-markdown 原生 incremental + enableAnimation（逐句淡入）+ tail 光标过渡；
- * - 自动适配 prefers-reduced-motion，并在历史回看或用户打断时立即落定完整内容。
+ * 计算下一批按行显现的截断下标：
+ * - 每次推进约 2–3 个视觉行（以换行或约 42 字估算一行），避免逐字跳动；
+ * - 遇到 Markdown 标题、表格表头分隔线或加粗/行内代码标记时延展到完整边界，不切碎语法；
+ * - 流式接收尚未结束且末尾不足 1 完整行时返回 prev，等凑齐或超时再统一放出。
+ */
+function computeNextRevealIndex(content, prev, { running = false, forceFlush = false } = {}) {
+  const total = content.length;
+  if (prev >= total) return total;
+
+  const CHARS_PER_VISUAL_LINE = 42;
+  const TARGET_VISUAL_LINES = 2.6;
+  const TARGET_CHARS = Math.round(CHARS_PER_VISUAL_LINE * TARGET_VISUAL_LINES);
+
+  let idx = prev;
+  let visualLines = 0;
+
+  while (idx < total && visualLines < TARGET_VISUAL_LINES) {
+    const nl = content.indexOf("\n", idx);
+    if (nl !== -1) {
+      const lineText = content.slice(idx, nl);
+      const trimmed = lineText.trim();
+      const lineEnd = nl + 1;
+
+      // 单行特别长（例如无换行的长段落），在目标字数附近的标点处切分
+      if (lineText.length > TARGET_CHARS * 1.35 && visualLines === 0) {
+        let cut = Math.min(total, idx + TARGET_CHARS);
+        const searchEnd = Math.min(nl, idx + Math.round(TARGET_CHARS * 1.4));
+        const punct = /[。！？；：.!?\n]/;
+        for (let k = cut; k < searchEnd; k += 1) {
+          if (punct.test(content[k])) {
+            cut = k + 1;
+            break;
+          }
+        }
+        idx = cut;
+        visualLines = TARGET_VISUAL_LINES;
+        break;
+      }
+
+      idx = lineEnd;
+      visualLines += trimmed ? Math.max(1, Math.ceil(trimmed.length / CHARS_PER_VISUAL_LINE)) : 0.35;
+
+      // 若刚跨过 Markdown 表格表头行，确保把紧跟的分隔行一并纳入，防止表格闪烁
+      if (trimmed.startsWith("|")) {
+        const nextNl = content.indexOf("\n", idx);
+        const nextLine = (nextNl === -1 ? content.slice(idx) : content.slice(idx, nextNl)).trim();
+        if (/^\|[\s:|-]+\|?$/.test(nextLine)) {
+          idx = nextNl === -1 ? total : nextNl + 1;
+        }
+      }
+
+      // 若刚跨过标题行且后面还有内容，尽量再多带 1 行正文，避免只孤零零弹出一个标题
+      if (/^#{1,6}\s/.test(trimmed) && idx < total && visualLines >= TARGET_VISUAL_LINES) {
+        visualLines = TARGET_VISUAL_LINES - 1;
+      }
+    } else {
+      const remaining = content.slice(idx);
+      // 流式仍在推送中且剩余片段极短且未到句末，先暂缓一小拍避免逐字跳动
+      if (running && !forceFlush && prev > 0 && remaining.length < 36 && !/[。！？；.!?\n]$/.test(remaining)) {
+        return prev;
+      }
+      if (remaining.length > TARGET_CHARS * 1.35) {
+        let cut = idx + TARGET_CHARS;
+        const searchEnd = Math.min(total, idx + Math.round(TARGET_CHARS * 1.4));
+        const punct = /[。！？；：，、.!?]/;
+        for (let k = cut; k < searchEnd; k += 1) {
+          if (punct.test(content[k])) {
+            cut = k + 1;
+            break;
+          }
+        }
+        idx = cut;
+      } else {
+        idx = total;
+      }
+      break;
+    }
+  }
+
+  // 避免在代理对或未闭合的 ** / ` 标记处截断
+  if (idx < total) {
+    const slice = content.slice(prev, idx);
+    const boldCount = (slice.match(/\*\*/g) || []).length;
+    if (boldCount % 2 === 1) {
+      const closeBold = content.indexOf("**", idx);
+      if (closeBold !== -1 && closeBold - idx <= 60) {
+        idx = closeBold + 2;
+      }
+    }
+    while (idx < total && content.charCodeAt(idx) >= 0xdc00 && content.charCodeAt(idx) <= 0xdfff) {
+      idx += 1;
+    }
+  }
+
+  return Math.min(total, Math.max(idx, prev === idx ? idx : prev + 1));
+}
+
+/**
+ * 分批成行流式 Markdown 渲染器：
+ * - 每隔约 160ms 放出 2–3 个视觉行并柔和淡入，避免逐字打字机式跳动；
+ * - 自动适配 prefers-reduced-motion，并在历史回看或用户点击「显示全文」时立即落定完整内容。
  */
 function StreamingMarkdown({ content = "", running = false, revealDone = false, isDark = false, onRevealDone }) {
   const reducedMotion =
@@ -61,7 +160,6 @@ function StreamingMarkdown({ content = "", running = false, revealDone = false, 
 
   const [shownLen, setShownLen] = useState(() => (revealDone || reducedMotion ? content.length : 0));
   const doneCalledRef = useRef(revealDone);
-  const carryRef = useRef(0);
 
   useEffect(() => {
     if (revealDone || reducedMotion) {
@@ -81,36 +179,22 @@ function StreamingMarkdown({ content = "", running = false, revealDone = false, 
       return;
     }
 
-    let rafId = 0;
-    let lastTs = performance.now();
+    const nextCandidate = computeNextRevealIndex(content, shownLen, { running, forceFlush: false });
+    // 若首屏刚开始显现，立即放出第一批；后续按 160ms 节奏成批放出；末尾短残片最多等 260ms 补齐
+    const delayMs = shownLen === 0 ? 40 : nextCandidate > shownLen ? 160 : 260;
 
-    const step = (now) => {
-      const dt = Math.min(0.05, Math.max(0.008, (now - lastTs) / 1000));
-      lastTs = now;
-
+    const timer = window.setTimeout(() => {
       setShownLen((prev) => {
-        const remaining = content.length - prev;
-        if (remaining <= 0) return prev;
-        // 按剩余长度自适应放出速率：短文从容渐显、长报告平稳提速不拖沓
-        const cps = Math.min(240, Math.max(72, remaining * 0.48));
-        carryRef.current += cps * dt;
-        const delta = Math.floor(carryRef.current);
-        if (delta <= 0) return prev;
-        carryRef.current -= delta;
-        let next = Math.min(content.length, prev + delta);
-        // 避免把代理对 emoji 或连续空格切半，保证渲染平滑不抖动
-        while (next < content.length && content.charCodeAt(next) >= 0xdc00 && content.charCodeAt(next) <= 0xdfff) {
-          next += 1;
-        }
-        return next;
+        if (prev >= content.length) return prev;
+        return computeNextRevealIndex(content, prev, {
+          running,
+          forceFlush: nextCandidate === prev,
+        });
       });
+    }, delayMs);
 
-      rafId = requestAnimationFrame(step);
-    };
-
-    rafId = requestAnimationFrame(step);
-    return () => cancelAnimationFrame(rafId);
-  }, [content, running, revealDone, reducedMotion, shownLen >= content.length]);
+    return () => window.clearTimeout(timer);
+  }, [content, running, revealDone, reducedMotion, shownLen, onRevealDone]);
 
   const visibleText = revealDone || reducedMotion ? content : content.slice(0, shownLen);
   const isAnimating = !revealDone && (running || shownLen < content.length);
@@ -125,11 +209,11 @@ function StreamingMarkdown({ content = "", running = false, revealDone = false, 
           incompleteMarkdown: "complete",
           enableAnimation: !reducedMotion && !revealDone,
           animationConfig: {
-            fadeDuration: 280,
+            fadeDuration: 260,
             easing: "ease-out",
             splitBy: "sentence",
           },
-          tail: isAnimating && !reducedMotion,
+          tail: false,
         }}
       />
     </div>
@@ -150,10 +234,19 @@ const WORK_SCENES = [
   { id: "deep-research", label: "深度研判" },
 ];
 
+const SKILL_PLACEHOLDERS = {
+  "adhoc-topic-report": "输入要分析的专题、机构或指标，如：本月儿科呼吸道用药的缺药与处方趋势",
+  "shortage-substitution": "输入缺药医院与药品，如：鹤峰布洛芬混悬液的 37 字段说明书备选与禁忌",
+  "restock-dispatch": "输入备药或调剂重点，如：未来 14 天断货高危品规备药与冷链、临期撮合建议",
+  "monthly-redhead-report": "可直接发送生成本期月报，或补充重点关注方向（如：突出儿科与冷链品规）",
+};
+
 export default function AgentChatPane({
   thread = null,
   running = false,
   skills = [],
+  strictSkills = false,
+  actor = null,
   scope,
   scopeOptions = [],
   onChangeScope,
@@ -173,14 +266,21 @@ export default function AgentChatPane({
   onToast,
 }) {
   const [inputVal, setInputVal] = useState("");
-  const [selectedSkillId, setSelectedSkillId] = useState("");
+  const [selectedSkillIds, setSelectedSkillIds] = useState([]);
   const [selectedSceneId, setSelectedSceneId] = useState("");
   const [showCitations, setShowCitations] = useState(true);
   const [exportingTurnId, setExportingTurnId] = useState(null);
+  const [latestAiMinHeight, setLatestAiMinHeight] = useState(0);
+  const [showScrollBottom, setShowScrollBottom] = useState(false);
   const senderRef = useRef(null);
+  const bubbleListRef = useRef(null);
+  const scrollStageRef = useRef(null);
+  const lastScrolledTurnRef = useRef("");
+  const prevThreadIdRef = useRef(thread?.id || "");
   const { token } = theme.useToken();
 
   const allSkills = useMemo(() => {
+    if (strictSkills) return skills;
     const hasMonthly = skills.some((s) => s.id === "monthly-redhead-report");
     if (hasMonthly) return skills;
     return [
@@ -191,11 +291,21 @@ export default function AgentChatPane({
         prompt: `编制 ${month} 月药品供需监测、14天断货预警与跨院余缺撮合月度分析报告。`,
       },
     ];
-  }, [skills, month]);
+  }, [skills, strictSkills, month]);
 
-  const activeSkill = useMemo(
-    () => allSkills.find((s) => s.id === selectedSkillId) || null,
-    [allSkills, selectedSkillId]
+  useEffect(() => {
+    const valid = new Set(allSkills.map((s) => s.id));
+    setSelectedSkillIds((prev) => {
+      const next = prev.filter((id) => valid.has(id));
+      return next.length === prev.length ? prev : next;
+    });
+  }, [allSkills]);
+
+  const canUseAgent = !actor || (actor.permissions || []).includes("use_agent");
+
+  const selectedSkills = useMemo(
+    () => selectedSkillIds.map((id) => allSkills.find((s) => s.id === id)).filter(Boolean),
+    [allSkills, selectedSkillIds]
   );
 
   const currentScopeLabel = useMemo(() => {
@@ -418,41 +528,192 @@ export default function AgentChatPane({
     ];
   }, [scope, currentScopeLabel, month, selectedSceneId]);
 
-  const applySelectedSkill = (id, { stripTrigger = false } = {}) => {
-    const sk = allSkills.find((s) => s.id === id);
-    if (!sk) return;
-    setSelectedSkillId(id);
-    setInputVal((prev) => {
-      const cleaned = stripTrigger ? prev.replace(/\/\s*$/, "") : prev;
-      const trimmed = cleaned.trim();
-      const isDefaultPrompt = !trimmed || allSkills.some((item) => item.prompt === trimmed);
-      return isDefaultPrompt ? sk.prompt : cleaned;
-    });
+  const addSkill = (id, { stripTrigger = false } = {}) => {
+    if (!allSkills.some((s) => s.id === id)) return;
+    setSelectedSkillIds((prev) => (prev.includes(id) ? prev : [...prev, id]));
+    if (stripTrigger) {
+      setInputVal((prev) => prev.replace(/\/\s*$/, ""));
+    }
     setTimeout(() => senderRef.current?.focus?.(), 0);
   };
 
-  const clearSelectedSkill = () => {
-    const current = allSkills.find((s) => s.id === selectedSkillId);
-    setSelectedSkillId("");
-    if (current) {
-      setInputVal((prev) => (prev.trim() === current.prompt ? "" : prev));
-    }
+  const toggleSkill = (id) => {
+    if (!allSkills.some((s) => s.id === id)) return;
+    setSelectedSkillIds((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+    );
+    setTimeout(() => senderRef.current?.focus?.(), 0);
+  };
+
+  const removeSkill = (id) => {
+    setSelectedSkillIds((prev) => prev.filter((item) => item !== id));
+    setTimeout(() => senderRef.current?.focus?.(), 0);
   };
 
   const turns = thread?.turns || [];
+  const lastTurnId = turns.length > 0 ? turns[turns.length - 1].id : "";
   const isAnyRevealing = useMemo(
     () => turns.some((tr) => !tr.error && !tr.revealDone && (tr.running || Boolean(tr.result?.answer || tr.streamText))),
     [turns]
   );
 
-  const triggerSend = (rawText, overrideSkillId) => {
-    const clean = (rawText ?? inputVal).trim();
+  const getScrollBox = useCallback(
+    () =>
+      bubbleListRef.current?.scrollBoxNativeElement ||
+      scrollStageRef.current?.querySelector(".ant-bubble-list-scroll-box") ||
+      null,
+    []
+  );
+
+  // 检测滚动容器下方是否还有未露出的内容，控制悬浮回底箭头显示
+  const syncScrollMetrics = useCallback(() => {
+    const scrollBox = getScrollBox();
+    if (!scrollBox) {
+      setShowScrollBottom(false);
+      return;
+    }
+    const lastUserEl = scrollBox.querySelector(".wb-turn-user-latest");
+    if (lastUserEl) {
+      const style = window.getComputedStyle(scrollBox);
+      const padTop = parseFloat(style.paddingTop) || 0;
+      const padBottom = parseFloat(style.paddingBottom) || 0;
+      const nextMinH = Math.max(0, Math.floor(scrollBox.clientHeight - lastUserEl.offsetHeight - padTop - padBottom));
+      setLatestAiMinHeight((prev) => (Math.abs(prev - nextMinH) > 2 ? nextMinH : prev));
+    }
+    const distanceFromBottom = scrollBox.scrollHeight - scrollBox.scrollTop - scrollBox.clientHeight;
+    setShowScrollBottom(distanceFromBottom > 24);
+  }, [getScrollBox]);
+
+  // 监听视口尺寸与消息内容高度变化（回答不断长高时不自动上推，仅刷新回底箭头可见性）
+  useEffect(() => {
+    if (turns.length === 0) {
+      setLatestAiMinHeight(0);
+      setShowScrollBottom(false);
+      lastScrolledTurnRef.current = "";
+      prevThreadIdRef.current = thread?.id || "";
+      return;
+    }
+
+    const scrollBox = getScrollBox();
+    if (!scrollBox) return;
+
+    syncScrollMetrics();
+    const contentEl = scrollBox.querySelector(".ant-bubble-list-scroll-content");
+    if (typeof ResizeObserver === "undefined") return;
+
+    const ro = new ResizeObserver(() => {
+      syncScrollMetrics();
+    });
+    ro.observe(scrollBox);
+    if (contentEl) ro.observe(contentEl);
+    return () => ro.disconnect();
+  }, [turns.length, thread?.id, getScrollBox, syncScrollMetrics]);
+
+  // 每次发出新问题（或切换会话）时，把最新一条用户问题一次性滚动到消息区顶部
+  useEffect(() => {
+    if (!lastTurnId) return;
+    if (lastScrolledTurnRef.current === lastTurnId) return;
+
+    const threadChanged = prevThreadIdRef.current !== (thread?.id || "");
+    prevThreadIdRef.current = thread?.id || "";
+    lastScrolledTurnRef.current = lastTurnId;
+
+    const reducedMotion =
+      typeof window !== "undefined" &&
+      window.matchMedia &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+    let raf1 = 0;
+    let raf2 = 0;
+    raf1 = window.requestAnimationFrame(() => {
+      syncScrollMetrics();
+      raf2 = window.requestAnimationFrame(() => {
+        const scrollBox = getScrollBox();
+        if (!scrollBox) return;
+        const lastUserEl = scrollBox.querySelector(".wb-turn-user-latest");
+        if (!lastUserEl) return;
+        const padTop = parseFloat(window.getComputedStyle(scrollBox).paddingTop) || 0;
+        const scrollRect = scrollBox.getBoundingClientRect();
+        const userRect = lastUserEl.getBoundingClientRect();
+        const targetTop = Math.max(0, scrollBox.scrollTop + (userRect.top - scrollRect.top) - padTop);
+        scrollBox.scrollTo({
+          top: targetTop,
+          behavior: threadChanged || reducedMotion ? "auto" : "smooth",
+        });
+        syncScrollMetrics();
+      });
+    });
+
+    return () => {
+      window.cancelAnimationFrame(raf1);
+      window.cancelAnimationFrame(raf2);
+    };
+  }, [lastTurnId, thread?.id, getScrollBox, syncScrollMetrics]);
+
+  const handleScrollToBottom = () => {
+    const scrollBox = getScrollBox();
+    if (!scrollBox) return;
+    const reducedMotion =
+      typeof window !== "undefined" &&
+      window.matchMedia &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    scrollBox.scrollTo({
+      top: Math.max(0, scrollBox.scrollHeight - scrollBox.clientHeight),
+      behavior: reducedMotion ? "auto" : "smooth",
+    });
+  };
+
+  const canSendMonthlyOnly =
+    selectedSkillIds.length === 1 && selectedSkillIds[0] === "monthly-redhead-report";
+  const canSubmit = Boolean(inputVal.trim()) || canSendMonthlyOnly;
+
+  const composerPlaceholder = useMemo(() => {
+    if (selectedSkills.length === 1) {
+      const only = selectedSkills[0];
+      return SKILL_PLACEHOLDERS[only.id] || only.prompt || "请输入具体问题...";
+    }
+    if (selectedSkills.length > 1) {
+      return `已组合 ${selectedSkills.length} 项技能，输入你的综合分析要求（如涉及的医院、品规或关注重点）`;
+    }
+    return (
+      contextPlaceholder ||
+      "今天帮你做些什么？输入 @ 切换机构范围，输入 / 调用药事与报告技能"
+    );
+  }, [selectedSkills, contextPlaceholder]);
+
+  const triggerSend = (rawText, overrideSkillIds) => {
+    let clean = (rawText ?? inputVal).trim();
+    if (!clean && !overrideSkillIds && canSendMonthlyOnly) {
+      clean = `编制 ${currentScopeLabel} ${month} 月药品供需监测、14天断货预警与跨院余缺撮合月度分析报告。`;
+    }
     if (!clean) return;
+    const explicitOverride = Array.isArray(overrideSkillIds)
+      ? overrideSkillIds.filter(Boolean)
+      : overrideSkillIds
+        ? [overrideSkillIds]
+        : [];
+    const defaultChatSkill =
+      allSkills.find((s) => s.id === "adhoc-topic-report")?.id ||
+      allSkills.find((s) => s.category !== "report")?.id ||
+      allSkills[0]?.id ||
+      "adhoc-topic-report";
     const inferredMonthly =
-      !selectedSkillId && /月度.*报告|月报/.test(clean) ? "monthly-redhead-report" : "";
-    const useSkill = overrideSkillId ?? (selectedSkillId || inferredMonthly || "adhoc-topic-report");
+      selectedSkillIds.length === 0 &&
+      /月度.*报告|月报/.test(clean) &&
+      allSkills.some((s) => s.id === "monthly-redhead-report")
+        ? ["monthly-redhead-report"]
+        : [];
+    const useSkills =
+      explicitOverride.length > 0
+        ? explicitOverride
+        : selectedSkillIds.length > 0
+          ? selectedSkillIds
+          : inferredMonthly.length > 0
+            ? inferredMonthly
+            : [defaultChatSkill];
     setInputVal("");
-    onSubmitQuestion?.(clean, useSkill);
+    setSelectedSkillIds([]);
+    onSubmitQuestion?.(clean, useSkills);
   };
 
   const handleExport = async (turn) => {
@@ -480,25 +741,52 @@ export default function AgentChatPane({
             </Text>
           </Flex>
         ),
-        onClick: () => {
-          if (selectedSkillId === sk.id) {
-            clearSelectedSkill();
-          } else {
-            applySelectedSkill(sk.id);
-          }
-        },
+        onClick: () => toggleSkill(sk.id),
       })),
-    [allSkills, selectedSkillId]
+    [allSkills]
   );
 
+  const skillHeaderNode =
+    selectedSkills.length > 0 ? (
+      <div
+        className="wb-sender-skill-bar"
+        onClick={(e) => {
+          if (e.target === e.currentTarget) senderRef.current?.focus?.();
+        }}
+      >
+        {selectedSkills.map((sk) => (
+          <span key={sk.id} className="wb-input-skill-tag" data-skill-id={sk.id}>
+            <SkillIcon size={13} />
+            <span>{sk.name}</span>
+            <button
+              type="button"
+              className="wb-input-skill-remove"
+              aria-label={`移除技能 ${sk.name}`}
+              onClick={() => removeSkill(sk.id)}
+            >
+              <CloseOutlined style={{ fontSize: 10 }} />
+            </button>
+          </span>
+        ))}
+      </div>
+    ) : null;
+
   const renderComposer = (compact = false) => (
-    <div className="wb-composer-tray">
+    <div className={`wb-composer-tray ${selectedSkills.length > 0 ? "has-skill-tags" : ""}`}>
+      {!canUseAgent && (
+        <Alert
+          type="warning"
+          showIcon
+          style={{ marginBottom: 10 }}
+          title={`当前角色「${actor?.role_name || "只读角色"}」未开放药事智能体问数权限，发起提问将由服务端拦截并写入审计日志。`}
+        />
+      )}
       <Suggestion
         items={suggestionItems}
         onSelect={(val) => {
           if (val.startsWith("skill:")) {
             const id = val.slice(6);
-            applySelectedSkill(id, { stripTrigger: true });
+            addSkill(id, { stripTrigger: true });
           } else if (val.startsWith("scope:")) {
             const nextScope = val.slice(6);
             setInputVal((prev) => prev.replace(/@\s*$/, ""));
@@ -510,6 +798,7 @@ export default function AgentChatPane({
           <Sender
             ref={senderRef}
             value={inputVal}
+            header={skillHeaderNode}
             onChange={(nextVal) => {
               if (nextVal.endsWith("/")) {
                 onTrigger("/");
@@ -520,50 +809,41 @@ export default function AgentChatPane({
               }
               setInputVal(nextVal);
             }}
-            onKeyDown={onKeyDown}
+            onKeyDown={(e) => {
+              onKeyDown(e);
+              if (!e.defaultPrevented && e.key === "Backspace" && !inputVal && selectedSkillIds.length > 0) {
+                setSelectedSkillIds((prev) => prev.slice(0, -1));
+              }
+            }}
             onSubmit={(msg) => triggerSend(msg)}
             onCancel={onCancelRun}
             loading={senderBusy}
             autoSize={compact ? { minRows: 1, maxRows: 4 } : { minRows: 3, maxRows: 6 }}
-            placeholder={
-              contextPlaceholder ||
-              "今天帮你做些什么？输入 @ 切换机构范围，输入 / 调用药事与报告技能"
-            }
+            placeholder={composerPlaceholder}
             suffix={false}
             footer={(_, { components }) => {
               const { SendButton } = components;
               return (
                 <Flex justify="space-between" align="center" gap={8} wrap="wrap">
                   <Space size={8} wrap>
-                    <div className={`wb-composer-skill-group ${activeSkill ? "is-active" : ""}`}>
-                      <Dropdown
-                        menu={{
-                          selectedKeys: selectedSkillId ? [selectedSkillId] : [],
-                          items: skillMenuItems,
-                        }}
-                        trigger={["click"]}
-                        placement="topLeft"
+                    <Dropdown
+                      menu={{
+                        multiple: true,
+                        selectedKeys: selectedSkillIds,
+                        items: skillMenuItems,
+                      }}
+                      trigger={["click"]}
+                      placement="topLeft"
+                    >
+                      <button
+                        type="button"
+                        className={`wb-composer-skill-btn ${selectedSkills.length > 0 ? "is-active" : ""}`}
+                        aria-label="添加或切换药事技能"
                       >
-                        <button
-                          type="button"
-                          className="wb-composer-skill-trigger"
-                          aria-label={activeSkill ? `当前技能：${activeSkill.name}，点击切换` : "选择药事技能"}
-                        >
-                          <SkillIcon size={14} />
-                          <span>{activeSkill ? activeSkill.name : "技能"}</span>
-                        </button>
-                      </Dropdown>
-                      {activeSkill && (
-                        <button
-                          type="button"
-                          className="wb-composer-skill-clear"
-                          aria-label={`取消已选技能 ${activeSkill.name}`}
-                          onClick={clearSelectedSkill}
-                        >
-                          <CloseOutlined style={{ fontSize: 10 }} />
-                        </button>
-                      )}
-                    </div>
+                        <SkillIcon size={14} />
+                        <span>技能</span>
+                      </button>
+                    </Dropdown>
                     <Sender.Switch
                       value={showCitations}
                       onChange={setShowCitations}
@@ -579,7 +859,7 @@ export default function AgentChatPane({
                     {senderBusy ? (
                       <Button size="small" onClick={onCancelRun}>{running ? "停止等待" : "显示全文"}</Button>
                     ) : (
-                      <SendButton type="primary" shape="circle" />
+                      <SendButton type="primary" shape="circle" disabled={!canSubmit} />
                     )}
                   </Space>
                 </Flex>
@@ -741,12 +1021,15 @@ export default function AgentChatPane({
     );
   }
 
-  // 对话态：上方 Bubble.List 逐步渐显生成内容，下方 Sender 固定吸底
+  // 对话态：上方 Bubble.List 独立滚动，新问题置顶、超屏不自动上推并显示悬浮回底箭头，下方 Sender 固定吸底
   const bubbleItems = [];
-  for (const turn of turns) {
+  for (let i = 0; i < turns.length; i += 1) {
+    const turn = turns[i];
+    const isLastTurn = i === turns.length - 1;
     bubbleItems.push({
       key: `${turn.id}-user`,
       role: "user",
+      className: isLastTurn ? "wb-turn-user-latest" : undefined,
       content: turn.question,
     });
 
@@ -768,6 +1051,11 @@ export default function AgentChatPane({
     bubbleItems.push({
       key: `${turn.id}-ai`,
       role: "ai",
+      className: isLastTurn ? "wb-turn-ai-latest" : undefined,
+      style:
+        isLastTurn && latestAiMinHeight > 0
+          ? { maxWidth: 820, marginInline: "auto", width: "100%", minHeight: latestAiMinHeight }
+          : undefined,
       loading: false,
       content: (
         <Space orientation="vertical" size={12} style={{ width: "100%" }}>
@@ -892,11 +1180,14 @@ export default function AgentChatPane({
 
   return (
     <div style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}>
-      <div style={{ flex: 1, minHeight: 0 }}>
+      <div ref={scrollStageRef} style={{ flex: 1, minHeight: 0, position: "relative" }}>
         <Bubble.List
-          autoScroll
+          ref={bubbleListRef}
+          autoScroll={false}
+          onScroll={syncScrollMetrics}
           items={bubbleItems}
-          style={{ height: "100%", padding: "20px 24px 12px" }}
+          style={{ height: "100%" }}
+          styles={{ scroll: { height: "100%", padding: "12px 24px 20px" } }}
           role={{
             user: {
               placement: "end",
@@ -924,6 +1215,18 @@ export default function AgentChatPane({
             },
           }}
         />
+
+        {showScrollBottom && (
+          <button
+            type="button"
+            className="wb-scroll-bottom-btn wb-fade-in"
+            onClick={handleScrollToBottom}
+            aria-label="滚动到最底部内容"
+            title="滑到底部"
+          >
+            <ArrowDownOutlined style={{ fontSize: 14 }} />
+          </button>
+        )}
       </div>
 
       <div

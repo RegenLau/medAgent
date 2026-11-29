@@ -14,6 +14,7 @@ from datetime import date, timedelta
 
 from .config import MONOGRAPH_FIELD_KEYS, SNAPSHOT_DATE
 from .db import get_conn, init_schema
+from .ops_service import seed_ops_data
 from .seed_monographs import DDI_RULES, DRUG_CATALOG, DRUG_IMAGE_URLS
 
 ORGS_SEED: list[dict[str, str]] = [
@@ -372,6 +373,7 @@ def seed_all(*, force_reset: bool = False) -> dict[str, int]:
                         "UPDATE drug_master SET image_url = ? WHERE std_drug_id = ? AND COALESCE(image_url, '') = ''",
                         (img_url, drug_id),
                     )
+            seed_ops_data(conn, force_reset=False)
             return _row_counts(conn)
 
         if force_reset:
@@ -828,6 +830,7 @@ def seed_all(*, force_reset: bool = False) -> dict[str, int]:
             """,
             audit_rows,
         )
+        seed_ops_data(conn, force_reset=force_reset)
         return _row_counts(conn)
 
 

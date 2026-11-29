@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import calendar
 import math
+import re
 from collections import defaultdict
 from datetime import date, datetime, timedelta
 from typing import Any
@@ -27,6 +28,20 @@ STORAGE_LABELS = {
     "cool": "阴凉≤20℃",
     "cold_chain": "2-8℃冷链",
     "light_shield": "遮光密封",
+}
+
+SURPLUS_DOC_TYPES = {
+    "1": "积压",
+    "2": "短缺",
+}
+
+SURPLUS_STATES = {
+    "0": "待提交",
+    "1": "已提交",
+    "2": "已上报",
+    "3": "已撤单",
+    "4": "调拨中",
+    "5": "已完成",
 }
 
 
@@ -530,26 +545,207 @@ def get_inventory_and_forecast(
     }
 
 
+EXPIRY_SAFETY_BUFFER_DAYS = 14
+
+
+def _trim_excerpt(text: str, limit: int = 96) -> str:
+    clean = re.sub(r"\s+", " ", (text or "").strip())
+    if len(clean) <= limit:
+        return clean
+    return clean[: limit - 1].rstrip("，、；。 ") + "…"
+
+
+def _parse_strength_mg(spec: str) -> float | None:
+    """解析单一固体制剂规格含量并折算为 mg，用于同通用名异规格换算提醒。"""
+    s = (spec or "").strip()
+    if not s or ":" in s or "：" in s or "/" in s:
+        return None
+    head = s.split("×")[0].split("*")[0].strip()
+    m = re.match(r"^(\d+(?:\.\d+)?)\s*(g|mg|μg|ug)$", head, flags=re.I)
+    if not m:
+        return None
+    val = float(m.group(1))
+    unit = m.group(2).lower()
+    if unit == "g":
+        return val * 1000.0
+    if unit == "mg":
+        return val
+    return val * 0.001
+
+
+def _format_ratio(ratio: float) -> str:
+    if abs(ratio - round(ratio)) < 0.02:
+        return str(int(round(ratio)))
+    return f"{ratio:.2f}".rstrip("0").rstrip(".")
+
+
+_FORM_SUFFIX_RE = re.compile(
+    r"(?:缓释片|控释片|肠溶片|咀嚼片|分散片|泡腾片|含片|片|硬胶囊剂|硬胶囊|软胶囊|胶囊|干混悬剂|口服混悬液|混悬液|颗粒|吸入气雾剂|气雾剂|注射液(?:\([^)]*\))?|合剂(?:\（[^）]*\）)?)$"
+)
+
+
+def _generic_stem(common_name: str) -> str:
+    """去除剂型/释药后缀提取通用名有效成分词干，用于识别同成分异剂型（如普通片 vs 缓释片）。"""
+    clean = re.sub(r"（[^）]*）|\([^)]*\)", "", (common_name or "").strip())
+    stem = _FORM_SUFFIX_RE.sub("", clean).strip()
+    return stem or clean
+
+
+def _build_counseling_pack(
+    *,
+    mode: str,
+    target_master: dict[str, Any],
+    candidate_master: dict[str, Any],
+    candidate_mono: dict[str, Any],
+    ddi_alerts: list[dict[str, Any]],
+    clinician_checks: list[dict[str, str]],
+    conversion_note: str = "",
+    age_groups: list[str] | None = None,
+    donor_org: str = "",
+    receiver_org: str = "",
+) -> dict[str, Any]:
+    """基于 37 字段说明书与 DDI 库生成医护调前把关 + 患者调后用药交代包。"""
+    ages = age_groups or []
+    storage_txt = _trim_excerpt(candidate_mono.get("storage") or candidate_master.get("storage_note") or "", 80)
+    dosage_txt = _trim_excerpt(candidate_mono.get("dosage") or "", 92)
+    child_txt = _trim_excerpt(candidate_mono.get("warningsChildren") or "", 86)
+    elder_txt = _trim_excerpt(candidate_mono.get("warningsOlder") or "", 86)
+    warn_txt = _trim_excerpt(candidate_mono.get("warnings") or candidate_mono.get("precaution") or "", 88)
+
+    patient_guidance: list[str] = []
+    if mode == "L2_conditional" and conversion_note:
+        patient_guidance.append(
+            f"【规格变化核对】本次调配为「{candidate_master['common_name']}（{candidate_master['spec']}）」，与原规格（{target_master['spec']}）不同；请按医师新开处方核对每次服用数量，切勿沿用旧药盒吃法。"
+        )
+    elif mode == "L2_blocked":
+        patient_guidance.append(
+            f"【不可自行换服】「{candidate_master['common_name']}（{candidate_master['dose_form']}）」与原用药释药方式不同，须由接诊医师重新评估并开具处方后方可使用。"
+        )
+    elif mode == "L3_backup":
+        patient_guidance.append(
+            f"【替代品种核对】如经医师评估改用「{candidate_master['common_name']}（{candidate_master['spec']}）」，请先核对新药盒外观、适应症与新处方用法，不要与原药重复服用。"
+        )
+
+    if dosage_txt:
+        patient_guidance.append(f"【用法用量】{dosage_txt}")
+    if candidate_master.get("storage_mode") == "cold_chain":
+        patient_guidance.append("【居家冷链保存】未开封药品须 2-8℃ 冰箱冷藏保存，严禁冷冻；取药途中请使用冰袋保温。")
+    elif storage_txt:
+        patient_guidance.append(f"【保存条件】{storage_txt}")
+
+    if "儿童" in ages and child_txt:
+        patient_guidance.append(f"【儿童用药】{child_txt}")
+    elif "老年" in ages and elder_txt:
+        patient_guidance.append(f"【老年用药】{elder_txt}")
+    elif warn_txt:
+        patient_guidance.append(f"【注意事项】{warn_txt}")
+
+    for ddi in ddi_alerts[:2]:
+        other = ddi["drug_b_common"] if ddi["drug_a_common"] == candidate_master["common_name"] else ddi["drug_a_common"]
+        if ddi["risk_level"] in ("禁用", "重度"):
+            prefix = f"避免自行与「{other}」联用"
+        else:
+            prefix = f"如同时使用「{other}」，须遵医嘱注意"
+        patient_guidance.append(
+            f"【联用提醒（{ddi['risk_level']}）】{prefix}：{_trim_excerpt(ddi['detail'], 68)}"
+        )
+
+    amend_date = candidate_mono.get("amendDate") or candidate_master.get("amend_date") or ""
+    source_label = f"AI 数智人药师 37 字段说明书（修订 {amend_date}）" if amend_date else "AI 数智人药师 37 字段说明书"
+
+    route_line = f"{donor_org} → {receiver_org}" if donor_org and receiver_org else (receiver_org or donor_org or "院间调剂")
+    clinician_lines = [
+        f"【跨院调剂药学把关单】{candidate_master['common_name']}（{candidate_master['spec']}）｜{route_line}",
+        *(f"- [{c['category']}] {c['text']}" for c in clinician_checks),
+        f"依据：{source_label}；本单仅供医师与药师临床核定，不自动替代处方决策。",
+    ]
+    patient_lines = [
+        f"【AI 数智人药师用药交代】{candidate_master['common_name']}（{candidate_master['spec']}）",
+        *(f"{idx}. {line}" for idx, line in enumerate(patient_guidance, 1)),
+        "温馨提示：如正在合用其他药物或出现不适，请及时咨询医院药师或接诊医师。",
+    ]
+
+    return {
+        "monograph_source": source_label,
+        "amend_date": amend_date,
+        "clinician_checks": clinician_checks,
+        "patient_guidance": patient_guidance,
+        "clinician_copy_text": "\n".join(clinician_lines),
+        "patient_copy_text": "\n".join(patient_lines),
+    }
+
+
 def get_surplus_matching(scope: str, as_of: str = SNAPSHOT_DATE) -> dict[str, Any]:
-    """跨院余缺智能撮合 + 4 重说明书核查（冷链/效期/规格剂型/DDI）。"""
+    """三级跨院余缺调剂与 AI 数智人药师安全把关引擎（L1 同品规 / L2 异规格红线 / L3 全网短缺备选）。"""
     # 无论当前在医院还是省级视角，撮合需要对照全省可调剂池，再按 scope 过滤相关记录
-    all_fc = get_inventory_and_forecast(PROVINCE_SCOPE, as_of=as_of)["items"]
+    all_fc_resp = get_inventory_and_forecast(PROVINCE_SCOPE, as_of=as_of)
+    all_fc = all_fc_resp["items"]
     scope_name, orgs = resolve_scope_orgs(scope)
     scope_org_ids = {o["std_org_id"] for o in orgs}
 
-    by_drug: dict[str, list[dict]] = defaultdict(list)
+    with get_conn() as conn:
+        masters_by_id = {
+            r["std_drug_id"]: dict(r)
+            for r in conn.execute("SELECT * FROM drug_master")
+        }
+        monos_by_id = {
+            r["std_drug_id"]: dict(r)
+            for r in conn.execute("SELECT * FROM drug_monographs")
+        }
+        ddi_by_common: dict[str, list[dict[str, Any]]] = defaultdict(list)
+        for r in conn.execute("SELECT drug_a_common, drug_b_common, risk_level, detail FROM drug_interactions ORDER BY risk_level"):
+            row_d = dict(r)
+            ddi_by_common[row_d["drug_a_common"]].append(row_d)
+            if row_d["drug_b_common"] != row_d["drug_a_common"]:
+                ddi_by_common[row_d["drug_b_common"]].append(row_d)
+
+        # 未办结患者缺药登记，按机构+品规统计笔数与年龄人群（帮助药师结合实际等待患者做把关）
+        open_shortages_map: dict[tuple[str, str], dict[str, Any]] = {}
+        for r in conn.execute(
+            """
+            SELECT std_org_id, std_drug_id, age_group, COUNT(*) AS cnt
+            FROM patient_shortage_requests
+            WHERE substr(created_at, 1, 10) <= ? AND status IN ('待核实', '处理中')
+            GROUP BY std_org_id, std_drug_id, age_group
+            """,
+            (as_of,),
+        ):
+            entry = open_shortages_map.setdefault(
+                (r["std_org_id"], r["std_drug_id"]),
+                {"count": 0, "age_groups": set()},
+            )
+            entry["count"] += int(r["cnt"] or 0)
+            if r["age_group"]:
+                entry["age_groups"].add(r["age_group"])
+
+    by_drug: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    by_stem: dict[str, list[str]] = defaultdict(list)
+    by_group: dict[str, list[str]] = defaultdict(list)
     for row in all_fc:
         by_drug[row["std_drug_id"]].append(row)
+    for d_id, m in masters_by_id.items():
+        by_stem[_generic_stem(m["common_name"])].append(d_id)
+        if m.get("substitution_group"):
+            by_group[m["substitution_group"]].append(d_id)
 
-    matches = []
+    matches: list[dict[str, Any]] = []
+    l1_covered: dict[tuple[str, str], int] = defaultdict(int)
+
     for drug_id, rows in by_drug.items():
+        master = masters_by_id.get(drug_id, {})
+        mono = monos_by_id.get(drug_id, {})
+        ddi_alerts = ddi_by_common.get(master.get("common_name", ""), [])
+
         needy = [r for r in rows if r["risk_level"] in ("high", "medium") and r["recommended_restock_qty"] > 0]
         donors = [
             r
             for r in rows
-            if r["risk_level"] == "safe" and (r["inventory_num"] - r["threshold_num"]) >= 15
+            if r["risk_level"] == "safe"
+            and (r["inventory_num"] - r["threshold_num"]) >= 15
+            and (not r["near_expiry"] or r["expiry_days_left"] > EXPIRY_SAFETY_BUFFER_DAYS)
         ]
         remaining = {d["id"]: d["inventory_num"] - d["threshold_num"] for d in donors}
+
         for req in needy:
             # 优先同医共体、再按近效期优先消化
             ranked_donors = sorted(
@@ -558,27 +754,139 @@ def get_surplus_matching(scope: str, as_of: str = SNAPSHOT_DATE) -> dict[str, An
             )
             if not ranked_donors:
                 continue
-            donor = ranked_donors[0]
-            surplus_qty = max(0, donor["inventory_num"] - donor["threshold_num"])
-            suggest_qty = min(req["recommended_restock_qty"], remaining[donor["id"]], max(10, int(surplus_qty * 0.6)))
+
+            selected_donor = None
+            suggest_qty = 0
+            surplus_qty = 0
+            digestion_cap: int | None = None
+            digestion_days: int | None = None
+            digestion_safe = True
+            digestion_capped = False
+
+            for cand_donor in ranked_donors:
+                cand_surplus = max(0, cand_donor["inventory_num"] - cand_donor["threshold_num"])
+                raw_suggest = min(req["recommended_restock_qty"], remaining[cand_donor["id"]], max(10, int(cand_surplus * 0.6)))
+                if raw_suggest <= 0:
+                    continue
+                usable_days = max(0, cand_donor["expiry_days_left"] - EXPIRY_SAFETY_BUFFER_DAYS)
+                cand_cap: int | None = None
+                cand_capped = False
+                cand_safe = True
+                if cand_donor["near_expiry"]:
+                    if usable_days <= 0:
+                        continue
+                    if req["daily_demand"] > 0:
+                        cand_cap = int(req["daily_demand"] * usable_days)
+                        if cand_cap <= 0:
+                            continue
+                        if raw_suggest > cand_cap:
+                            raw_suggest = cand_cap
+                            cand_capped = True
+                    else:
+                        cand_safe = False
+                cand_days = math.ceil(raw_suggest / req["daily_demand"]) if req["daily_demand"] > 0 else None
+                if cand_donor["near_expiry"] and cand_days is not None:
+                    cand_safe = cand_days <= usable_days
+                selected_donor = cand_donor
+                suggest_qty = raw_suggest
+                surplus_qty = cand_surplus
+                digestion_cap = cand_cap
+                digestion_days = cand_days
+                digestion_safe = cand_safe
+                digestion_capped = cand_capped
+                break
+
+            if not selected_donor or suggest_qty <= 0:
+                continue
+
+            donor = selected_donor
             remaining[donor["id"]] -= suggest_qty
+            l1_covered[(req["std_org_id"], drug_id)] += suggest_qty
             if req["std_org_id"] not in scope_org_ids:
                 continue
 
-            checks = []
+            open_info = open_shortages_map.get((req["std_org_id"], drug_id), {"count": 0, "age_groups": set()})
+            age_groups = sorted(open_info["age_groups"])
+
+            checks: list[str] = []
+            clinician_checks: list[dict[str, str]] = []
+
             if req["storage_mode"] == "cold_chain":
-                checks.append(f"【冷链核查】{req['storage_note']}，调出前须确认冷链转运箱与接收院冷库容量")
+                cold_txt = f"{req['storage_note']}，调出前须确认冷链转运箱、全程温度记录与接收院冷库容量"
+                checks.append(f"【冷链核查】{cold_txt}")
+                clinician_checks.append({"category": "冷链温控", "level": "danger", "text": cold_txt})
             else:
                 checks.append(f"【储运条件】{req['storage_note']}")
+                clinician_checks.append({"category": "储运条件", "level": "info", "text": req["storage_note"]})
+
             if donor["near_expiry"]:
-                checks.append(f"【效期核查】调出批次 {donor['batch_no']} 剩余效期 {donor['expiry_days_left']} 天（临期），建议优先消化并核实接收院 60 天内消化能力")
+                if digestion_days is not None:
+                    cap_note = f"（已按效期安全窗自动限额至 {suggest_qty}{req['pkg_unit']}，防接收院报废）" if digestion_capped else ""
+                    exp_txt = (
+                        f"调出批次 {donor['batch_no']} 剩余效期 {donor['expiry_days_left']} 天（临期），"
+                        f"按接收院日均 {req['daily_demand']} {req['pkg_unit']} 测算约 {digestion_days} 天消化完毕{cap_note}"
+                    )
+                else:
+                    exp_txt = f"调出批次 {donor['batch_no']} 剩余效期 {donor['expiry_days_left']} 天（临期），接收院无近期消耗基线，调出前须人工核实消化能力"
+                checks.append(f"【效期核查】{exp_txt}")
+                clinician_checks.append(
+                    {"category": "效期消化", "level": "warning" if digestion_safe else "danger", "text": exp_txt}
+                )
             else:
-                checks.append(f"【效期核查】调出批次 {donor['batch_no']} 剩余效期 {donor['expiry_days_left']} 天，满足调剂条件")
-            checks.append(f"【品规一致】同标准品规 {req['spec']}（{req['pkg_spec']}），无需剂量换算")
+                exp_txt = f"调出批次 {donor['batch_no']} 剩余效期 {donor['expiry_days_left']} 天，满足调剂条件"
+                checks.append(f"【效期核查】{exp_txt}")
+                clinician_checks.append({"category": "效期核查", "level": "success", "text": exp_txt})
+
+            spec_txt = f"同标准品规 {req['spec']}（{req['pkg_spec']}），无需剂量换算；入库核对批号 {donor['batch_no']}"
+            checks.append(f"【品规一致】{spec_txt}")
+            clinician_checks.append({"category": "品规核对", "level": "info", "text": spec_txt})
+
+            if age_groups:
+                pop_txt = f"接收院当前有 {open_info['count']} 笔待办缺药登记（涉及{'/'.join(age_groups)}）"
+                if "儿童" in age_groups and mono.get("warningsChildren"):
+                    pop_txt += f"；儿童用药要点：{_trim_excerpt(mono['warningsChildren'], 64)}"
+                elif "老年" in age_groups and mono.get("warningsOlder"):
+                    pop_txt += f"；老年用药要点：{_trim_excerpt(mono['warningsOlder'], 64)}"
+                clinician_checks.append({"category": "等待人群", "level": "warning", "text": pop_txt})
+
+            for ddi in ddi_alerts[:2]:
+                other = ddi["drug_b_common"] if ddi["drug_a_common"] == req["common_name"] else ddi["drug_a_common"]
+                ddi_txt = f"与「{other}」存在「{ddi['risk_level']}」相互作用：{_trim_excerpt(ddi['detail'], 74)}"
+                clinician_checks.append(
+                    {
+                        "category": "DDI 联用红线",
+                        "level": "danger" if ddi["risk_level"] in ("禁用", "重度") else "warning",
+                        "text": ddi_txt,
+                    }
+                )
+
+            same_alliance = donor["ygt_id"] == req["ygt_id"]
+            priority_reasons: list[str] = []
+            if not same_alliance:
+                priority_reasons.append("跨医共体协调")
+            if req["storage_mode"] == "cold_chain":
+                priority_reasons.append("2-8℃冷链")
+            if donor["near_expiry"]:
+                priority_reasons.append("临期优先周转")
+            if any(d["risk_level"] in ("禁用", "重度") for d in ddi_alerts):
+                priority_reasons.append("高风险DDI")
+
+            counseling_pack = _build_counseling_pack(
+                mode="L1_same_spec",
+                target_master=master,
+                candidate_master=master,
+                candidate_mono=mono,
+                ddi_alerts=ddi_alerts,
+                clinician_checks=clinician_checks,
+                age_groups=age_groups,
+                donor_org=donor["dept_name"],
+                receiver_org=req["dept_name"],
+            )
 
             matches.append(
                 {
                     "match_id": f"M-{req['std_org_id']}-{donor['std_org_id']}-{drug_id}",
+                    "tier": "L1",
                     "std_drug_id": drug_id,
                     "common_name": req["common_name"],
                     "trade_name": req["trade_name"],
@@ -586,50 +894,403 @@ def get_surplus_matching(scope: str, as_of: str = SNAPSHOT_DATE) -> dict[str, An
                     "pkg_spec": req["pkg_spec"],
                     "pkg_unit": req["pkg_unit"],
                     "category_l1": req["category_l1"],
+                    "image_url": master.get("image_url", ""),
                     "storage_mode": req["storage_mode"],
                     "storage_label": req["storage_label"],
                     "amend_date": req["amend_date"],
-                    "same_alliance": donor["ygt_id"] == req["ygt_id"],
-                    "channel_label": "医共体内调剂" if donor["ygt_id"] == req["ygt_id"] else "跨医共体省级协调",
+                    "same_alliance": same_alliance,
+                    "channel_label": "医共体内调剂" if same_alliance else "跨医共体省级协调",
                     "receiver_org_id": req["std_org_id"],
                     "receiver_org": req["dept_name"],
                     "receiver_stock": req["inventory_num"],
                     "receiver_cover_days": req["estimated_cover_days"],
+                    "receiver_daily_demand": req["daily_demand"],
                     "receiver_risk": req["risk_label"],
+                    "receiver_shortage_count": open_info["count"],
+                    "receiver_age_groups": age_groups,
                     "donor_org_id": donor["std_org_id"],
                     "donor_org": donor["dept_name"],
                     "donor_stock": donor["inventory_num"],
                     "donor_surplus": surplus_qty,
                     "donor_batch_no": donor["batch_no"],
                     "donor_expire_date": donor["expire_date"],
+                    "donor_expiry_days": donor["expiry_days_left"],
                     "donor_near_expiry": donor["near_expiry"],
                     "suggested_transfer_qty": suggest_qty,
+                    "expiry_digestion_days": digestion_days,
+                    "expiry_digestion_cap": digestion_cap,
+                    "expiry_digestion_safe": digestion_safe,
+                    "expiry_digestion_capped": digestion_capped,
+                    "is_priority": bool(priority_reasons),
+                    "priority_reasons": priority_reasons,
+                    "ddi_alerts": ddi_alerts,
                     "monograph_checks": checks,
+                    "counseling_pack": counseling_pack,
                 }
             )
 
-    # 额外补充：同通用名不同规格的跨院余缺提示（剧情B亮点：二甲双胍 0.5g 短缺 vs 0.25g 临期积压）
-    spec_alerts = []
-    with get_conn() as conn:
-        for r in conn.execute(
-            f"""
-            SELECT i.std_org_id, o.dept_name, i.inventory_num, i.batch_no, i.expire_date, i.days_to_expiry AS remaining_days_raw, d.spec, d.pkg_spec
-            FROM {inventory_snapshot_sql(as_of)} i
-            JOIN orgs o ON o.std_org_id = i.std_org_id
-            JOIN drug_master d ON d.std_drug_id = i.std_drug_id
-            WHERE i.std_drug_id = 'YP-1013' AND i.days_to_expiry BETWEEN 1 AND 89 AND i.snapshot_rows=1
-            """
-        ):
-            if scope == PROVINCE_SCOPE or r["std_org_id"] in scope_org_ids:
-                spec_alerts.append(
+    # L2：通用同通用名异规格 / 异剂型调剂与红线拦截（不再硬编码单一药品 ID）
+    spec_alternatives: list[dict[str, Any]] = []
+    seen_l2: set[tuple[str, str, str]] = set()
+    for row in all_fc:
+        if row["std_org_id"] not in scope_org_ids:
+            continue
+        if row["risk_level"] not in ("high", "medium") or row["recommended_restock_qty"] <= 0:
+            continue
+        target_id = row["std_drug_id"]
+        # 常规预警且 L1 同品规已完全覆盖缺口时，不再重复弹出异规格调剂
+        if row["risk_level"] == "medium" and l1_covered.get((row["std_org_id"], target_id), 0) >= row["recommended_restock_qty"]:
+            continue
+        target_master = masters_by_id.get(target_id, {})
+        target_stem = _generic_stem(row["common_name"])
+        sibling_ids = [d_id for d_id in by_stem.get(target_stem, []) if d_id != target_id]
+        if not sibling_ids:
+            continue
+        open_info = open_shortages_map.get((row["std_org_id"], target_id), {"count": 0, "age_groups": set()})
+        age_groups = sorted(open_info["age_groups"])
+
+        for cand_id in sibling_ids:
+            dedup_key = (row["std_org_id"], target_id, cand_id)
+            if dedup_key in seen_l2:
+                continue
+            cand_master = masters_by_id.get(cand_id, {})
+            cand_mono = monos_by_id.get(cand_id, {})
+            cand_donors = sorted(
+                [
+                    d
+                    for d in by_drug.get(cand_id, [])
+                    if d["std_org_id"] != row["std_org_id"]
+                    and d["risk_level"] == "safe"
+                    and (d["inventory_num"] - d["threshold_num"]) >= 15
+                    and (not d["near_expiry"] or d["expiry_days_left"] > EXPIRY_SAFETY_BUFFER_DAYS)
+                ],
+                key=lambda d: (0 if d["ygt_id"] == row["ygt_id"] else 1, 0 if d["near_expiry"] else 1, -d["inventory_num"]),
+            )
+            if not cand_donors:
+                continue
+            seen_l2.add(dedup_key)
+            donor = cand_donors[0]
+            donor_surplus = max(0, donor["inventory_num"] - donor["threshold_num"])
+            same_release = (
+                cand_master.get("release_type") == target_master.get("release_type")
+                and cand_master.get("dose_form") == target_master.get("dose_form")
+            )
+            ddi_alerts = ddi_by_common.get(cand_master.get("common_name", ""), []) or ddi_by_common.get(
+                target_master.get("common_name", ""), []
+            )
+
+            cautions: list[str] = []
+            clinician_checks: list[dict[str, str]] = []
+            conversion_note = ""
+
+            if same_release:
+                action_level = "conditional"
+                action_label = "需医师改方换算"
+                t_mg = _parse_strength_mg(target_master.get("spec", ""))
+                c_mg = _parse_strength_mg(cand_master.get("spec", ""))
+                if t_mg and c_mg and c_mg > 0:
+                    ratio = t_mg / c_mg
+                    ratio_txt = _format_ratio(ratio)
+                    if ratio < 1.0:
+                        conversion_note = (
+                            f"原紧缺规格 {target_master['spec']}，调出规格 {cand_master['spec']} 高于原规格（约 {ratio_txt} 片 = 原 1 片），"
+                            "涉及掰片给药风险，须核对说明书是否允许分剂量并由医师重开处方。"
+                        )
+                    else:
+                        conversion_note = (
+                            f"原紧缺规格 {target_master['spec']}（{target_master['pkg_spec']}），调出规格 {cand_master['spec']}（{cand_master['pkg_spec']}），"
+                            f"按单次含量折算 {ratio_txt} 片/粒 = 原 1 片/粒；须经医师重开处方并交代患者核对每次服药数量，切勿按盒等量替用。"
+                        )
+                else:
+                    conversion_note = (
+                        f"原紧缺规格 {target_master['spec']}，调出规格 {cand_master['spec']}（包装转换比 {cand_master['convrat']} vs {target_master['convrat']}），"
+                        "须经医师重开处方并核对单次剂量，切勿按盒等量替用。"
+                    )
+                cautions.append(conversion_note)
+                clinician_checks.append({"category": "规格换算", "level": "warning", "text": conversion_note})
+                if donor["near_expiry"]:
+                    exp_txt = f"调出批次 {donor['batch_no']} 剩余效期 {donor['expiry_days_left']} 天（临期），可兼顾近效期去化并核实消化能力"
+                    cautions.append(exp_txt)
+                    clinician_checks.append({"category": "效期周转", "level": "warning", "text": exp_txt})
+            else:
+                action_level = "blocked"
+                action_label = "红线拦截 · 不可直接互换"
+                block_txt = (
+                    f"目标为「{target_master.get('release_type')}（{target_master.get('dose_form')}）」，"
+                    f"余量品规为「{cand_master.get('release_type')}（{cand_master.get('dose_form')}）」，"
+                    "释药机制或剂型不同，禁止直接 1:1 调剂互换；仅限医师重新评估给药方案后另开处方。"
+                )
+                cautions.append(block_txt)
+                clinician_checks.append({"category": "剂型/释药红线", "level": "danger", "text": block_txt})
+
+            if cand_mono.get("dosage"):
+                clinician_checks.append(
+                    {"category": "说明书用法", "level": "info", "text": _trim_excerpt(cand_mono["dosage"], 88)}
+                )
+            for ddi in ddi_alerts[:2]:
+                other = ddi["drug_b_common"] if ddi["drug_a_common"] == cand_master["common_name"] else ddi["drug_a_common"]
+                clinician_checks.append(
                     {
-                        "drug": "盐酸二甲双胍片（0.25g×48片）",
-                        "donor_org": r["dept_name"],
-                        "inventory_num": int(r["inventory_num"]),
-                        "expiry_days_left": int(r["remaining_days_raw"]),
-                        "warning": "与隽水镇/容美镇紧缺的 0.5g×30片 属同通用名不同规格，调剂或院内备选须经医师调整处方并交代患者每次片数翻倍（2片=0.5g），切勿直接按盒等量替用。",
+                        "category": "DDI 联用红线",
+                        "level": "danger" if ddi["risk_level"] in ("禁用", "重度") else "warning",
+                        "text": f"与「{other}」存在「{ddi['risk_level']}」相互作用：{_trim_excerpt(ddi['detail'], 68)}",
                     }
                 )
+
+            counseling_pack = _build_counseling_pack(
+                mode="L2_conditional" if same_release else "L2_blocked",
+                target_master=target_master,
+                candidate_master=cand_master,
+                candidate_mono=cand_mono,
+                ddi_alerts=ddi_alerts,
+                clinician_checks=clinician_checks,
+                conversion_note=conversion_note,
+                age_groups=age_groups,
+                donor_org=donor["dept_name"],
+                receiver_org=row["dept_name"],
+            )
+
+            spec_alternatives.append(
+                {
+                    "alt_id": f"L2-{row['std_org_id']}-{target_id}-{cand_id}",
+                    "tier": "L2",
+                    "action_level": action_level,
+                    "action_label": action_label,
+                    "same_alliance": donor["ygt_id"] == row["ygt_id"],
+                    "channel_label": "医共体内异规格" if donor["ygt_id"] == row["ygt_id"] else "跨医共体异规格",
+                    "receiver_org_id": row["std_org_id"],
+                    "receiver_org": row["dept_name"],
+                    "receiver_stock": row["inventory_num"],
+                    "receiver_risk": row["risk_label"],
+                    "receiver_shortage_count": open_info["count"],
+                    "receiver_age_groups": age_groups,
+                    "target_drug_id": target_id,
+                    "target_common_name": target_master["common_name"],
+                    "target_spec": target_master["spec"],
+                    "target_pkg_spec": target_master["pkg_spec"],
+                    "target_release_type": target_master["release_type"],
+                    "target_image_url": target_master.get("image_url", ""),
+                    "candidate_drug_id": cand_id,
+                    "candidate_common_name": cand_master["common_name"],
+                    "candidate_spec": cand_master["spec"],
+                    "candidate_pkg_spec": cand_master["pkg_spec"],
+                    "candidate_pkg_unit": cand_master["pkg_unit"],
+                    "candidate_release_type": cand_master["release_type"],
+                    "candidate_image_url": cand_master.get("image_url", ""),
+                    "donor_org_id": donor["std_org_id"],
+                    "donor_org": donor["dept_name"],
+                    "donor_stock": donor["inventory_num"],
+                    "donor_surplus": donor_surplus,
+                    "donor_batch_no": donor["batch_no"],
+                    "donor_expire_date": donor["expire_date"],
+                    "donor_expiry_days": donor["expiry_days_left"],
+                    "donor_near_expiry": donor["near_expiry"],
+                    "conversion_note": conversion_note,
+                    "cautions": cautions,
+                    "ddi_alerts": ddi_alerts,
+                    "counseling_pack": counseling_pack,
+                }
+            )
+
+    spec_alternatives.sort(
+        key=lambda a: (
+            0 if a["action_level"] == "conditional" else 1,
+            0 if a["donor_near_expiry"] else 1,
+            0 if a["same_alliance"] else 1,
+            -a["donor_surplus"],
+        )
+    )
+
+    # 兼容既有 redhead_docx 与 MCP 结构：由通用 L2 近效期换算结果动态产出 spec_conversion_alerts
+    spec_alerts: list[dict[str, Any]] = []
+    seen_alert_keys: set[tuple[str, str]] = set()
+    for alt in spec_alternatives:
+        if alt["action_level"] != "conditional" or not alt["donor_near_expiry"]:
+            continue
+        akey = (alt["donor_org_id"], alt["candidate_drug_id"])
+        if akey in seen_alert_keys:
+            continue
+        seen_alert_keys.add(akey)
+        spec_alerts.append(
+            {
+                "drug": f"{alt['candidate_common_name']}（{alt['candidate_pkg_spec']}）",
+                "donor_org": alt["donor_org"],
+                "inventory_num": int(alt["donor_stock"]),
+                "expiry_days_left": int(alt["donor_expiry_days"]),
+                "warning": alt["conversion_note"],
+            }
+        )
+
+    # L3：全网短缺或 L1 未覆盖缺口的同治疗领域临床备选协调（带抗菌谱 / DDI / 院内制剂红线）
+    uncovered_by_drug: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for row in all_fc:
+        if row["std_org_id"] not in scope_org_ids:
+            continue
+        if row["risk_level"] != "high" or row["recommended_restock_qty"] <= 0:
+            continue
+        covered = l1_covered.get((row["std_org_id"], row["std_drug_id"]), 0)
+        gap = max(0, row["recommended_restock_qty"] - covered)
+        if gap > 0:
+            uncovered_by_drug[row["std_drug_id"]].append({**row, "uncovered_gap": gap, "l1_covered": covered})
+
+    therapeutic_backups: list[dict[str, Any]] = []
+    for target_id, needy_rows in uncovered_by_drug.items():
+        target_master = masters_by_id.get(target_id, {})
+        group_id = target_master.get("substitution_group", "")
+        if not group_id:
+            continue
+        target_stem = _generic_stem(target_master["common_name"])
+        peer_ids = [
+            d_id
+            for d_id in by_group.get(group_id, [])
+            if d_id != target_id and _generic_stem(masters_by_id[d_id]["common_name"]) != target_stem
+        ]
+        if not peer_ids:
+            continue
+
+        all_age_groups = sorted(
+            {
+                ag
+                for r in needy_rows
+                for ag in open_shortages_map.get((r["std_org_id"], target_id), {}).get("age_groups", set())
+            }
+        )
+
+        for cand_id in peer_ids:
+            cand_master = masters_by_id[cand_id]
+            cand_mono = monos_by_id.get(cand_id, {})
+            cand_rows = by_drug.get(cand_id, [])
+            cand_stock_by_org = {r["std_org_id"]: r["inventory_num"] for r in cand_rows}
+            safe_donors = sorted(
+                [r for r in cand_rows if r["risk_level"] == "safe" and (r["inventory_num"] - r["threshold_num"]) >= 15],
+                key=lambda r: -(r["inventory_num"] - r["threshold_num"]),
+            )
+            affected_hospitals = [
+                {
+                    "org_id": r["std_org_id"],
+                    "dept_name": r["dept_name"],
+                    "stock": r["inventory_num"],
+                    "cover_days": r["estimated_cover_days"],
+                    "uncovered_gap": r["uncovered_gap"],
+                    "in_hospital_backup_stock": int(cand_stock_by_org.get(r["std_org_id"], 0)),
+                }
+                for r in needy_rows
+            ]
+            in_hosp_ready = sum(1 for h in affected_hospitals if h["in_hospital_backup_stock"] > 0)
+            if in_hosp_ready == 0 and not safe_donors:
+                continue
+
+            ddi_alerts = ddi_by_common.get(cand_master["common_name"], [])
+            cautions: list[str] = []
+            clinician_checks: list[dict[str, str]] = []
+            has_hard_redline = False
+
+            if cand_id == "YP-1005" and target_id == "YP-1004":
+                has_hard_redline = True
+                txt = "头孢克肟对肺炎支原体无效，支原体肺炎严禁替代阿奇霉素；仅限细菌感染场景由医师评估选用。"
+                cautions.append(f"【抗菌谱红线】{txt}")
+                clinician_checks.append({"category": "抗菌谱红线", "level": "danger", "text": txt})
+            if cand_master.get("drug_type") == "3":
+                has_hard_redline = True
+                txt = "属医疗机构院内制剂，跨院医共体调剂前须核查省级药监部门调剂批件并限定适应人群。"
+                cautions.append(f"【院内制剂合规】{txt}")
+                clinician_checks.append({"category": "药监批件", "level": "danger", "text": txt})
+            if cand_master.get("pediatric_tag") != target_master.get("pediatric_tag"):
+                txt = f"目标儿童用药标签为「{target_master['pediatric_tag']}」，备选为「{cand_master['pediatric_tag']}」，须核对适用年龄。"
+                cautions.append(f"【人群差异】{txt}")
+                clinician_checks.append({"category": "人群限制", "level": "warning", "text": txt})
+            if cand_master.get("storage_mode") == "cold_chain":
+                txt = "需 2-8℃ 全程冷链储存与运输，严禁冷冻。"
+                cautions.append(f"【冷链要求】{txt}")
+                clinician_checks.append({"category": "冷链温控", "level": "danger", "text": txt})
+
+            for ddi in ddi_alerts[:2]:
+                other = ddi["drug_b_common"] if ddi["drug_a_common"] == cand_master["common_name"] else ddi["drug_a_common"]
+                if ddi["risk_level"] in ("禁用", "重度"):
+                    has_hard_redline = True
+                txt = f"与「{other}」存在「{ddi['risk_level']}」相互作用：{_trim_excerpt(ddi['detail'], 74)}"
+                cautions.append(f"【DDI {ddi['risk_level']}】{txt}")
+                clinician_checks.append(
+                    {
+                        "category": f"DDI {ddi['risk_level']}",
+                        "level": "danger" if ddi["risk_level"] in ("禁用", "重度") else "warning",
+                        "text": txt,
+                    }
+                )
+
+            if not clinician_checks and cand_mono.get("indication"):
+                clinician_checks.append(
+                    {"category": "适应症核对", "level": "info", "text": _trim_excerpt(cand_mono["indication"], 88)}
+                )
+
+            if cand_id == "YP-1005" and target_id == "YP-1004":
+                action_level = "redline_caution"
+                action_label = "抗菌谱红线 · 限细菌感染评估"
+            elif cand_master.get("drug_type") == "3":
+                action_level = "redline_caution"
+                action_label = "院内制剂 · 需药监调剂批件"
+            elif any(d["risk_level"] == "禁用" for d in ddi_alerts):
+                action_level = "clinical_backup"
+                action_label = "临床备选 · 严防重复用药 DDI"
+            elif has_hard_redline or cand_master.get("pediatric_tag") != target_master.get("pediatric_tag"):
+                action_level = "redline_caution"
+                action_label = "临床备选 · 核对人群与红线"
+            else:
+                action_level = "clinical_backup"
+                action_label = "同治疗领域临床备选"
+
+            best_donor = safe_donors[0] if safe_donors else None
+            counseling_pack = _build_counseling_pack(
+                mode="L3_backup",
+                target_master=target_master,
+                candidate_master=cand_master,
+                candidate_mono=cand_mono,
+                ddi_alerts=ddi_alerts,
+                clinician_checks=clinician_checks,
+                age_groups=all_age_groups,
+                donor_org=best_donor["dept_name"] if best_donor else "院内现有库存",
+                receiver_org="、".join(h["dept_name"] for h in affected_hospitals[:2])
+                + (f" 等 {len(affected_hospitals)} 院" if len(affected_hospitals) > 2 else ""),
+            )
+
+            therapeutic_backups.append(
+                {
+                    "backup_id": f"L3-{target_id}-{cand_id}",
+                    "tier": "L3",
+                    "action_level": action_level,
+                    "action_label": action_label,
+                    "no_same_spec_supply": all(r["l1_covered"] == 0 for r in needy_rows),
+                    "target_drug_id": target_id,
+                    "target_common_name": target_master["common_name"],
+                    "target_spec": target_master["spec"],
+                    "target_pkg_unit": target_master["pkg_unit"],
+                    "target_image_url": target_master.get("image_url", ""),
+                    "candidate_drug_id": cand_id,
+                    "candidate_common_name": cand_master["common_name"],
+                    "candidate_trade_name": cand_master.get("trade_name", ""),
+                    "candidate_spec": cand_master["spec"],
+                    "candidate_pkg_spec": cand_master["pkg_spec"],
+                    "candidate_pkg_unit": cand_master["pkg_unit"],
+                    "candidate_drug_type": cand_master["drug_type"],
+                    "candidate_image_url": cand_master.get("image_url", ""),
+                    "affected_hospitals": affected_hospitals,
+                    "total_uncovered_gap": sum(h["uncovered_gap"] for h in affected_hospitals),
+                    "in_hospital_ready_count": in_hosp_ready,
+                    "best_donor_org": best_donor["dept_name"] if best_donor else "",
+                    "best_donor_surplus": int(best_donor["inventory_num"] - best_donor["threshold_num"]) if best_donor else 0,
+                    "cautions": cautions,
+                    "ddi_alerts": ddi_alerts,
+                    "counseling_pack": counseling_pack,
+                }
+            )
+
+    therapeutic_backups.sort(
+        key=lambda b: (
+            0 if b["no_same_spec_supply"] else 1,
+            0 if b["action_level"] == "clinical_backup" else 1,
+            -b["total_uncovered_gap"],
+        )
+    )
 
     with get_conn() as conn:
         org_ids = [o["std_org_id"] for o in orgs]
@@ -651,12 +1312,36 @@ def get_surplus_matching(scope: str, as_of: str = SNAPSHOT_DATE) -> dict[str, An
             )
         ]
 
-    matches.sort(key=lambda m: (0 if m["receiver_risk"] == "断货高危" else 1, 0 if m["same_alliance"] else 1, -m["suggested_transfer_qty"]))
+    matches.sort(
+        key=lambda m: (
+            0 if m["receiver_risk"] == "断货高危" else 1,
+            0 if m["is_priority"] else 1,
+            0 if m["same_alliance"] else 1,
+            -m["suggested_transfer_qty"],
+        )
+    )
+
+    summary = {
+        "total_matches": len(matches),
+        "priority_count": sum(1 for m in matches if m["is_priority"]),
+        "cross_alliance_count": sum(1 for m in matches if not m["same_alliance"]),
+        "same_alliance_count": sum(1 for m in matches if m["same_alliance"]),
+        "cold_chain_count": sum(1 for m in matches if m["storage_mode"] == "cold_chain"),
+        "near_expiry_count": sum(1 for m in matches if m["donor_near_expiry"]),
+        "spec_alt_count": len(spec_alternatives),
+        "therapeutic_backup_count": len(therapeutic_backups),
+        "active_dispatch_count": len(active_dispatches),
+        "snapshot_available": all_fc_resp["summary"]["snapshot_available"],
+    }
+
     return {
         "scope": scope,
         "scope_name": scope_name,
         "as_of": as_of,
+        "summary": summary,
         "matches": matches,
+        "spec_alternatives": spec_alternatives,
+        "therapeutic_backups": therapeutic_backups,
         "spec_conversion_alerts": spec_alerts,
         "active_dispatches": active_dispatches,
     }
@@ -914,6 +1599,207 @@ def update_patient_shortage(
     return next(r for r in rows if r["id"] == req_id)
 
 
+def list_surplus_reports(
+    scope: str,
+    month: str = "",
+    document_type: str = "",
+    state: str = "",
+) -> list[dict[str, Any]]:
+    """查询云药房 2.4 医疗机构余缺药品登记台账（积压=1 / 短缺=2，与患者缺药登记独立建账）。"""
+    _, orgs = resolve_scope_orgs(scope)
+    org_ids = [o["std_org_id"] for o in orgs]
+    marks = ",".join("?" for _ in org_ids)
+    if document_type and document_type not in SURPLUS_DOC_TYPES:
+        raise ValueError("单据类型仅支持 1（积压）或 2（短缺）。")
+    if state and state not in SURPLUS_STATES:
+        raise ValueError("余缺单据状态无效。")
+
+    as_of = month_bounds(month)[1] if month else SNAPSHOT_DATE
+    sql = f"""
+        SELECT s.*,
+               o.dept_name, o.ygt_name, o.hosp_level,
+               d.common_name, d.trade_name, d.spec, d.pkg_spec, d.pkg_unit, d.dose_form,
+               d.category_l1, d.storage_mode, d.amend_date, d.image_url,
+               COALESCE(i.inventory_num, 0) AS current_stock,
+               COALESCE(dp.dispatch_count, 0) AS dispatch_count
+        FROM ygt_surplus_detail s
+        JOIN orgs o ON o.std_org_id = s.std_org_id
+        JOIN drug_master d ON d.std_drug_id = s.std_drug_id
+        LEFT JOIN (
+            SELECT std_org_id, std_drug_id,
+                   CASE WHEN MAX(snapshot_rows)=1 AND MAX(days_to_expiry)>0 THEN MAX(inventory_num) END AS inventory_num
+            FROM {inventory_snapshot_sql(as_of)}
+            GROUP BY std_org_id, std_drug_id
+        ) i ON i.std_org_id = s.std_org_id AND i.std_drug_id = s.std_drug_id
+        LEFT JOIN (
+            SELECT apply_id, COUNT(*) AS dispatch_count
+            FROM ygt_dispatch_apply
+            GROUP BY apply_id
+        ) dp ON dp.apply_id = s.id
+        WHERE s.std_org_id IN ({marks})
+    """
+    params: list[Any] = [*org_ids]
+    if month:
+        start_d, cutoff = month_bounds(month)
+        sql += " AND substr(s.r_add_time, 1, 10) BETWEEN ? AND ?"
+        params.extend([start_d, cutoff])
+    if document_type:
+        sql += " AND s.document_type = ?"
+        params.append(document_type)
+    if state:
+        sql += " AND s.state = ?"
+        params.append(state)
+    sql += " ORDER BY s.r_add_time DESC, s.id DESC"
+    with get_conn() as conn:
+        rows = [dict(r) for r in conn.execute(sql, params)]
+    for row in rows:
+        row["document_type_label"] = SURPLUS_DOC_TYPES.get(row["document_type"], row["document_type"])
+        row["state_label"] = SURPLUS_STATES.get(row["state"], row["state"])
+        row["storage_label"] = STORAGE_LABELS.get(row["storage_mode"], row["storage_mode"])
+    return rows
+
+
+def create_surplus_report(
+    *,
+    std_org_id: str,
+    std_drug_id: str,
+    document_type: str,
+    report_quantity: int,
+    batch_no: str = "",
+    expire_date: str = "",
+    contact_person: str = "",
+    contact_phone: str = "",
+    state: str = "2",
+) -> dict[str, Any]:
+    """医院内部新增云药房 2.4 余缺药品登记（支持短缺=2 与积压余量=1）。"""
+    if document_type not in SURPLUS_DOC_TYPES:
+        raise ValueError("单据类型仅支持 1（积压）或 2（短缺）。")
+    if state not in ("0", "1", "2"):
+        raise ValueError("新建单据状态仅支持待提交、已提交或已上报。")
+    qty = int(report_quantity)
+    if qty < 1 or qty > 10000:
+        raise ValueError("上报数量须为 1 至 10000 之间的整数。")
+
+    with get_conn() as conn:
+        org = conn.execute("SELECT * FROM orgs WHERE std_org_id=?", (std_org_id,)).fetchone()
+        if not org:
+            raise ValueError("请选择有效的医疗机构。")
+        drug = conn.execute("SELECT * FROM drug_master WHERE std_drug_id=?", (std_drug_id,)).fetchone()
+        if not drug:
+            raise ValueError("所选药品不存在。")
+
+        inv = conn.execute(
+            """
+            SELECT batch_no, expire_date, inventory_num
+            FROM his_hos_drug_inventory
+            WHERE std_org_id=? AND std_drug_id=?
+            ORDER BY inventory_date DESC, expire_date ASC
+            LIMIT 1
+            """,
+            (std_org_id, std_drug_id),
+        ).fetchone()
+
+        clean_batch = batch_no.strip() or (inv["batch_no"] if inv and inv["batch_no"] else ("待补录" if document_type == "2" else ""))
+        if document_type == "1" and not clean_batch:
+            raise ValueError("积压余量登记须填写药品批号。")
+
+        clean_expire = expire_date.strip() or (inv["expire_date"] if inv and inv["expire_date"] else "")
+        if clean_expire:
+            try:
+                clean_expire = date.fromisoformat(clean_expire).isoformat()
+            except ValueError as exc:
+                raise ValueError("有效期格式须为 YYYY-MM-DD。") from exc
+        if document_type == "1":
+            if not clean_expire:
+                raise ValueError("积压余量登记须填写有效期至（YYYY-MM-DD）。")
+            if clean_expire < SNAPSHOT_DATE:
+                raise ValueError("已过期批次不可登记为可调积压余量。")
+
+        clean_contact = contact_person.strip() or (org["leader"] or "药剂科值班药师")
+        clean_phone = contact_phone.strip() or (org["phone"] or "")
+        surplus_id = f"SUR-LIVE-{uuid4().hex[:10].upper()}"
+        apply_no = f"YQ20261128{uuid4().hex[:4].upper()}"
+        r_add_time = f"{SNAPSHOT_DATE} {datetime.now().strftime('%H:%M:%S')}"
+
+        conn.execute(
+            """
+            INSERT INTO ygt_surplus_detail(
+                id, apply_no, std_org_id, yljg_id, yljg_name, std_drug_id, gw_drug_dir_id,
+                document_type, state, batch_no, expire_date, report_quantity,
+                dbz_quantity, ydb_quantity, kdb_quantity, contact_person, contact_phone, r_add_time
+            ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+            """,
+            (
+                surplus_id,
+                apply_no,
+                std_org_id,
+                org["dept_id"],
+                org["dept_name"],
+                std_drug_id,
+                drug["gw_drug_dir_id"],
+                document_type,
+                state,
+                clean_batch,
+                clean_expire,
+                qty,
+                0,
+                0,
+                qty,
+                clean_contact,
+                clean_phone,
+                r_add_time,
+            ),
+        )
+    rows = list_surplus_reports(std_org_id)
+    return next(r for r in rows if r["id"] == surplus_id)
+
+
+def update_surplus_report_state(
+    surplus_id: str,
+    *,
+    scope: str,
+    state: str,
+) -> dict[str, Any]:
+    """更新机构余缺登记单状态（如待提交上报、撤单、办结），按机构权限范围校验。"""
+    if state not in SURPLUS_STATES:
+        raise ValueError("余缺单据状态无效。")
+    _, orgs = resolve_scope_orgs(scope)
+    allowed = {o["std_org_id"] for o in orgs}
+    with get_conn() as conn:
+        cur = conn.execute("SELECT * FROM ygt_surplus_detail WHERE id=?", (surplus_id,)).fetchone()
+        if not cur or cur["std_org_id"] not in allowed:
+            raise LookupError("无权操作或未找到该余缺登记单。")
+        if cur["state"] == "4" and state == "3":
+            raise ValueError("单据已进入调拨中，不可直接撤单。")
+        report_qty = int(cur["report_quantity"])
+        dbz_qty = int(cur["dbz_quantity"])
+        ydb_qty = int(cur["ydb_quantity"])
+        if state == "3":
+            kdb_qty = 0
+        elif state == "5":
+            dbz_qty = 0
+            ydb_qty = report_qty
+            kdb_qty = 0
+        else:
+            if cur["state"] == "5":
+                completed_in = conn.execute(
+                    "SELECT COALESCE(SUM(in_quantity), 0) FROM ygt_dispatch_apply WHERE apply_id=? AND response_state='2'",
+                    (surplus_id,),
+                ).fetchone()[0]
+                ydb_qty = int(completed_in or 0)
+            kdb_qty = max(0, report_qty - dbz_qty - ydb_qty)
+        conn.execute(
+            """
+            UPDATE ygt_surplus_detail
+            SET state=?, dbz_quantity=?, ydb_quantity=?, kdb_quantity=?
+            WHERE id=?
+            """,
+            (state, dbz_qty, ydb_qty, kdb_qty, surplus_id),
+        )
+    rows = list_surplus_reports(scope)
+    return next(r for r in rows if r["id"] == surplus_id)
+
+
 def build_monthly_facts(scope: str, month: str = DEFAULT_MONTH) -> dict[str, Any]:
     """构建完整可对账的月度事实快照（Web预览、药事智能体 DSH、图表、红头 Word 共用同一份数字）。"""
     scope_name, orgs = resolve_scope_orgs(scope)
@@ -1082,7 +1968,11 @@ def build_monthly_facts(scope: str, month: str = DEFAULT_MONTH) -> dict[str, Any
         "inventory_summary": forecast["summary"],
         "matching_summary": {
             "match_count": len(matching["matches"]),
+            "priority_count": matching["summary"]["priority_count"],
+            "cross_alliance_count": matching["summary"]["cross_alliance_count"],
             "cold_chain_match_count": sum(1 for m in matching["matches"] if m["storage_mode"] == "cold_chain"),
+            "spec_alt_count": len(matching["spec_alternatives"]),
+            "therapeutic_backup_count": len(matching["therapeutic_backups"]),
             "active_dispatch_count": len(matching["active_dispatches"]),
         },
         "high_risk_restock": [
@@ -1106,7 +1996,10 @@ def build_monthly_facts(scope: str, month: str = DEFAULT_MONTH) -> dict[str, Any
             }
             for x in high_risk_restock
         ],
-        "matching_suggestions": matching["matches"][:6],
+        "matching_suggestions": [
+            {k: v for k, v in m.items() if k != "counseling_pack"}
+            for m in matching["matches"][:6]
+        ],
         "spec_conversion_alerts": matching["spec_conversion_alerts"],
         "prescription_demand": demand["prescription_demand"],
         "top_diagnoses": demand["top_diagnoses"][:6],

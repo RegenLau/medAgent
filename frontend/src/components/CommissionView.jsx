@@ -1,6 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
 import {
-  Alert,
   Button,
   Card,
   Col,
@@ -9,6 +8,7 @@ import {
   Image,
   Input,
   Row,
+  Segmented,
   Select,
   Space,
   Statistic,
@@ -23,7 +23,6 @@ import {
   MedicineBoxOutlined,
   ReadOutlined,
   SearchOutlined,
-  SwapOutlined,
   UndoOutlined,
 } from "@ant-design/icons";
 import { Bar, DualAxes } from "@ant-design/plots";
@@ -31,14 +30,23 @@ import { api } from "../api";
 import AdminLayout from "./AdminLayout";
 import AgentChatPane from "./AgentChatPane";
 import DrugCatalogPanel from "./DrugCatalogPanel";
+import TransferDispatchPanel from "./TransferDispatchPanel";
 
 const { Text } = Typography;
 
 const NAV_TITLES = {
   chat: "药事智能体",
   overview: "供需全景",
-  matching: "跨院余缺撮合调度",
   catalog: "37 字段说明书资料库",
+};
+
+const SURPLUS_STATE_META = {
+  "0": { label: "待提交", color: "default" },
+  "1": { label: "已提交", color: "processing" },
+  "2": { label: "已上报", color: "warning" },
+  "3": { label: "已撤单", color: "default" },
+  "4": { label: "调拨中", color: "processing" },
+  "5": { label: "已完成", color: "success" },
 };
 
 export default function CommissionView({
@@ -79,20 +87,33 @@ export default function CommissionView({
   const [overview, setOverview] = useState(null);
   const [matching, setMatching] = useState(null);
   const [shortages, setShortages] = useState([]);
+  const [surplusReports, setSurplusReports] = useState([]);
+  const [shortageSource, setShortageSource] = useState("patient");
   const [shortageOrgFilter, setShortageOrgFilter] = useState("all");
   const [shortageStatusFilter, setShortageStatusFilter] = useState("all");
   const [shortageVerifyFilter, setShortageVerifyFilter] = useState("all");
   const [shortageQuery, setShortageQuery] = useState("");
+  const [surplusOrgFilter, setSurplusOrgFilter] = useState("all");
+  const [surplusTypeFilter, setSurplusTypeFilter] = useState("all");
+  const [surplusStateFilter, setSurplusStateFilter] = useState("all");
+  const [surplusQuery, setSurplusQuery] = useState("");
+  const [transferInit, setTransferInit] = useState({ view: "priority", subFilter: "all", key: 0 });
   const { token } = theme.useToken();
 
   useEffect(() => {
     let active = true;
-    Promise.all([api.overview(scope, month), api.matching(scope, month), api.shortages(scope, month)])
-      .then(([ov, mt, sh]) => {
+    Promise.all([
+      api.overview(scope, month),
+      api.matching(scope, month),
+      api.shortages(scope, month),
+      api.surplus(scope, month),
+    ])
+      .then(([ov, mt, sh, sp]) => {
         if (!active) return;
         setOverview(ov);
         setMatching(mt);
         setShortages(sh?.items || []);
+        setSurplusReports(sp?.items || []);
       })
       .catch((e) => active && onToast?.(e.message, "error"));
     return () => { active = false; };
@@ -108,15 +129,30 @@ export default function CommissionView({
     if (shortageOrgFilter !== "all" && !scopedOrgs.some((o) => o.std_org_id === shortageOrgFilter)) {
       setShortageOrgFilter("all");
     }
-  }, [scopedOrgs, shortageOrgFilter]);
+    if (surplusOrgFilter !== "all" && !scopedOrgs.some((o) => o.std_org_id === surplusOrgFilter)) {
+      setSurplusOrgFilter("all");
+    }
+  }, [scopedOrgs, shortageOrgFilter, surplusOrgFilter]);
 
   const openShortageDetails = (targetOrgId = "all", targetStatus = "all") => {
+    setShortageSource("patient");
     setShortageOrgFilter(targetOrgId);
     setShortageStatusFilter(targetStatus);
     setShortageVerifyFilter("all");
     setShortageQuery("");
     setActiveNav("overview");
     setOverviewTab("shortages");
+  };
+
+  const openTransferTab = (view = "priority", subFilter = "all") => {
+    setTransferInit((prev) => ({ view, subFilter, key: prev.key + 1 }));
+    setActiveNav("overview");
+    setOverviewTab("transfer");
+  };
+
+  const handleAskAgentFromTransfer = (prompt, skillIds = ["restock-dispatch", "shortage-substitution"]) => {
+    setActiveNav("chat");
+    onSubmitChat?.(prompt, skillIds, { startNewThread: true });
   };
 
   // 组装「省—医共体—单院」范围选项（复用后端原生支持的 scope 体系）
@@ -346,12 +382,6 @@ export default function CommissionView({
 
   const navItems = [
     { key: "overview", label: "供需全景", icon: <DashboardOutlined /> },
-    {
-      key: "matching",
-      label: "跨院余缺撮合",
-      icon: <SwapOutlined />,
-      badge: matching?.matches?.length ?? 0,
-    },
     { key: "catalog", label: "说明书资料库", icon: <ReadOutlined /> },
   ];
 
@@ -613,55 +643,6 @@ export default function CommissionView({
     },
   ];
 
-  const dispatchColumns = [
-    {
-      title: "调剂品规",
-      key: "drug",
-      render: (_, r) => (
-        <Space size={6}>
-          <Text strong>{r.common_name}</Text>
-          <Text type="secondary" style={{ fontSize: 12 }}>
-            {r.spec}
-          </Text>
-        </Space>
-      ),
-    },
-    { title: "调出机构", dataIndex: "donor_name", key: "donor_name" },
-    { title: "接收机构", dataIndex: "receiver_name", key: "receiver_name" },
-    {
-      title: "调拨数量",
-      key: "qty",
-      align: "right",
-      render: (_, r) => (
-        <span className="tabular-nums" style={{ fontWeight: 600 }}>
-          {r.transfer_quantity} {r.pkg_unit}
-        </span>
-      ),
-    },
-    {
-      title: "当前进度",
-      key: "state",
-      render: (_, r) => {
-        const inTransit = r.state === "2" && (r.response_state === "0" || r.response_state === "1");
-        return (
-          <Tag variant="filled" color={inTransit ? "processing" : "default"}>
-            {inTransit ? "已核准在途" : r.response_state === "2" ? "已入库办结" : "待调出院响应"}
-          </Tag>
-        );
-      },
-    },
-    {
-      title: "申请时间",
-      dataIndex: "submit_time",
-      key: "submit_time",
-      render: (v) => (
-        <Text type="secondary" className="tabular-nums" style={{ fontSize: 12 }}>
-          {String(v || "").slice(0, 16)}
-        </Text>
-      ),
-    },
-  ];
-
   const isChatView = activeNav === "chat";
   const isNewChatActive = isChatView && (!activeThread || activeThread.turns.length === 0);
   const showMonthFilter = activeNav === "overview";
@@ -688,6 +669,206 @@ export default function CommissionView({
     ];
   }, [shortages, kpi]);
 
+  const surplusTypePillOptions = useMemo(() => {
+    let shortage = 0;
+    let overstock = 0;
+    for (const r of surplusReports) {
+      if (r.document_type === "2") shortage += 1;
+      else if (r.document_type === "1") overstock += 1;
+    }
+    return [
+      { value: "all", label: `全部 (${surplusReports.length})` },
+      { value: "2", label: `短缺报缺 (${shortage})` },
+      { value: "1", label: `积压余量 (${overstock})` },
+    ];
+  }, [surplusReports]);
+
+  const filteredSurplusReports = useMemo(() => {
+    const q = surplusQuery.trim().toLowerCase();
+    return surplusReports.filter((r) => {
+      if (surplusOrgFilter !== "all" && r.std_org_id !== surplusOrgFilter) return false;
+      if (surplusTypeFilter !== "all" && r.document_type !== surplusTypeFilter) return false;
+      if (surplusStateFilter !== "all" && r.state !== surplusStateFilter) return false;
+      if (q) {
+        const hay = `${r.apply_no || ""} ${r.common_name || ""} ${r.trade_name || ""} ${r.dept_name || ""} ${r.batch_no || ""}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [surplusReports, surplusOrgFilter, surplusTypeFilter, surplusStateFilter, surplusQuery]);
+
+  const hasSurplusFilters =
+    surplusOrgFilter !== "all" ||
+    surplusTypeFilter !== "all" ||
+    surplusStateFilter !== "all" ||
+    Boolean(surplusQuery.trim());
+
+  const surplusColumns = [
+    {
+      title: "单号 / 时间",
+      key: "apply",
+      width: 136,
+      render: (_, r) => (
+        <div>
+          <Text strong className="tabular-nums" style={{ fontSize: 12, whiteSpace: "nowrap" }}>
+            {r.apply_no}
+          </Text>
+          <div className="tabular-nums" style={{ fontSize: 11, color: token.colorTextTertiary, whiteSpace: "nowrap" }}>
+            {String(r.r_add_time || "").slice(0, 16)}
+          </div>
+        </div>
+      ),
+    },
+    {
+      title: "医疗机构",
+      key: "org",
+      width: 158,
+      render: (_, r) => (
+        <div>
+          <Text strong style={{ fontSize: 12.5 }}>
+            {r.dept_name}
+          </Text>
+          <div style={{ marginTop: 2 }}>
+            <Tag variant="filled" style={{ marginInlineEnd: 0, fontSize: 11, lineHeight: "18px" }}>
+              {r.hosp_level}
+            </Tag>
+          </div>
+        </div>
+      ),
+    },
+    {
+      title: "类型",
+      dataIndex: "document_type",
+      key: "document_type",
+      width: 82,
+      render: (v) => (
+        <Tag color={v === "2" ? "error" : "processing"} variant="filled" style={{ marginInlineEnd: 0 }}>
+          {v === "2" ? "短缺报缺" : "积压余量"}
+        </Tag>
+      ),
+    },
+    {
+      title: "药品图片",
+      dataIndex: "image_url",
+      key: "image_url",
+      width: 80,
+      align: "center",
+      render: (url, r) =>
+        url ? (
+          <Image
+            src={url}
+            alt={r.common_name}
+            width={40}
+            height={40}
+            style={{
+              objectFit: "contain",
+              borderRadius: 6,
+              background: "#fff",
+              border: `1px solid ${token.colorBorderSecondary}`,
+              padding: 2,
+              display: "block",
+            }}
+            preview={{ zIndex: 1090 }}
+          />
+        ) : (
+          <Flex
+            align="center"
+            justify="center"
+            title="暂无药盒图片"
+            style={{
+              width: 40,
+              height: 40,
+              margin: "0 auto",
+              borderRadius: 6,
+              background: token.colorFillAlter,
+              border: `1px dashed ${token.colorBorderSecondary}`,
+              color: token.colorTextQuaternary,
+              fontSize: 15,
+            }}
+          >
+            <MedicineBoxOutlined />
+          </Flex>
+        ),
+    },
+    {
+      title: "登记品规",
+      key: "drug",
+      width: 162,
+      render: (_, r) => (
+        <div>
+          <Space size={4} wrap>
+            <Button
+              type="link"
+              style={{ padding: 0, height: "auto", fontWeight: 600, fontSize: 13, whiteSpace: "normal", textAlign: "left" }}
+              onClick={() => onOpenMonograph(r.std_drug_id)}
+            >
+              {r.common_name}
+            </Button>
+            {r.storage_mode === "cold_chain" && (
+              <Tag color="error" style={{ marginInlineEnd: 0, fontSize: 11 }}>
+                冷链
+              </Tag>
+            )}
+          </Space>
+          <div style={{ fontSize: 11.5, color: token.colorTextTertiary }}>{r.spec}</div>
+        </div>
+      ),
+    },
+    {
+      title: "批号 / 效期",
+      key: "batch",
+      width: 104,
+      render: (_, r) => (
+        <div className="tabular-nums">
+          <div style={{ fontSize: 12 }}>{r.batch_no || "—"}</div>
+          <div style={{ fontSize: 11, color: token.colorTextTertiary }}>{r.expire_date || "—"}</div>
+        </div>
+      ),
+    },
+    {
+      title: "上报 / 调拨",
+      key: "qty",
+      width: 146,
+      render: (_, r) => (
+        <div className="tabular-nums">
+          <Text strong style={{ fontSize: 12.5 }}>
+            {r.report_quantity} {r.pkg_unit}
+          </Text>
+          <div style={{ fontSize: 11, color: token.colorTextTertiary, whiteSpace: "nowrap" }}>
+            可调{r.kdb_quantity} · 在途{r.dbz_quantity} · 已调{r.ydb_quantity}
+          </div>
+        </div>
+      ),
+    },
+    {
+      title: "联系人",
+      key: "contact",
+      width: 108,
+      render: (_, r) => (
+        <div>
+          <div style={{ fontSize: 12 }}>{r.contact_person || "—"}</div>
+          <div className="tabular-nums" style={{ fontSize: 11, color: token.colorTextTertiary, whiteSpace: "nowrap" }}>
+            {r.contact_phone || ""}
+          </div>
+        </div>
+      ),
+    },
+    {
+      title: "状态",
+      dataIndex: "state",
+      key: "state",
+      width: 74,
+      render: (v, r) => {
+        const meta = SURPLUS_STATE_META[v] || { label: r.state_label || v, color: "default" };
+        return (
+          <Tag color={meta.color} variant="filled" style={{ marginInlineEnd: 0 }}>
+            {meta.label}
+          </Tag>
+        );
+      },
+    },
+  ];
+
   const overviewTopbarTitle = (
     <div className="wb-header-tabs" role="tablist" aria-label="供需监测视图切换">
       <button
@@ -707,6 +888,15 @@ export default function CommissionView({
         onClick={() => setOverviewTab("shortages")}
       >
         缺药登记
+      </button>
+      <button
+        type="button"
+        role="tab"
+        aria-selected={overviewTab === "transfer"}
+        className={`wb-header-tab ${overviewTab === "transfer" ? "is-active" : ""}`}
+        onClick={() => setOverviewTab("transfer")}
+      >
+        跨院调剂
       </button>
     </div>
   );
@@ -753,6 +943,18 @@ export default function CommissionView({
             ? overviewTopbarTitle
             : `${currentScopeLabel} · ${NAV_TITLES[activeNav] || ""}`
       }
+      headerExtra={
+        boot?.actor?.is_simulated_account ? (
+          <Space size={6}>
+            <Tag color="orange" style={{ margin: 0 }}>
+              模拟账号 · {boot.actor.role_name}
+            </Tag>
+            <Button size="small" onClick={() => onSwitchOrganization?.("admin", "hubei")}>
+              返回运营后台
+            </Button>
+          </Space>
+        ) : null
+      }
     >
       {/* 视图 0：WorkBuddy 对话任务视图（空态居中 / 对话态 Bubble.List 在上 + Sender 吸底） */}
       {isChatView && (
@@ -760,6 +962,8 @@ export default function CommissionView({
           thread={activeThread}
           running={runningChat}
           skills={skills}
+          strictSkills={Boolean(boot?.enabled_skills)}
+          actor={boot?.actor}
           scope={scope}
           scopeOptions={chatScopeOptions}
           onChangeScope={onChangeScope}
@@ -803,7 +1007,7 @@ export default function CommissionView({
               <Card
                 className="dsh-kpi-card is-clickable"
                 size="small"
-                onClick={() => setActiveNav("matching")}
+                onClick={() => openTransferTab("alternatives", "all")}
               >
                 <Statistic
                   title="14 天断货高危品规"
@@ -813,7 +1017,7 @@ export default function CommissionView({
                 />
                 <Flex justify="space-between" style={{ marginTop: 8, fontSize: 12, color: token.colorTextTertiary }}>
                   <span>零库存 {inv?.snapshot_available ? inv.zero_stock_count : "—"} 条</span>
-                  <span>预警 {inv?.snapshot_available ? inv.medium_risk_count : "—"} 条</span>
+                  <span style={{ color: token.colorPrimary }}>异规格与备选 →</span>
                 </Flex>
               </Card>
             </Col>
@@ -822,7 +1026,7 @@ export default function CommissionView({
               <Card
                 className="dsh-kpi-card is-clickable"
                 size="small"
-                onClick={() => setActiveNav("matching")}
+                onClick={() => openTransferTab("priority", "cold_near")}
               >
                 <Statistic
                   title="近效期预警批次"
@@ -832,7 +1036,7 @@ export default function CommissionView({
                 />
                 <Flex justify="space-between" style={{ marginTop: 8, fontSize: 12, color: token.colorTextTertiary }}>
                   <span>冷链风险 {inv?.snapshot_available ? inv.cold_chain_alert_count : "—"} 条</span>
-                  <span style={{ color: token.colorPrimary }}>临期优先周转 →</span>
+                  <span style={{ color: token.colorPrimary }}>冷链/临期把关 →</span>
                 </Flex>
               </Card>
             </Col>
@@ -841,17 +1045,17 @@ export default function CommissionView({
               <Card
                 className="dsh-kpi-card is-clickable"
                 size="small"
-                onClick={() => setActiveNav("matching")}
+                onClick={() => openTransferTab("priority", "all")}
               >
                 <Statistic
-                  title="跨院可撮合调剂"
+                  title="跨院可调剂建议"
                   value={matching?.matches?.length ?? 0}
                   formatter={inv?.snapshot_available ? undefined : () => "缺数"}
                   suffix={inv?.snapshot_available ? "组" : undefined}
                 />
                 <Flex justify="space-between" style={{ marginTop: 8, fontSize: 12, color: token.colorTextTertiary }}>
                   <span>在途调拨 {matching?.active_dispatches?.length ?? 0} 单</span>
-                  <span style={{ color: token.colorPrimary }}>查看调剂建议 →</span>
+                  <span style={{ color: token.colorPrimary }}>进入跨院调剂 →</span>
                 </Flex>
               </Card>
             </Col>
@@ -924,206 +1128,219 @@ export default function CommissionView({
         </Space>
       )}
 
-      {/* 视图 1B：缺药登记明细（顶部 Tab「缺药登记」，省端/医共体只读督办台账） */}
+      {/* 视图 1B：缺药登记明细（顶部 Tab「缺药登记」，区分患者登记与医院余缺登记两本独立台账） */}
       {activeNav === "overview" && overviewTab === "shortages" && (
         <Space orientation="vertical" size={14} style={{ width: "100%" }}>
           <Flex align="center" justify="space-between" wrap="wrap" gap={10}>
-            <div className="wb-filter-pills" role="tablist" aria-label="办理进度筛选">
-              {statusPillOptions.map((opt) => (
-                <button
-                  key={opt.value}
-                  type="button"
-                  role="tab"
-                  aria-selected={shortageStatusFilter === opt.value}
-                  className={`wb-filter-pill tabular-nums ${shortageStatusFilter === opt.value ? "is-active" : ""}`}
-                  onClick={() => setShortageStatusFilter(opt.value)}
-                >
-                  {opt.label}
-                </button>
-              ))}
-            </div>
-
-            <Space size={8} wrap>
-              {scopedOrgs.length > 1 && (
-                <Select
-                  size="small"
-                  style={{ width: 210 }}
-                  value={shortageOrgFilter}
-                  onChange={setShortageOrgFilter}
-                  options={[
-                    { value: "all", label: "全部接入机构" },
-                    ...scopedOrgs.map((o) => ({ value: o.std_org_id, label: o.dept_name })),
-                  ]}
-                />
-              )}
-              <Select
-                size="small"
-                style={{ width: 132 }}
-                value={shortageVerifyFilter}
-                onChange={setShortageVerifyFilter}
-                options={[
-                  { value: "all", label: "全部核实原因" },
-                  { value: "待核实", label: "待核实" },
-                  { value: "临时断货", label: "临时断货" },
-                  { value: "院内未配备", label: "院内未配备" },
-                  { value: "规格不符", label: "规格不符" },
-                ]}
-              />
-              <Input
-                size="small"
-                allowClear
-                prefix={<SearchOutlined style={{ color: token.colorTextQuaternary }} />}
-                placeholder="搜药名或单号"
-                style={{ width: 168 }}
-                value={shortageQuery}
-                onChange={(e) => setShortageQuery(e.target.value)}
-              />
-              {hasShortageFilters && (
-                <Button
-                  size="small"
-                  icon={<UndoOutlined />}
-                  onClick={() => {
-                    setShortageOrgFilter("all");
-                    setShortageStatusFilter("all");
-                    setShortageVerifyFilter("all");
-                    setShortageQuery("");
-                  }}
-                >
-                  重置
-                </Button>
-              )}
-            </Space>
+            <Segmented
+              key={`src-${shortages.length}-${surplusReports.length}`}
+              value={shortageSource}
+              onChange={(v) => setShortageSource(String(v))}
+              options={[
+                { label: `患者登记 (${shortages.length})`, value: "patient" },
+                { label: `医院余缺登记 (${surplusReports.length})`, value: "hospital" },
+              ]}
+            />
+            {shortageSource === "hospital" && (
+              <Tag variant="filled" style={{ marginInlineEnd: 0 }}>
+                云药房 2.4 机构台账 · 与患者登记独立统计
+              </Tag>
+            )}
           </Flex>
 
-          <Card styles={{ body: { padding: 0 } }}>
-            {filteredShortages.length === 0 ? (
-              <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="当前筛选条件下暂无缺药登记记录" style={{ padding: "36px 0" }} />
-            ) : (
-              <Table
-                rowKey="id"
-                size="small"
-                columns={shortageColumns}
-                dataSource={filteredShortages}
-                pagination={{ pageSize: 10, hideOnSinglePage: true, showSizeChanger: false }}
-                scroll={{ x: 1100 }}
-              />
-            )}
-          </Card>
-        </Space>
-      )}
+          {shortageSource === "patient" ? (
+            <>
+              <Flex align="center" justify="space-between" wrap="wrap" gap={10}>
+                <div className="wb-filter-pills" role="tablist" aria-label="办理进度筛选">
+                  {statusPillOptions.map((opt) => (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      role="tab"
+                      aria-selected={shortageStatusFilter === opt.value}
+                      className={`wb-filter-pill tabular-nums ${shortageStatusFilter === opt.value ? "is-active" : ""}`}
+                      onClick={() => setShortageStatusFilter(opt.value)}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
 
-      {/* 视图 2：跨院余缺撮合调度（补齐在途调拨跟踪表与进入接收院处置动作） */}
-      {activeNav === "matching" && matching && (
-        <Space orientation="vertical" size={16} style={{ width: "100%" }}>
-          {matching.spec_conversion_alerts?.length > 0 && (
-            <Alert
-              type="warning"
-              showIcon
-              title="规格换算与剂型红线提示"
-              description={`${matching.spec_conversion_alerts[0].donor_org}现存临期 ${matching.spec_conversion_alerts[0].drug}（${matching.spec_conversion_alerts[0].inventory_num} 盒）。${matching.spec_conversion_alerts[0].warning}`}
-            />
-          )}
-
-          <Card
-            title="跨院余缺智能撮合建议（含 37 字段说明书核查）"
-            extra={<Tag variant="filled">可撮合 {matching.matches.length} 组</Tag>}
-          >
-            <Row gutter={[14, 14]}>
-              {matching.matches.map((m) => (
-                <Col xs={24} md={12} key={m.match_id}>
-                  <Card size="small" style={{ height: "100%" }}>
-                    <Flex align="flex-start" justify="space-between" gap={10}>
-                      <div style={{ minWidth: 0 }}>
-                        <Button
-                          type="link"
-                          style={{ padding: 0, height: "auto", fontSize: 14.5, fontWeight: 600 }}
-                          onClick={() => onOpenMonograph(m.std_drug_id)}
-                        >
-                          {m.common_name}（{m.spec}）
-                        </Button>
-                        <div style={{ marginTop: 6 }}>
-                          <Space size={[6, 6]} wrap>
-                            <Tag variant="filled">{m.channel_label}</Tag>
-                            {m.storage_mode === "cold_chain" && <Tag color="error">2-8℃ 冷链</Tag>}
-                            {m.donor_near_expiry && <Tag variant="filled">临期优先周转</Tag>}
-                          </Space>
-                        </div>
-                      </div>
-                      <div style={{ textAlign: "right", flexShrink: 0 }} className="tabular-nums">
-                        <Text type="secondary" style={{ fontSize: 11 }}>
-                          建议调拨
-                        </Text>
-                        <div style={{ fontSize: 18, fontWeight: 700 }}>
-                          {m.suggested_transfer_qty} {m.pkg_unit}
-                        </div>
-                      </div>
-                    </Flex>
-
-                    <Flex
-                      align="center"
-                      justify="space-between"
-                      style={{
-                        marginTop: 10,
-                        padding: "7px 10px",
-                        borderRadius: 8,
-                        background: token.colorFillAlter,
-                        fontSize: 12,
+                <Space size={8} wrap>
+                  {scopedOrgs.length > 1 && (
+                    <Select
+                      size="small"
+                      style={{ width: 210 }}
+                      value={shortageOrgFilter}
+                      onChange={setShortageOrgFilter}
+                      options={[
+                        { value: "all", label: "全部接入机构" },
+                        ...scopedOrgs.map((o) => ({ value: o.std_org_id, label: o.dept_name })),
+                      ]}
+                    />
+                  )}
+                  <Select
+                    size="small"
+                    style={{ width: 132 }}
+                    value={shortageVerifyFilter}
+                    onChange={setShortageVerifyFilter}
+                    options={[
+                      { value: "all", label: "全部核实原因" },
+                      { value: "待核实", label: "待核实" },
+                      { value: "临时断货", label: "临时断货" },
+                      { value: "院内未配备", label: "院内未配备" },
+                      { value: "规格不符", label: "规格不符" },
+                    ]}
+                  />
+                  <Input
+                    size="small"
+                    allowClear
+                    prefix={<SearchOutlined style={{ color: token.colorTextQuaternary }} />}
+                    placeholder="搜药名或单号"
+                    style={{ width: 168 }}
+                    value={shortageQuery}
+                    onChange={(e) => setShortageQuery(e.target.value)}
+                  />
+                  {hasShortageFilters && (
+                    <Button
+                      size="small"
+                      icon={<UndoOutlined />}
+                      onClick={() => {
+                        setShortageOrgFilter("all");
+                        setShortageStatusFilter("all");
+                        setShortageVerifyFilter("all");
+                        setShortageQuery("");
                       }}
                     >
-                      <span>
-                        <Text type="secondary">调出：</Text>
-                        <Text strong>{m.donor_org}</Text>（余 {m.donor_surplus}）
-                      </span>
-                      <ArrowRightOutlined style={{ color: token.colorTextTertiary }} />
-                      <span>
-                        <Text type="secondary">接收：</Text>
-                        <Text strong>{m.receiver_org}</Text>（现 {m.receiver_stock}）
-                      </span>
-                    </Flex>
+                      重置
+                    </Button>
+                  )}
+                </Space>
+              </Flex>
 
-                    <Space orientation="vertical" size={3} style={{ width: "100%", marginTop: 8, fontSize: 12 }}>
-                      {m.monograph_checks.map((chk, idx) => (
-                        <Text key={idx} type="secondary" style={{ fontSize: 12 }}>
-                          • {chk}
-                        </Text>
-                      ))}
-                    </Space>
+              <Card styles={{ body: { padding: 0 } }}>
+                {filteredShortages.length === 0 ? (
+                  <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="当前筛选条件下暂无患者缺药登记记录" style={{ padding: "36px 0" }} />
+                ) : (
+                  <Table
+                    rowKey="id"
+                    size="small"
+                    columns={shortageColumns}
+                    dataSource={filteredShortages}
+                    pagination={{ pageSize: 10, hideOnSinglePage: true, showSizeChanger: false }}
+                    scroll={{ x: 1100 }}
+                  />
+                )}
+              </Card>
+            </>
+          ) : (
+            <>
+              <Flex align="center" justify="space-between" wrap="wrap" gap={10}>
+                <div className="wb-filter-pills" role="tablist" aria-label="医院余缺类型筛选">
+                  {surplusTypePillOptions.map((opt) => (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      role="tab"
+                      aria-selected={surplusTypeFilter === opt.value}
+                      className={`wb-filter-pill tabular-nums ${surplusTypeFilter === opt.value ? "is-active" : ""}`}
+                      onClick={() => setSurplusTypeFilter(opt.value)}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
 
-                    <Flex justify="flex-end" style={{ marginTop: 10 }}>
-                      <Button
-                        size="small"
-                        icon={<ArrowRightOutlined />}
-                        iconPlacement="end"
-                        onClick={() => openShortageDetails(m.receiver_org_id, "all")}
-                      >
-                        查看该院缺药
-                      </Button>
-                    </Flex>
-                  </Card>
-                </Col>
-              ))}
-            </Row>
-          </Card>
+                <Space size={8} wrap>
+                  {scopedOrgs.length > 1 && (
+                    <Select
+                      size="small"
+                      style={{ width: 210 }}
+                      value={surplusOrgFilter}
+                      onChange={setSurplusOrgFilter}
+                      options={[
+                        { value: "all", label: "全部接入机构" },
+                        ...scopedOrgs.map((o) => ({ value: o.std_org_id, label: o.dept_name })),
+                      ]}
+                    />
+                  )}
+                  <Select
+                    size="small"
+                    style={{ width: 120 }}
+                    value={surplusStateFilter}
+                    onChange={setSurplusStateFilter}
+                    options={[
+                      { value: "all", label: "全部状态" },
+                      { value: "0", label: "待提交" },
+                      { value: "1", label: "已提交" },
+                      { value: "2", label: "已上报" },
+                      { value: "4", label: "调拨中" },
+                      { value: "5", label: "已完成" },
+                      { value: "3", label: "已撤单" },
+                    ]}
+                  />
+                  <Input
+                    size="small"
+                    allowClear
+                    prefix={<SearchOutlined style={{ color: token.colorTextQuaternary }} />}
+                    placeholder="搜药名、单号或批号"
+                    style={{ width: 176 }}
+                    value={surplusQuery}
+                    onChange={(e) => setSurplusQuery(e.target.value)}
+                  />
+                  {hasSurplusFilters && (
+                    <Button
+                      size="small"
+                      icon={<UndoOutlined />}
+                      onClick={() => {
+                        setSurplusOrgFilter("all");
+                        setSurplusTypeFilter("all");
+                        setSurplusStateFilter("all");
+                        setSurplusQuery("");
+                      }}
+                    >
+                      重置
+                    </Button>
+                  )}
+                </Space>
+              </Flex>
 
-          {matching.active_dispatches?.length > 0 && (
-            <Card
-              title="医共体调拨单在途与履约跟踪（云药房 2.5 台账）"
-              styles={{ body: { padding: 0 } }}
-            >
-              <Table
-                rowKey="id"
-                size="small"
-                columns={dispatchColumns}
-                dataSource={matching.active_dispatches}
-                pagination={false}
-                scroll={{ x: 680 }}
-              />
-            </Card>
+              <Card styles={{ body: { padding: 0 } }}>
+                {filteredSurplusReports.length === 0 ? (
+                  <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="当前筛选条件下暂无医院余缺登记记录" style={{ padding: "36px 0" }} />
+                ) : (
+                  <Table
+                    rowKey="id"
+                    size="small"
+                    columns={surplusColumns}
+                    dataSource={filteredSurplusReports}
+                    pagination={{ pageSize: 10, hideOnSinglePage: true, showSizeChanger: false }}
+                    scroll={{ x: 1020 }}
+                  />
+                )}
+              </Card>
+            </>
           )}
         </Space>
       )}
 
-      {/* 视图 3：37 字段说明书资料库 */}
+      {/* 视图 1C：跨院调剂（顶部 Tab「跨院调剂」，集成 AI 数智人药师把关与双端用药交代） */}
+      {activeNav === "overview" && overviewTab === "transfer" && matching && (
+        <TransferDispatchPanel
+          matching={matching}
+          scopeLabel={currentScopeLabel}
+          month={month}
+          initialView={transferInit.view}
+          initialSubFilter={transferInit.subFilter}
+          viewSyncKey={transferInit.key}
+          onOpenMonograph={onOpenMonograph}
+          onOpenShortages={(orgId) => openShortageDetails(orgId, "all")}
+          onAskAgent={handleAskAgentFromTransfer}
+          onToast={onToast}
+        />
+      )}
+
+      {/* 视图 2：37 字段说明书资料库 */}
       {activeNav === "catalog" && <DrugCatalogPanel onOpenMonograph={onOpenMonograph} />}
     </AdminLayout>
   );

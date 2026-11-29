@@ -8,6 +8,7 @@ import { buildAppTheme } from "./theme";
 import MiniappView from "./components/MiniappView";
 const HospitalView = React.lazy(() => import("./components/HospitalView"));
 const CommissionView = React.lazy(() => import("./components/CommissionView"));
+const AdminOpsView = React.lazy(() => import("./components/AdminOpsView"));
 import MonographDrawer from "./components/MonographDrawer";
 
 const MERGED_LOCALE = { ...antdZhCN, ...xZhCN };
@@ -16,6 +17,7 @@ function routeFromPath() {
   const p = window.location.pathname;
   if (p.startsWith("/miniapp")) return "miniapp";
   if (p.startsWith("/hospital")) return "hospital";
+  if (p.startsWith("/admin")) return "admin";
   return "commission";
 }
 
@@ -26,6 +28,7 @@ function WorkbenchShell({ isDark, onToggleTheme }) {
   const [bootError, setBootError] = useState("");
   const [commissionScope, setCommissionScope] = useState("hubei");
   const [hospitalId, setHospitalId] = useState("hf_lead");
+  const [activeAccountId, setActiveAccountId] = useState("");
   const [month, setMonth] = useState("2026-11");
   const [refreshKey, setRefreshKey] = useState(0);
   const [drawerDrugId, setDrawerDrugId] = useState(null);
@@ -68,32 +71,67 @@ function WorkbenchShell({ isDark, onToggleTheme }) {
   }, []);
 
   useEffect(() => {
-    const targetScope = route === "hospital" ? hospitalId : commissionScope;
+    const targetScope = route === "hospital" ? hospitalId : route === "admin" ? "hubei" : commissionScope;
     let active = true;
     setBootError("");
-    const setup = route === "miniapp" ? Promise.resolve({ ticket: "" }) : api.setSession(targetScope);
-    setup.then((session) => {
-      if (!active) return;
-      setDemoTicket(session.ticket);
-      return api.bootstrap();
-    })
+    const setup =
+      route === "miniapp"
+        ? Promise.resolve({ ticket: "" })
+        : activeAccountId
+          ? api.setSession({ accountId: activeAccountId })
+          : api.setSession({ scope: targetScope });
+    setup
+      .then((session) => {
+        if (!active) return;
+        setDemoTicket(session.ticket);
+        return api.bootstrap();
+      })
       .then((res) => active && setBoot(res))
-      .catch((e) => { if (active) { setBootError(e.message); showToast(e.message, "error"); } });
-    return () => { active = false; };
-  }, [route, hospitalId, commissionScope]);
+      .catch((e) => {
+        if (active) {
+          setBootError(e.message);
+          showToast(e.message, "error");
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [route, hospitalId, commissionScope, activeAccountId]);
+
+  useEffect(() => {
+    if (refreshKey === 0 || route === "miniapp") return;
+    let active = true;
+    api
+      .bootstrap()
+      .then((res) => active && setBoot(res))
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [refreshKey, route]);
 
   const navigate = (nextRoute, nextHospitalId) => {
     if (nextHospitalId) setHospitalId(nextHospitalId);
     setRoute(nextRoute);
     const path =
-      nextRoute === "miniapp" ? "/miniapp" : nextRoute === "hospital" ? "/hospital" : "/commission";
+      nextRoute === "miniapp"
+        ? "/miniapp"
+        : nextRoute === "hospital"
+          ? "/hospital"
+          : nextRoute === "admin"
+            ? "/admin"
+            : "/commission";
     if (window.location.pathname !== path) {
       window.history.pushState({}, "", path);
     }
   };
 
   const handleSwitchOrganization = (nextPortal, nextTarget) => {
-    if (nextPortal === "commission") {
+    setActiveAccountId("");
+    if (nextPortal === "admin") {
+      setCommissionScope("hubei");
+      navigate("admin");
+    } else if (nextPortal === "commission") {
       if (nextTarget) setCommissionScope(nextTarget);
       navigate("commission");
     } else if (nextPortal === "hospital") {
@@ -103,14 +141,38 @@ function WorkbenchShell({ isDark, onToggleTheme }) {
     }
   };
 
+  const handleSimulateAccount = async (account) => {
+    try {
+      const session = await api.setSession({ accountId: account.account_id });
+      setDemoTicket(session.ticket);
+      const nextBoot = await api.bootstrap();
+      setBoot(nextBoot);
+      setActiveAccountId(account.account_id);
+      if (account.portal_type === "admin") {
+        setCommissionScope("hubei");
+        navigate("admin");
+      } else if (account.portal_type === "hospital") {
+        setHospitalId(account.scope_id);
+        navigate("hospital", account.scope_id);
+      } else {
+        setCommissionScope(account.scope_id);
+        navigate("commission");
+      }
+      showToast(`已切换为「${account.display_name}」（${account.role_name}）`, "success");
+    } catch (e) {
+      showToast(e.message, "error");
+    }
+  };
+
   const handleResetDemo = async () => {
     setResetting(true);
     try {
       await api.resetDemo();
+      setActiveAccountId("");
       setThreads([]);
       setActiveThreadId(null);
       refreshData("reset");
-      showToast("演示数据已恢复至初始状态（含 3 份预置红头样稿）。", "success");
+      showToast("演示数据已恢复至初始状态（含 3 份预置红头样稿与默认运营配置）。", "success");
     } catch (e) {
       showToast(e.message, "error");
     } finally {
@@ -121,7 +183,7 @@ function WorkbenchShell({ isDark, onToggleTheme }) {
   const orgs = boot?.orgs || [];
   const months = boot?.months || ["2026-11", "2026-10", "2026-09"];
   const keyConfigured = Boolean(boot?.llm?.key_configured);
-  const skills = boot?.dsh_skills || [];
+  const skills = boot?.enabled_skills || boot?.dsh_skills || [];
 
   const startNewThread = () => {
     setActiveThreadId(null);
@@ -146,7 +208,13 @@ function WorkbenchShell({ isDark, onToggleTheme }) {
     );
   };
 
-  const submitAgentQuestion = async ({ question, skillId = "adhoc-topic-report", targetScope }) => {
+  const submitAgentQuestion = async ({
+    question,
+    skillId = "adhoc-topic-report",
+    skillIds = [],
+    targetScope,
+    startNewThread = false,
+  }) => {
     const cleanQ = (question || "").trim();
     if (!cleanQ || runningChat) return null;
     if (!keyConfigured) {
@@ -154,19 +222,28 @@ function WorkbenchShell({ isDark, onToggleTheme }) {
       return null;
     }
 
+    const resolvedSkillIds = (
+      Array.isArray(skillIds) && skillIds.length > 0
+        ? skillIds
+        : Array.isArray(skillId)
+          ? skillId
+          : [skillId]
+    ).filter(Boolean);
+    const primarySkillId = resolvedSkillIds[0] || "adhoc-topic-report";
 
     const effectiveScope = targetScope || (route === "hospital" ? hospitalId : commissionScope);
     const timeLabel = new Date().toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit", hour12: false });
     const turnId = `turn-${Date.now()}`;
 
-    let threadId = activeThreadId;
-    const existing = visibleThreads.find((t) => t.id === threadId);
+    let threadId = startNewThread ? null : activeThreadId;
+    const existing = startNewThread ? null : visibleThreads.find((t) => t.id === threadId);
     const prior = existing?.turns.findLast((t) => t.result)?.result;
 
     const newTurn = {
       id: turnId,
       question: cleanQ,
-      skillId,
+      skillId: primarySkillId,
+      skillIds: resolvedSkillIds,
       running: true,
       statusMsg: "正在规划只读药学工具...",
       streamText: "",
@@ -202,8 +279,8 @@ function WorkbenchShell({ isDark, onToggleTheme }) {
       );
     }
 
-    // 当调用「月度供需报告」技能（monthly-redhead-report）时，直接在当前智能体会话流内生成四段报告并挂载普通 Word 版 .docx
-    if (skillId === "monthly-redhead-report") {
+    // 仅单独调用「月度供需报告」技能（monthly-redhead-report）时，走月度锁定快照四段公文与 .docx 生成链路
+    if (resolvedSkillIds.length === 1 && primarySkillId === "monthly-redhead-report") {
       try {
         updateTurnInThread(threadId, turnId, (tr) => ({
           ...tr,
@@ -255,7 +332,8 @@ function WorkbenchShell({ isDark, onToggleTheme }) {
           },
           result: {
             question: cleanQ,
-            skill: skillId,
+            skill: primarySkillId,
+            skills: resolvedSkillIds,
             answer: mdAnswer,
             tools_used: det.tools_used || [],
             monograph_citations: [],
@@ -279,7 +357,14 @@ function WorkbenchShell({ isDark, onToggleTheme }) {
     let receivedTerminal = false;
     try {
       await streamAgentChat(
-        { scope: effectiveScope, month, skill_hint: skillId, question: cleanQ, previous_turn_id: prior?.turn_id || "" },
+        {
+          scope: effectiveScope,
+          month,
+          skill_hint: primarySkillId,
+          skill_hints: resolvedSkillIds,
+          question: cleanQ,
+          previous_turn_id: prior?.turn_id || "",
+        },
         (ev) => {
           if (ev.type === "status") {
             updateTurnInThread(threadId, turnId, (tr) => ({ ...tr, statusMsg: ev.message }));
@@ -407,7 +492,7 @@ function WorkbenchShell({ isDark, onToggleTheme }) {
     );
   };
 
-  const visibleScope = route === "hospital" ? hospitalId : commissionScope;
+  const visibleScope = route === "hospital" ? hospitalId : route === "admin" ? "hubei" : commissionScope;
   const visibleThreads = useMemo(
     () => threads.filter((t) => t.scope === visibleScope && t.month === month && t.portal === route),
     [threads, visibleScope, month, route]
@@ -417,10 +502,32 @@ function WorkbenchShell({ isDark, onToggleTheme }) {
 
   const waiting = <p role="status">正在打开工作台…</p>;
   if (route !== "miniapp" && boot?.current_scope !== visibleScope) {
-    return bootError ? <p role="alert">工作台打开失败：{bootError}。<button onClick={() => window.location.reload()}>重试</button></p> : waiting;
+    return bootError ? (
+      <p role="alert">
+        工作台打开失败：{bootError}。
+        <button onClick={() => { setActiveAccountId(""); window.location.reload(); }}>恢复默认身份重试</button>
+      </p>
+    ) : waiting;
   }
   return (
     <React.Suspense fallback={waiting}>
+      {route === "admin" && (
+        <AdminOpsView
+          orgs={orgs}
+          boot={boot}
+          refreshKey={refreshKey}
+          isDark={isDark}
+          onToggleTheme={onToggleTheme}
+          onSwitchPortal={(p) => navigate(p)}
+          onSwitchOrganization={handleSwitchOrganization}
+          onSimulateAccount={handleSimulateAccount}
+          onResetDemo={handleResetDemo}
+          resetting={resetting}
+          onDataChanged={refreshData}
+          onToast={showToast}
+        />
+      )}
+
       {route === "miniapp" && (
         <MiniappView
           orgs={orgs}
@@ -463,7 +570,13 @@ function WorkbenchShell({ isDark, onToggleTheme }) {
           onNewChat={startNewThread}
           onSelectThread={setActiveThreadId}
           onDeleteThread={deleteThread}
-          onSubmitChat={(q, sk) => submitAgentQuestion({ question: q, skillId: sk, targetScope: hospitalId })}
+          onSubmitChat={(q, sk) =>
+            submitAgentQuestion({
+              question: q,
+              skillIds: Array.isArray(sk) ? sk : [sk].filter(Boolean),
+              targetScope: hospitalId,
+            })
+          }
           onCancelChat={handleCancelChat}
           onExportTurnBrief={handleExportTurnBrief}
           onToggleTurnHandoff={handleToggleTurnHandoff}
@@ -498,7 +611,14 @@ function WorkbenchShell({ isDark, onToggleTheme }) {
           onNewChat={startNewThread}
           onSelectThread={setActiveThreadId}
           onDeleteThread={deleteThread}
-          onSubmitChat={(q, sk) => submitAgentQuestion({ question: q, skillId: sk, targetScope: commissionScope })}
+          onSubmitChat={(q, sk, opts = {}) =>
+            submitAgentQuestion({
+              question: q,
+              skillIds: Array.isArray(sk) ? sk : [sk].filter(Boolean),
+              targetScope: commissionScope,
+              startNewThread: Boolean(opts?.startNewThread),
+            })
+          }
           onCancelChat={handleCancelChat}
           onExportTurnBrief={handleExportTurnBrief}
           onToggleTurnHandoff={handleToggleTurnHandoff}

@@ -8,7 +8,10 @@ import {
   Empty,
   Flex,
   Form,
+  Image,
   Input,
+  InputNumber,
+  Modal,
   Row,
   Segmented,
   Select,
@@ -26,6 +29,8 @@ import {
   DatabaseOutlined,
   EditOutlined,
   FileTextOutlined,
+  MedicineBoxOutlined,
+  PlusOutlined,
   ReadOutlined,
   SearchOutlined,
   UndoOutlined,
@@ -46,6 +51,15 @@ const NAV_TITLES = {
   shortages: "缺药待办与调剂审批",
   inventory: "库存监测与 14 天智能备药",
   catalog: "37 字段说明书资料库",
+};
+
+const SURPLUS_STATE_META = {
+  "0": { label: "待提交", color: "default" },
+  "1": { label: "已提交", color: "processing" },
+  "2": { label: "已上报", color: "warning" },
+  "3": { label: "已撤单", color: "default" },
+  "4": { label: "调拨中", color: "processing" },
+  "5": { label: "已完成", color: "success" },
 };
 
 export default function HospitalView({
@@ -83,9 +97,31 @@ export default function HospitalView({
 }) {
   const { notification } = AntdApp.useApp();
   const [activeNav, setActiveNav] = useState("shortages");
+  const [shortageTab, setShortageTab] = useState("patient");
   const [overview, setOverview] = useState(null);
   const [shortages, setShortages] = useState([]);
+  const [surplusList, setSurplusList] = useState([]);
+  const [drugCatalog, setDrugCatalog] = useState([]);
+  const [orgInventoryBase, setOrgInventoryBase] = useState([]);
   const [inventory, setInventory] = useState(null);
+
+  const [surplusTypeFilter, setSurplusTypeFilter] = useState("all");
+  const [surplusStateFilter, setSurplusStateFilter] = useState("all");
+  const [surplusQuery, setSurplusQuery] = useState("");
+  const [busySurplusId, setBusySurplusId] = useState(null);
+
+  const [surplusModalOpen, setSurplusModalOpen] = useState(false);
+  const [surplusSubmitting, setSurplusSubmitting] = useState(false);
+  const [surplusForm, setSurplusForm] = useState({
+    document_type: "2",
+    std_drug_id: "",
+    report_quantity: 20,
+    batch_no: "",
+    expire_date: "",
+    contact_person: "",
+    contact_phone: "",
+    state: "2",
+  });
 
   const [selectedReq, setSelectedReq] = useState(null);
   const [editingResolved, setEditingResolved] = useState(false);
@@ -111,13 +147,28 @@ export default function HospitalView({
 
   useEffect(() => {
     let active = true;
+    api
+      .drugs()
+      .then((res) => active && setDrugCatalog(res?.items || []))
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    let active = true;
     Promise.all([
       api.overview(orgId, month),
       api.shortages(orgId, month),
+      api.surplus(orgId, month),
+      api.inventory(orgId),
     ])
-      .then(([ov, sh]) => {
+      .then(([ov, sh, sp, baseInv]) => {
         if (!active) return;
         setOverview(ov);
+        setSurplusList(sp?.items || []);
+        setOrgInventoryBase(baseInv?.items || []);
         const list = sh.items || [];
         setShortages(list);
         if (list.length > 0) {
@@ -569,17 +620,438 @@ export default function HospitalView({
       ),
     },
     {
-      title: "说明书",
+      title: "操作",
       key: "action",
       align: "right",
-      width: 108,
-      render: (_, row) => (
-        <Button type="link" size="small" icon={<FileTextOutlined />} onClick={() => onOpenMonograph(row.std_drug_id)}>
-          37字段
-        </Button>
-      ),
+      width: 158,
+      render: (_, row) => {
+        const isShortageRisk = row.risk_level === "high" || row.risk_level === "medium";
+        return (
+          <Space size={4}>
+            <Button
+              size="small"
+              type={isShortageRisk ? "primary" : "default"}
+              ghost={isShortageRisk}
+              onClick={() => openSurplusModalFromInventory(row)}
+            >
+              {isShortageRisk ? "报缺" : "报余"}
+            </Button>
+            <Button type="link" size="small" icon={<FileTextOutlined />} onClick={() => onOpenMonograph(row.std_drug_id)}>
+              说明书
+            </Button>
+          </Space>
+        );
+      },
     },
   ];
+
+  const orgInventoryByDrug = useMemo(() => {
+    const map = new Map();
+    for (const item of orgInventoryBase) {
+      map.set(item.std_drug_id, item);
+    }
+    return map;
+  }, [orgInventoryBase]);
+
+  const drugById = useMemo(() => {
+    const map = new Map();
+    for (const d of drugCatalog) {
+      map.set(d.std_drug_id, d);
+    }
+    return map;
+  }, [drugCatalog]);
+
+  const suggestQtyForDrug = (drugId, docType) => {
+    const invRow = orgInventoryByDrug.get(drugId);
+    if (!invRow) return 20;
+    if (docType === "2") {
+      return Math.max(1, invRow.recommended_restock_qty || invRow.forecast_14d_qty || 20);
+    }
+    const stock = Number(invRow.inventory_num || 0);
+    if (stock <= 0) return 10;
+    return Math.max(1, Math.min(stock, Math.ceil(stock * 0.5)));
+  };
+
+  const openSurplusModal = (preset = {}) => {
+    const docType = preset.document_type || "2";
+    const drugId = preset.std_drug_id || "";
+    const invRow = drugId ? orgInventoryByDrug.get(drugId) : null;
+    setSurplusForm({
+      document_type: docType,
+      std_drug_id: drugId,
+      report_quantity: preset.report_quantity ?? (drugId ? suggestQtyForDrug(drugId, docType) : 20),
+      batch_no: preset.batch_no ?? (invRow?.batch_no || ""),
+      expire_date: preset.expire_date ?? (invRow?.expire_date || ""),
+      contact_person: currentOrg?.leader || "",
+      contact_phone: currentOrg?.phone || "",
+      state: "2",
+    });
+    setSurplusModalOpen(true);
+  };
+
+  const openSurplusModalFromInventory = (row) => {
+    const docType = row.risk_level === "high" || row.risk_level === "medium" ? "2" : "1";
+    const qty =
+      docType === "2"
+        ? Math.max(1, row.recommended_restock_qty || row.forecast_14d_qty || 20)
+        : Math.max(1, Math.min(Number(row.inventory_num || 20), Math.ceil(Number(row.inventory_num || 20) * 0.5)));
+    openSurplusModal({
+      document_type: docType,
+      std_drug_id: row.std_drug_id,
+      report_quantity: qty,
+      batch_no: row.batch_no || "",
+      expire_date: row.expire_date || "",
+    });
+  };
+
+  const handleSurplusDrugChange = (drugId) => {
+    const invRow = orgInventoryByDrug.get(drugId);
+    setSurplusForm((prev) => ({
+      ...prev,
+      std_drug_id: drugId,
+      report_quantity: suggestQtyForDrug(drugId, prev.document_type),
+      batch_no: invRow?.batch_no || "",
+      expire_date: invRow?.expire_date || "",
+    }));
+  };
+
+  const handleSurplusDocTypeChange = (docType) => {
+    setSurplusForm((prev) => ({
+      ...prev,
+      document_type: docType,
+      report_quantity: prev.std_drug_id ? suggestQtyForDrug(prev.std_drug_id, docType) : prev.report_quantity,
+    }));
+  };
+
+  const handleSubmitSurplus = async () => {
+    if (!surplusForm.std_drug_id) {
+      onToast?.("请先选择登记药品。", "warning");
+      return;
+    }
+    const qty = Number(surplusForm.report_quantity || 0);
+    if (!Number.isInteger(qty) || qty < 1 || qty > 10000) {
+      onToast?.("上报数量须为 1 至 10000 的整数。", "warning");
+      return;
+    }
+    if (surplusForm.document_type === "1" && (!surplusForm.batch_no.trim() || !surplusForm.expire_date.trim())) {
+      onToast?.("积压余量登记须填写药品批号和有效期至。", "warning");
+      return;
+    }
+    setSurplusSubmitting(true);
+    try {
+      const res = await api.createSurplus({
+        std_org_id: orgId,
+        std_drug_id: surplusForm.std_drug_id,
+        document_type: surplusForm.document_type,
+        report_quantity: qty,
+        batch_no: surplusForm.batch_no.trim(),
+        expire_date: surplusForm.expire_date.trim(),
+        contact_person: surplusForm.contact_person.trim(),
+        contact_phone: surplusForm.contact_phone.trim(),
+        state: surplusForm.state,
+      });
+      const created = res?.item;
+      setSurplusModalOpen(false);
+      onDataChanged?.();
+      const typeLabel = surplusForm.document_type === "2" ? "短缺报缺" : "积压余量";
+      if (activeNav === "inventory") {
+        const key = `surplus-created-${Date.now()}`;
+        notification.open({
+          key,
+          message: `已登记院内${typeLabel}（${created?.apply_no || ""}）`,
+          description: `${created?.common_name || ""} ${qty}${created?.pkg_unit || ""} 已写入云药房 2.4 台账并同步省端。`,
+          duration: 5,
+          placement: "bottomRight",
+          btn: (
+            <Button
+              size="small"
+              type="primary"
+              onClick={() => {
+                notification.destroy(key);
+                setActiveNav("shortages");
+                setShortageTab("surplus");
+              }}
+            >
+              查看台账
+            </Button>
+          ),
+        });
+      } else {
+        onToast?.(`已登记院内${typeLabel}单 ${created?.apply_no || ""}，并同步省端台账。`, "success");
+      }
+    } catch (err) {
+      onToast?.(err.message, "error");
+    } finally {
+      setSurplusSubmitting(false);
+    }
+  };
+
+  const handleUpdateSurplusState = async (row, nextState) => {
+    const prevState = row.state;
+    setBusySurplusId(row.id);
+    try {
+      await api.updateSurplusState(row.id, orgId, nextState);
+      onDataChanged?.();
+      const nextLabel = SURPLUS_STATE_META[nextState]?.label || nextState;
+      const notifKey = `undo-surplus-${row.id}-${Date.now()}`;
+      notification.open({
+        key: notifKey,
+        message: `单据 ${row.apply_no} 已更新为「${nextLabel}」`,
+        description: `${row.common_name}（${row.document_type_label} ${row.report_quantity}${row.pkg_unit}）状态已同步。`,
+        duration: 5,
+        placement: "bottomRight",
+        btn: (
+          <Button
+            size="small"
+            icon={<UndoOutlined />}
+            onClick={async () => {
+              notification.destroy(notifKey);
+              try {
+                await api.updateSurplusState(row.id, orgId, prevState);
+                onDataChanged?.();
+                onToast?.(`已撤销单据 ${row.apply_no} 的状态变更。`, "info");
+              } catch (e) {
+                onToast?.(e.message, "error");
+              }
+            }}
+          >
+            撤销
+          </Button>
+        ),
+      });
+    } catch (err) {
+      onToast?.(err.message, "error");
+    } finally {
+      setBusySurplusId(null);
+    }
+  };
+
+  const surplusSummary = useMemo(() => {
+    let shortage = 0;
+    let overstock = 0;
+    for (const r of surplusList) {
+      if (r.document_type === "2") shortage += 1;
+      else if (r.document_type === "1") overstock += 1;
+    }
+    return { total: surplusList.length, shortage, overstock };
+  }, [surplusList]);
+
+  const surplusPillOptions = useMemo(
+    () => [
+      { value: "all", label: `全部 (${surplusSummary.total})` },
+      { value: "2", label: `短缺报缺 (${surplusSummary.shortage})` },
+      { value: "1", label: `积压余量 (${surplusSummary.overstock})` },
+    ],
+    [surplusSummary]
+  );
+
+  const filteredSurplus = useMemo(() => {
+    const q = surplusQuery.trim().toLowerCase();
+    return surplusList.filter((r) => {
+      if (surplusTypeFilter !== "all" && r.document_type !== surplusTypeFilter) return false;
+      if (surplusStateFilter !== "all" && r.state !== surplusStateFilter) return false;
+      if (q) {
+        const hay = `${r.apply_no || ""} ${r.common_name || ""} ${r.trade_name || ""} ${r.batch_no || ""}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [surplusList, surplusTypeFilter, surplusStateFilter, surplusQuery]);
+
+  const hasSurplusFilters =
+    surplusTypeFilter !== "all" || surplusStateFilter !== "all" || Boolean(surplusQuery.trim());
+
+  const surplusColumns = [
+    {
+      title: "单号 / 时间",
+      key: "apply",
+      width: 138,
+      render: (_, r) => (
+        <div>
+          <Text strong className="tabular-nums" style={{ fontSize: 12, whiteSpace: "nowrap" }}>
+            {r.apply_no}
+          </Text>
+          <div className="tabular-nums" style={{ fontSize: 11, color: token.colorTextTertiary, whiteSpace: "nowrap" }}>
+            {String(r.r_add_time || "").slice(0, 16)}
+          </div>
+        </div>
+      ),
+    },
+    {
+      title: "类型",
+      dataIndex: "document_type",
+      key: "document_type",
+      width: 84,
+      render: (v) => (
+        <Tag color={v === "2" ? "error" : "processing"} variant="filled" style={{ marginInlineEnd: 0 }}>
+          {v === "2" ? "短缺报缺" : "积压余量"}
+        </Tag>
+      ),
+    },
+    {
+      title: "药品图片",
+      dataIndex: "image_url",
+      key: "image_url",
+      width: 80,
+      align: "center",
+      render: (url, r) =>
+        url ? (
+          <Image
+            src={url}
+            alt={r.common_name}
+            width={40}
+            height={40}
+            style={{
+              objectFit: "contain",
+              borderRadius: 6,
+              background: "#fff",
+              border: `1px solid ${token.colorBorderSecondary}`,
+              padding: 2,
+              display: "block",
+            }}
+            preview={{ zIndex: 1090 }}
+          />
+        ) : (
+          <Flex
+            align="center"
+            justify="center"
+            title="暂无药盒图片"
+            style={{
+              width: 40,
+              height: 40,
+              margin: "0 auto",
+              borderRadius: 6,
+              background: token.colorFillAlter,
+              border: `1px dashed ${token.colorBorderSecondary}`,
+              color: token.colorTextQuaternary,
+              fontSize: 15,
+            }}
+          >
+            <MedicineBoxOutlined />
+          </Flex>
+        ),
+    },
+    {
+      title: "品规",
+      key: "drug",
+      width: 184,
+      render: (_, r) => (
+        <div>
+          <Space size={4} wrap>
+            <Button
+              type="link"
+              style={{ padding: 0, height: "auto", fontWeight: 600, fontSize: 13, whiteSpace: "normal", textAlign: "left" }}
+              onClick={() => onOpenMonograph(r.std_drug_id)}
+            >
+              {r.common_name}
+            </Button>
+            {r.storage_mode === "cold_chain" && (
+              <Tag color="error" style={{ marginInlineEnd: 0, fontSize: 11 }}>
+                冷链
+              </Tag>
+            )}
+          </Space>
+          <div style={{ fontSize: 11.5, color: token.colorTextTertiary }}>{r.spec}</div>
+        </div>
+      ),
+    },
+    {
+      title: "批号 / 效期",
+      key: "batch",
+      width: 108,
+      render: (_, r) => (
+        <div className="tabular-nums">
+          <div style={{ fontSize: 12 }}>{r.batch_no || "—"}</div>
+          <div style={{ fontSize: 11, color: token.colorTextTertiary }}>{r.expire_date || "—"}</div>
+        </div>
+      ),
+    },
+    {
+      title: "上报 / 调拨",
+      key: "qty",
+      width: 148,
+      render: (_, r) => (
+        <div className="tabular-nums">
+          <Text strong style={{ fontSize: 12.5 }}>
+            {r.report_quantity} {r.pkg_unit}
+          </Text>
+          <div style={{ fontSize: 11, color: token.colorTextTertiary, whiteSpace: "nowrap" }}>
+            可调{r.kdb_quantity} · 在途{r.dbz_quantity} · 已调{r.ydb_quantity}
+          </div>
+        </div>
+      ),
+    },
+    {
+      title: "联系人",
+      key: "contact",
+      width: 112,
+      render: (_, r) => (
+        <div>
+          <div style={{ fontSize: 12 }}>{r.contact_person || "—"}</div>
+          <div className="tabular-nums" style={{ fontSize: 11, color: token.colorTextTertiary, whiteSpace: "nowrap" }}>
+            {r.contact_phone || ""}
+          </div>
+        </div>
+      ),
+    },
+    {
+      title: "状态",
+      dataIndex: "state",
+      key: "state",
+      width: 74,
+      render: (v, r) => {
+        const meta = SURPLUS_STATE_META[v] || { label: r.state_label || v, color: "default" };
+        return (
+          <Tag color={meta.color} variant="filled" style={{ marginInlineEnd: 0 }}>
+            {meta.label}
+          </Tag>
+        );
+      },
+    },
+    {
+      title: "操作",
+      key: "op",
+      align: "right",
+      width: 104,
+      render: (_, r) => {
+        const busy = busySurplusId === r.id;
+        return (
+          <Space size={2}>
+            {r.state === "0" && (
+              <Button size="small" type="link" style={{ paddingInline: 4 }} loading={busy} onClick={() => handleUpdateSurplusState(r, "2")}>
+                上报
+              </Button>
+            )}
+            {(r.state === "1" || r.state === "2" || r.state === "4") && (
+              <Button size="small" type="link" style={{ paddingInline: 4 }} loading={busy} onClick={() => handleUpdateSurplusState(r, "5")}>
+                办结
+              </Button>
+            )}
+            {(r.state === "0" || r.state === "1" || r.state === "2") && (
+              <Button
+                size="small"
+                type="link"
+                danger
+                style={{ paddingInline: 4 }}
+                loading={busy}
+                onClick={() => handleUpdateSurplusState(r, "3")}
+              >
+                撤单
+              </Button>
+            )}
+            {(r.state === "3" || r.state === "5") && (
+              <Button size="small" type="link" style={{ paddingInline: 4 }} loading={busy} onClick={() => handleUpdateSurplusState(r, "2")}>
+                重报
+              </Button>
+            )}
+          </Space>
+        );
+      },
+    },
+  ];
+
+  const selectedModalDrug = surplusForm.std_drug_id ? drugById.get(surplusForm.std_drug_id) : null;
+  const selectedModalInv = surplusForm.std_drug_id ? orgInventoryByDrug.get(surplusForm.std_drug_id) : null;
 
   const isChatView = activeNav === "chat";
   const isNewChatActive = isChatView && (!activeThread || activeThread.turns.length === 0);
@@ -587,6 +1059,29 @@ export default function HospitalView({
 
   const isSelectedResolved =
     selectedReq && (selectedReq.status === "已满足" || selectedReq.status === "未解决") && !editingResolved;
+
+  const shortageTopbarTitle = (
+    <div className="wb-header-tabs" role="tablist" aria-label="缺药与余缺登记视图切换">
+      <button
+        type="button"
+        role="tab"
+        aria-selected={shortageTab === "patient"}
+        className={`wb-header-tab ${shortageTab === "patient" ? "is-active" : ""}`}
+        onClick={() => setShortageTab("patient")}
+      >
+        患者缺药待办
+      </button>
+      <button
+        type="button"
+        role="tab"
+        aria-selected={shortageTab === "surplus"}
+        className={`wb-header-tab ${shortageTab === "surplus" ? "is-active" : ""}`}
+        onClick={() => setShortageTab("surplus")}
+      >
+        院内余缺登记
+      </button>
+    </div>
+  );
 
   return (
     <AdminLayout
@@ -622,19 +1117,40 @@ export default function HospitalView({
       isDark={isDark}
       onToggleTheme={onToggleTheme}
       isChatView={isChatView}
+      scrollResetKey={shortageTab}
       pageTitle={
         isChatView
           ? activeThread?.title || "药事智能体"
-          : `${currentOrg?.dept_name || "医院药师工作台"} · ${NAV_TITLES[activeNav] || ""}`
+          : activeNav === "shortages"
+            ? shortageTopbarTitle
+            : `${currentOrg?.dept_name || "医院药师工作台"} · ${NAV_TITLES[activeNav] || ""}`
       }
       headerExtra={
-        !isChatView && activeNav === "shortages" && kpi ? (
-          <Space size={12} className="tabular-nums" style={{ fontSize: 12, color: token.colorTextSecondary }}>
-            <span>本月登记 {kpi.registered} 笔</span>
-            <span>已满足 {kpi.resolved} 笔</span>
-            <span>满足率 {kpi.resolve_rate}%</span>
-          </Space>
-        ) : null
+        <Space size={10} wrap>
+          {boot?.actor?.is_simulated_account && (
+            <Space size={6}>
+              <Tag color="orange" style={{ margin: 0 }}>
+                模拟账号 · {boot.actor.role_name}
+              </Tag>
+              <Button size="small" onClick={() => onSwitchOrganization?.("admin", "hubei")}>
+                返回运营后台
+              </Button>
+            </Space>
+          )}
+          {!isChatView && activeNav === "shortages" && shortageTab === "patient" && kpi ? (
+            <Space size={12} className="tabular-nums" style={{ fontSize: 12, color: token.colorTextSecondary }}>
+              <span>本月登记 {kpi.registered} 笔</span>
+              <span>已满足 {kpi.resolved} 笔</span>
+              <span>满足率 {kpi.resolve_rate}%</span>
+            </Space>
+          ) : null}
+          {!isChatView && activeNav === "shortages" && shortageTab === "surplus" ? (
+            <Space size={12} className="tabular-nums" style={{ fontSize: 12, color: token.colorTextSecondary }}>
+              <span>短缺报缺 {surplusSummary.shortage} 单</span>
+              <span>积压余量 {surplusSummary.overstock} 单</span>
+            </Space>
+          ) : null}
+        </Space>
       }
     >
       {/* 视图 0：WorkBuddy 对话任务视图 */}
@@ -643,6 +1159,8 @@ export default function HospitalView({
           thread={activeThread}
           running={runningChat}
           skills={skills}
+          strictSkills={Boolean(boot?.enabled_skills)}
+          actor={boot?.actor}
           scope={orgId}
           scopeOptions={chatScopeOptions}
           onChangeScope={onChangeHospital}
@@ -664,7 +1182,21 @@ export default function HospitalView({
 
       {/* 视图 1：缺药待办与调剂审批（省去顶部无关大卡，重排右栏：先看药学核查与备选，再填单并完成首屏签批） */}
       {activeNav === "shortages" && (
-        <Row gutter={[16, 16]}>
+        <Flex vertical gap={12}>
+          {boot?.actor && !(boot.actor.permissions || []).includes("approve_shortage") && (
+            <Alert
+              type="warning"
+              showIcon
+              title={`当前角色「${boot.actor.role_name}」仅具备查看权限，缺少缺药核查审批授权；点击批准或快捷处置将触发服务端权限拦截并写入审计留痕。`}
+              action={
+                <Button size="small" onClick={() => onSwitchOrganization?.("admin", "hubei")}>
+                  去运营后台调整权限
+                </Button>
+              }
+            />
+          )}
+          {shortageTab === "patient" && (
+          <Row gutter={[16, 16]}>
           <Col xs={24} xl={10}>
             <DecisionInbox
               items={shortages}
@@ -941,6 +1473,100 @@ export default function HospitalView({
             )}
           </Col>
         </Row>
+          )}
+
+          {shortageTab === "surplus" && (
+            <Space orientation="vertical" size={14} style={{ width: "100%" }}>
+              <Flex align="center" justify="space-between" wrap="wrap" gap={10}>
+                <div className="wb-filter-pills" role="tablist" aria-label="院内余缺类型筛选">
+                  {surplusPillOptions.map((opt) => (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      role="tab"
+                      aria-selected={surplusTypeFilter === opt.value}
+                      className={`wb-filter-pill tabular-nums ${surplusTypeFilter === opt.value ? "is-active" : ""}`}
+                      onClick={() => setSurplusTypeFilter(opt.value)}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+
+                <Space size={8} wrap>
+                  <Select
+                    size="small"
+                    style={{ width: 118 }}
+                    value={surplusStateFilter}
+                    onChange={setSurplusStateFilter}
+                    options={[
+                      { value: "all", label: "全部状态" },
+                      { value: "0", label: "待提交" },
+                      { value: "1", label: "已提交" },
+                      { value: "2", label: "已上报" },
+                      { value: "4", label: "调拨中" },
+                      { value: "5", label: "已完成" },
+                      { value: "3", label: "已撤单" },
+                    ]}
+                  />
+                  <Input
+                    size="small"
+                    allowClear
+                    prefix={<SearchOutlined style={{ color: token.colorTextQuaternary }} />}
+                    placeholder="搜药名、单号或批号"
+                    style={{ width: 176 }}
+                    value={surplusQuery}
+                    onChange={(e) => setSurplusQuery(e.target.value)}
+                  />
+                  {hasSurplusFilters && (
+                    <Button
+                      size="small"
+                      icon={<UndoOutlined />}
+                      onClick={() => {
+                        setSurplusTypeFilter("all");
+                        setSurplusStateFilter("all");
+                        setSurplusQuery("");
+                      }}
+                    >
+                      重置
+                    </Button>
+                  )}
+                  <Button
+                    type="primary"
+                    size="small"
+                    icon={<PlusOutlined />}
+                    onClick={() => openSurplusModal({ document_type: surplusTypeFilter === "1" ? "1" : "2" })}
+                  >
+                    新增余缺登记
+                  </Button>
+                </Space>
+              </Flex>
+
+              <Card styles={{ body: { padding: 0 } }}>
+                {filteredSurplus.length === 0 ? (
+                  <Empty
+                    image={Empty.PRESENTED_IMAGE_SIMPLE}
+                    description="本期暂无院内余缺登记记录"
+                    style={{ padding: "36px 0" }}
+                  >
+                    <Button type="primary" icon={<PlusOutlined />} onClick={() => openSurplusModal()}>
+                      新增院内余缺登记
+                    </Button>
+                  </Empty>
+                ) : (
+                  <Table
+                    rowKey="id"
+                    size="small"
+                    columns={surplusColumns}
+                    dataSource={filteredSurplus}
+                    pagination={{ pageSize: 10, hideOnSinglePage: true, showSizeChanger: false }}
+                    scroll={{ x: 1020 }}
+                  />
+                )}
+              </Card>
+            </Space>
+          )}
+        </Flex>
       )}
 
       {/* 视图 2：库存监测与 14 天智能备药 */}
@@ -981,6 +1607,9 @@ export default function HospitalView({
                     { label: "临期(<90天)", value: "near_expiry" },
                   ]}
                 />
+                <Button type="primary" icon={<PlusOutlined />} onClick={() => openSurplusModal()}>
+                  新增余缺登记
+                </Button>
               </Flex>
             }
             styles={{ body: { padding: 0 } }}
@@ -1047,6 +1676,183 @@ export default function HospitalView({
 
       {/* 视图 3：37 字段说明书资料库 */}
       {activeNav === "catalog" && <DrugCatalogPanel onOpenMonograph={onOpenMonograph} />}
+
+      <Modal
+        open={surplusModalOpen}
+        title="院内余缺药品登记（云药房 2.4）"
+        width={560}
+        onCancel={() => setSurplusModalOpen(false)}
+        onOk={handleSubmitSurplus}
+        okText={surplusForm.state === "0" ? "保存待提交草稿" : "提交并上报省平台"}
+        cancelText="取消"
+        confirmLoading={surplusSubmitting}
+      >
+        <Form layout="vertical" style={{ marginTop: 12 }}>
+          <Form.Item label="单据类型" required style={{ marginBottom: 14 }}>
+            <Segmented
+              block
+              value={surplusForm.document_type}
+              onChange={(v) => handleSurplusDocTypeChange(String(v))}
+              options={[
+                { label: "短缺报缺（申请外部调剂/补货）", value: "2" },
+                { label: "积压余量（提供院内可调余量）", value: "1" },
+              ]}
+            />
+          </Form.Item>
+
+          <Form.Item label="登记品规" required style={{ marginBottom: 10 }}>
+            <Select
+              showSearch
+              optionFilterProp="searchText"
+              placeholder="输入通用名、商品名、规格或批准文号搜索"
+              value={surplusForm.std_drug_id || undefined}
+              onChange={handleSurplusDrugChange}
+              options={drugCatalog.map((d) => {
+                const invRow = orgInventoryByDrug.get(d.std_drug_id);
+                const stockTxt = invRow ? `现存 ${invRow.inventory_num}${d.pkg_unit}` : "未建账";
+                return {
+                  value: d.std_drug_id,
+                  label: `${d.common_name}（${d.spec}）· ${stockTxt}`,
+                  searchText: `${d.common_name} ${d.trade_name} ${d.spec} ${d.license_info} ${d.std_drug_id}`,
+                };
+              })}
+            />
+          </Form.Item>
+
+          {selectedModalDrug && (
+            <Flex
+              align="center"
+              justify="space-between"
+              wrap="wrap"
+              gap={8}
+              style={{
+                marginBottom: 14,
+                padding: "8px 12px",
+                borderRadius: 8,
+                background: token.colorFillAlter,
+                fontSize: 12,
+              }}
+            >
+              <Space size={8} wrap className="tabular-nums">
+                <span>
+                  本院库存：
+                  <Text strong type={selectedModalInv?.inventory_num === 0 ? "danger" : undefined}>
+                    {selectedModalInv ? `${selectedModalInv.inventory_num} ${selectedModalDrug.pkg_unit}` : "暂无快照"}
+                  </Text>
+                </span>
+                {selectedModalInv && (
+                  <span>
+                    可撑：
+                    <Text strong>
+                      {selectedModalInv.estimated_cover_days >= 999 ? "充裕" : `${selectedModalInv.estimated_cover_days} 天`}
+                    </Text>
+                  </span>
+                )}
+                {selectedModalDrug.storage_mode === "cold_chain" && (
+                  <Tag color="error" style={{ marginInlineEnd: 0 }}>
+                    2-8℃冷链
+                  </Tag>
+                )}
+              </Space>
+              <Button
+                type="link"
+                size="small"
+                style={{ padding: 0, height: "auto" }}
+                onClick={() => onOpenMonograph(selectedModalDrug.std_drug_id)}
+              >
+                查说明书
+              </Button>
+            </Flex>
+          )}
+
+          <Row gutter={12}>
+            <Col xs={24} sm={12}>
+              <Form.Item
+                label={surplusForm.document_type === "2" ? "短缺上报数量" : "可调积压数量"}
+                required
+                style={{ marginBottom: 14 }}
+              >
+                <Space.Compact style={{ width: "100%" }}>
+                  <InputNumber
+                    min={1}
+                    max={10000}
+                    precision={0}
+                    style={{ width: "100%" }}
+                    value={surplusForm.report_quantity}
+                    onChange={(v) => setSurplusForm((prev) => ({ ...prev, report_quantity: v ?? 1 }))}
+                  />
+                  <Button disabled style={{ color: token.colorTextSecondary }}>
+                    {selectedModalDrug?.pkg_unit || "盒"}
+                  </Button>
+                </Space.Compact>
+              </Form.Item>
+            </Col>
+            <Col xs={24} sm={12}>
+              <Form.Item label="上报状态" style={{ marginBottom: 14 }}>
+                <Select
+                  value={surplusForm.state}
+                  onChange={(v) => setSurplusForm((prev) => ({ ...prev, state: v }))}
+                  options={[
+                    { value: "2", label: "已上报（立即进入省平台台账）" },
+                    { value: "1", label: "已提交（待院内审核）" },
+                    { value: "0", label: "待提交（存为草稿）" },
+                  ]}
+                />
+              </Form.Item>
+            </Col>
+          </Row>
+
+          <Row gutter={12}>
+            <Col xs={24} sm={12}>
+              <Form.Item
+                label="药品批号"
+                required={surplusForm.document_type === "1"}
+                style={{ marginBottom: 14 }}
+              >
+                <Input
+                  placeholder={surplusForm.document_type === "1" ? "必填，如 B20260301" : "选填，默认带出 HIS 最近批号"}
+                  value={surplusForm.batch_no}
+                  onChange={(e) => setSurplusForm((prev) => ({ ...prev, batch_no: e.target.value }))}
+                />
+              </Form.Item>
+            </Col>
+            <Col xs={24} sm={12}>
+              <Form.Item
+                label="有效期至"
+                required={surplusForm.document_type === "1"}
+                style={{ marginBottom: 14 }}
+              >
+                <Input
+                  type="date"
+                  value={surplusForm.expire_date}
+                  onChange={(e) => setSurplusForm((prev) => ({ ...prev, expire_date: e.target.value }))}
+                />
+              </Form.Item>
+            </Col>
+          </Row>
+
+          <Row gutter={12}>
+            <Col xs={24} sm={12}>
+              <Form.Item label="机构联系人" style={{ marginBottom: 0 }}>
+                <Input
+                  placeholder="默认取本院药剂科负责人"
+                  value={surplusForm.contact_person}
+                  onChange={(e) => setSurplusForm((prev) => ({ ...prev, contact_person: e.target.value }))}
+                />
+              </Form.Item>
+            </Col>
+            <Col xs={24} sm={12}>
+              <Form.Item label="联系电话" style={{ marginBottom: 0 }}>
+                <Input
+                  placeholder="默认取本院联系电话"
+                  value={surplusForm.contact_phone}
+                  onChange={(e) => setSurplusForm((prev) => ({ ...prev, contact_phone: e.target.value }))}
+                />
+              </Form.Item>
+            </Col>
+          </Row>
+        </Form>
+      </Modal>
     </AdminLayout>
   );
 }

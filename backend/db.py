@@ -280,11 +280,82 @@ CREATE TABLE IF NOT EXISTS agent_sessions (
     last_facts_json TEXT NOT NULL DEFAULT '{{}}'
 );
 
+-- 14. 运营后台：角色与权限矩阵表
+CREATE TABLE IF NOT EXISTS ops_roles (
+    role_id TEXT PRIMARY KEY,
+    role_name TEXT NOT NULL,
+    portal_type TEXT NOT NULL,          -- admin / commission / hospital
+    description TEXT NOT NULL DEFAULT '',
+    permissions_json TEXT NOT NULL DEFAULT '[]',
+    is_builtin INTEGER NOT NULL DEFAULT 1,
+    updated_at TEXT NOT NULL
+);
+
+-- 15. 运营后台：演示与试点账号表
+CREATE TABLE IF NOT EXISTS ops_accounts (
+    account_id TEXT PRIMARY KEY,
+    username TEXT NOT NULL UNIQUE,
+    display_name TEXT NOT NULL,
+    role_id TEXT NOT NULL REFERENCES ops_roles(role_id),
+    scope_id TEXT NOT NULL,
+    org_label TEXT NOT NULL DEFAULT '',
+    phone TEXT DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'active', -- active / disabled
+    last_login_at TEXT DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+-- 16. 运营后台：药事智能体技能配置表
+CREATE TABLE IF NOT EXISTS ops_skills (
+    skill_id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    category TEXT NOT NULL DEFAULT 'chat', -- chat / report
+    description TEXT NOT NULL DEFAULT '',
+    prompt_template TEXT NOT NULL DEFAULT '',
+    instruction_md TEXT NOT NULL DEFAULT '',
+    allowed_portals_json TEXT NOT NULL DEFAULT '["commission","hospital"]',
+    allowed_tools_json TEXT NOT NULL DEFAULT '[]',
+    required_tool TEXT NOT NULL DEFAULT '',
+    enabled INTEGER NOT NULL DEFAULT 1,
+    version TEXT NOT NULL DEFAULT 'v1.0',
+    is_builtin INTEGER NOT NULL DEFAULT 1,
+    sort_order INTEGER NOT NULL DEFAULT 100,
+    updated_at TEXT NOT NULL,
+    updated_by TEXT NOT NULL DEFAULT '系统预置'
+);
+
+-- 17. 运营后台：模型与合规运行配置表（严禁落库 API Key）
+CREATE TABLE IF NOT EXISTS ops_runtime_config (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    updated_by TEXT NOT NULL DEFAULT '系统预置'
+);
+
+-- 18. 运营后台：安全审计与操作留痕表
+CREATE TABLE IF NOT EXISTS ops_audit_logs (
+    id TEXT PRIMARY KEY,
+    created_at TEXT NOT NULL,
+    actor_id TEXT NOT NULL,
+    actor_name TEXT NOT NULL,
+    actor_role TEXT NOT NULL,
+    scope TEXT NOT NULL,
+    category TEXT NOT NULL,             -- account / role / skill / runtime / org / shortage / agent / report / system
+    action TEXT NOT NULL,
+    target TEXT NOT NULL,
+    result TEXT NOT NULL,               -- success / blocked / failed
+    detail_json TEXT NOT NULL DEFAULT '{{}}'
+);
+
 CREATE INDEX IF NOT EXISTS idx_inv_org_drug ON his_hos_drug_inventory(std_org_id, std_drug_id);
 CREATE INDEX IF NOT EXISTS idx_req_org_created ON patient_shortage_requests(std_org_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_pres_org_date ON outp_pres_detail_clean(std_org_id, pres_date);
 CREATE INDEX IF NOT EXISTS idx_pres_drug_date ON outp_pres_detail_clean(std_drug_id, pres_date);
 CREATE INDEX IF NOT EXISTS idx_audit_org_date ON audit_intervention_summary(std_org_id, stat_date);
+CREATE INDEX IF NOT EXISTS idx_ops_acc_scope ON ops_accounts(scope_id, status);
+CREATE INDEX IF NOT EXISTS idx_ops_audit_created ON ops_audit_logs(created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_ops_audit_cat ON ops_audit_logs(category, result);
 """
 
 

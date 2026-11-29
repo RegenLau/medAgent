@@ -46,9 +46,63 @@ export async function downloadReport(url, title) {
 
 export const api = {
   bootstrap: () => request("/api/bootstrap"),
-  setSession: (scope) =>
-    request("/api/session", { method: "POST", body: JSON.stringify({ scope }) }),
+  setSession: (scopeOrOpts) => {
+    const body =
+      typeof scopeOrOpts === "string"
+        ? { scope: scopeOrOpts }
+        : scopeOrOpts?.accountId
+          ? { account_id: scopeOrOpts.accountId }
+          : { scope: scopeOrOpts?.scope || "hubei" };
+    return request("/api/session", { method: "POST", body: JSON.stringify(body) });
+  },
   resetDemo: () => request("/api/demo/reset", { method: "POST" }),
+
+  adminOverview: () => request("/api/admin/overview"),
+  adminAccounts: ({ scopeId = "", roleId = "", status = "", query = "" } = {}) =>
+    request(
+      `/api/admin/accounts?scope_id=${encodeURIComponent(scopeId)}&role_id=${encodeURIComponent(roleId)}&status=${encodeURIComponent(status)}&query=${encodeURIComponent(query)}`
+    ),
+  adminCreateAccount: (payload) =>
+    request("/api/admin/accounts", { method: "POST", body: JSON.stringify(payload) }),
+  adminUpdateAccount: (accountId, payload) =>
+    request(`/api/admin/accounts/${encodeURIComponent(accountId)}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }),
+  adminDeleteAccount: (accountId) =>
+    request(`/api/admin/accounts/${encodeURIComponent(accountId)}`, { method: "DELETE" }),
+  adminRoles: () => request("/api/admin/roles"),
+  adminUpdateRole: (roleId, payload) =>
+    request(`/api/admin/roles/${encodeURIComponent(roleId)}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }),
+  adminOrgs: () => request("/api/admin/orgs"),
+  adminUpdateOrg: (orgId, payload) =>
+    request(`/api/admin/orgs/${encodeURIComponent(orgId)}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }),
+  adminSkills: () => request("/api/admin/skills"),
+  adminCreateSkill: (payload) =>
+    request("/api/admin/skills", { method: "POST", body: JSON.stringify(payload) }),
+  adminUpdateSkill: (skillId, payload) =>
+    request(`/api/admin/skills/${encodeURIComponent(skillId)}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }),
+  adminResetSkill: (skillId) =>
+    request(`/api/admin/skills/${encodeURIComponent(skillId)}/reset`, { method: "POST" }),
+  adminDeleteSkill: (skillId) =>
+    request(`/api/admin/skills/${encodeURIComponent(skillId)}`, { method: "DELETE" }),
+  adminRuntime: () => request("/api/admin/runtime"),
+  adminUpdateRuntime: (payload) =>
+    request("/api/admin/runtime", { method: "PATCH", body: JSON.stringify(payload) }),
+  adminTestRuntime: () => request("/api/admin/runtime/test", { method: "POST" }),
+  adminAuditLogs: ({ category = "", result = "", query = "", limit = 120 } = {}) =>
+    request(
+      `/api/admin/audit-logs?category=${encodeURIComponent(category)}&result=${encodeURIComponent(result)}&query=${encodeURIComponent(query)}&limit=${encodeURIComponent(limit)}`
+    ),
 
   drugs: (query = "", category = "") =>
     request(`/api/drugs?query=${encodeURIComponent(query)}&category=${encodeURIComponent(category)}`),
@@ -68,6 +122,17 @@ export const api = {
     request(`/api/shortages/${encodeURIComponent(reqId)}?scope=${encodeURIComponent(scope)}`, {
       method: "PATCH",
       body: JSON.stringify(payload),
+    }),
+  surplus: (scope, month = "", documentType = "", state = "") =>
+    request(
+      `/api/surplus?scope=${encodeURIComponent(scope)}&month=${encodeURIComponent(month)}&document_type=${encodeURIComponent(documentType)}&state=${encodeURIComponent(state)}`
+    ),
+  createSurplus: (payload) =>
+    request("/api/surplus", { method: "POST", body: JSON.stringify(payload) }),
+  updateSurplusState: (surplusId, scope, state) =>
+    request(`/api/surplus/${encodeURIComponent(surplusId)}?scope=${encodeURIComponent(scope)}`, {
+      method: "PATCH",
+      body: JSON.stringify({ state }),
     }),
 
   overview: (scope, month) =>
@@ -99,7 +164,14 @@ export async function streamAgentChat(payload, onEvent, signal) {
   });
   if (!res.ok) {
     const errText = await res.text();
-    throw new Error(errText || `智能体请求失败（HTTP ${res.status}）`);
+    let msg = errText;
+    try {
+      const parsed = JSON.parse(errText);
+      msg = parsed?.detail || parsed?.message || errText;
+    } catch {
+      // keep plain text
+    }
+    throw new Error(msg || `智能体请求失败（HTTP ${res.status}）`);
   }
   const reader = res.body.getReader();
   const decoder = new TextDecoder("utf-8");
