@@ -781,7 +781,7 @@ def list_patient_shortages(scope: str, month: str = "", status: str = "", *, own
     sql = f"""
         SELECT r.*, o.dept_name, o.ygt_name, o.hosp_level,
                d.common_name, d.trade_name, d.spec, d.pkg_spec, d.pkg_unit, d.dose_form,
-               d.category_l1, d.storage_mode, d.pediatric_tag, d.amend_date,
+               d.category_l1, d.storage_mode, d.pediatric_tag, d.amend_date, d.image_url,
                COALESCE(i.inventory_num, 0) AS current_stock,
                COALESCE(alt.common_name, '') AS alternative_drug_name
         FROM patient_shortage_requests r

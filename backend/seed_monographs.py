@@ -1562,3 +1562,27 @@ DDI_RULES: list[dict[str, str]] = [
         "source_hospital": "仙桃市第一人民医院（AI数智人药师DDI库）",
     },
 ]
+
+# 来自 AI 数智人药师后台（/medicines/base）的本地药盒实拍图路径（YP-1020 院内制剂暂无图）
+DRUG_IMAGE_URLS: dict[str, str] = {
+    "YP-1001": "/drugs/YP-1001.jpg",
+    "YP-1002": "/drugs/YP-1002.jpg",
+    "YP-1003": "/drugs/YP-1003.jpg",
+    "YP-1004": "/drugs/YP-1004.jpg",
+    "YP-1005": "/drugs/YP-1005.jpg",
+    "YP-1006": "/drugs/YP-1006.jpg",
+    "YP-1007": "/drugs/YP-1007.jpg",
+    "YP-1008": "/drugs/YP-1008.jpg",
+    "YP-1009": "/drugs/YP-1009.jpg",
+    "YP-1010": "/drugs/YP-1010.jpeg",
+    "YP-1011": "/drugs/YP-1011.jpg",
+    "YP-1012": "/drugs/YP-1012.jpeg",
+    "YP-1013": "/drugs/YP-1013.png",
+    "YP-1014": "/drugs/YP-1014.jpg",
+    "YP-1015": "/drugs/YP-1015.jpg",
+    "YP-1016": "/drugs/YP-1016.jpg",
+    "YP-1017": "/drugs/YP-1017.jpeg",
+    "YP-1018": "/drugs/YP-1018.jpg",
+    "YP-1019": "/drugs/YP-1019.jpeg",
+    "YP-1020": "",
+}

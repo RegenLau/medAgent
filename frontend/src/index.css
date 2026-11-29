@@ -153,6 +153,80 @@ body,
   border-bottom-color: transparent;
 }
 
+/* 顶栏主标题级页签（复刻 WorkBuddy 极简纯文字双态 Tab） */
+.wb-header-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 20px;
+}
+
+.wb-header-tab {
+  padding: 2px 0;
+  border: 0;
+  background: transparent;
+  font-size: 16px;
+  line-height: 1.4;
+  font-weight: 400;
+  color: var(--ant-color-text-tertiary);
+  cursor: pointer;
+  transition: color 0.15s ease;
+}
+
+.wb-header-tab:hover {
+  color: var(--ant-color-text-secondary);
+}
+
+.wb-header-tab.is-active {
+  font-weight: 600;
+  color: var(--ant-color-text);
+}
+
+.wb-header-tab:focus-visible {
+  outline: 2px solid var(--ant-color-primary);
+  outline-offset: 4px;
+  border-radius: 4px;
+}
+
+/* 二级轻量胶囊筛选条（复刻 WorkBuddy 列表顶部筛选态） */
+.wb-filter-pills {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.wb-filter-pill {
+  padding: 5px 12px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  font-size: 13px;
+  line-height: 1.4;
+  font-weight: 400;
+  color: var(--ant-color-text-secondary);
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.wb-filter-pill:hover {
+  background: rgba(0, 0, 0, 0.04);
+  color: var(--ant-color-text);
+}
+
+.wb-dark .wb-filter-pill:hover {
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.wb-filter-pill.is-active {
+  background: #efefef;
+  font-weight: 600;
+  color: var(--ant-color-text);
+}
+
+.wb-dark .wb-filter-pill.is-active {
+  background: #27272d;
+}
+
 .wb-scroll-stage {
   flex: 1;
   min-height: 0;
@@ -211,40 +285,106 @@ body,
   color: var(--ant-color-text-secondary);
 }
 
-/* 空态横向技能胶囊与推荐问题胶囊 */
-.wb-skill-pill {
+/* 空态横向使用场景胶囊 */
+.wb-scene-pill {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  justify-content: center;
   height: 32px;
-  padding: 0 11px;
+  padding: 0 14px;
   border-radius: 999px;
   border: 1px solid transparent;
   background: #f4f4f5;
   color: var(--ant-color-text);
-  font-size: 12.5px;
+  font-size: 13px;
   white-space: nowrap;
   cursor: pointer;
-  transition: background-color 0.15s ease, border-color 0.15s ease;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
 }
 
-.wb-dark .wb-skill-pill {
+.wb-dark .wb-scene-pill {
   background: #25252b;
 }
 
-.wb-skill-pill:hover {
+.wb-scene-pill:hover {
   background: #ebebee;
 }
 
-.wb-dark .wb-skill-pill:hover {
+.wb-dark .wb-scene-pill:hover {
   background: #2f2f37;
 }
 
-.wb-skill-pill.is-selected {
+.wb-scene-pill.is-selected {
   background: var(--ant-color-bg-container);
   border-color: var(--ant-color-primary);
   color: var(--ant-color-primary);
   font-weight: 500;
+}
+
+/* 输入框底部「技能」选择控件（与 Sender.Switch 视觉高度、字号与圆角对齐） */
+.wb-composer-skill-group {
+  display: inline-flex;
+  align-items: center;
+  height: 32px;
+  border-radius: var(--ant-border-radius, 10px);
+  border: 1px solid var(--ant-color-border);
+  background: var(--ant-color-bg-container);
+  color: var(--ant-color-text);
+  font-size: 14px;
+  line-height: 1;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.wb-composer-skill-group:hover {
+  border-color: var(--ant-color-primary-hover);
+  color: var(--ant-color-primary-hover);
+}
+
+.wb-composer-skill-group.is-active {
+  border-color: var(--ant-color-primary);
+  background: var(--ant-color-primary-bg);
+  color: var(--ant-color-primary);
+}
+
+.wb-composer-skill-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 100%;
+  padding: 0 12px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-size: inherit;
+  line-height: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.wb-composer-skill-group.is-active .wb-composer-skill-trigger {
+  padding-right: 6px;
+}
+
+.wb-composer-skill-clear {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  margin-right: 4px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  opacity: 0.72;
+  cursor: pointer;
+  transition: background-color 0.15s ease, opacity 0.15s ease;
+}
+
+.wb-composer-skill-clear:hover {
+  opacity: 1;
+  background: rgba(22, 119, 255, 0.12);
 }
 
 /* 自定义技能图标（深色模式下自动反相保持锐利） */
@@ -435,7 +575,9 @@ body,
   .wb-sidebar,
   .wb-nav-item,
   .wb-composer-tray,
-  .wb-skill-pill,
+  .wb-scene-pill,
+  .wb-composer-skill-group,
+  .wb-composer-skill-clear,
   .dsh-kpi-card,
   .gov-decision-row {
     transition: none;

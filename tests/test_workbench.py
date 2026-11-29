@@ -33,11 +33,17 @@ class PharmacyWorkbenchTests(unittest.TestCase):
         self.assertEqual(west["fields_count"], 37)
         self.assertEqual(west["display_indication_label"], "适应症")
         self.assertEqual(len(config.MONOGRAPH_37_FIELDS), 37)
+        self.assertEqual(west["master"]["image_url"], "/drugs/YP-1001.jpg")
+        self.assertTrue((config.ROOT / "frontend" / "public" / "drugs" / "YP-1001.jpg").is_file())
+        rows = analytics.list_patient_shortages("hubei", month="2026-11")
+        self.assertTrue(rows and all("image_url" in r for r in rows))
+        self.assertTrue(any(r["image_url"].startswith("/drugs/") for r in rows))
 
         tcm = analytics.get_monograph_detail("YP-1007")
         self.assertEqual(tcm["fields_count"], 37)
         self.assertEqual(tcm["display_indication_label"], "功能主治")
         self.assertIn("注意事项", tcm["population_fallback_note"])
+        self.assertEqual(tcm["master"]["image_url"], "/drugs/YP-1007.jpg")
 
     def test_02_privacy_no_raw_id_card_stored(self) -> None:
         id_card_pattern = re.compile(r"\b\d{17}[\dXx]\b")

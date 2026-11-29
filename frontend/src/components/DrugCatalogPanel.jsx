@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
-import { Button, Card, Flex, Input, Segmented, Space, Table, Tag, Typography, theme } from "antd";
-import { FileTextOutlined, SearchOutlined } from "@ant-design/icons";
+import { Button, Card, Flex, Image, Input, Segmented, Space, Table, Tag, Typography, theme } from "antd";
+import { FileTextOutlined, MedicineBoxOutlined, SearchOutlined } from "@ant-design/icons";
 import { api } from "../api";
 
 const { Text } = Typography;
@@ -34,6 +34,49 @@ export default function DrugCatalogPanel({ onOpenMonograph }) {
   }, [query, drugType]);
 
   const columns = [
+    {
+      title: "药品图片",
+      dataIndex: "image_url",
+      key: "image_url",
+      width: 78,
+      align: "center",
+      render: (url, row) =>
+        url ? (
+          <Image
+            src={url}
+            alt={row.common_name}
+            width={44}
+            height={44}
+            style={{
+              objectFit: "contain",
+              borderRadius: 6,
+              background: "#fff",
+              border: `1px solid ${token.colorBorderSecondary}`,
+              padding: 2,
+              display: "block",
+            }}
+            preview={{ zIndex: 1090 }}
+          />
+        ) : (
+          <Flex
+            align="center"
+            justify="center"
+            title="暂无药盒图片"
+            style={{
+              width: 44,
+              height: 44,
+              margin: "0 auto",
+              borderRadius: 6,
+              background: token.colorFillAlter,
+              border: `1px dashed ${token.colorBorderSecondary}`,
+              color: token.colorTextQuaternary,
+              fontSize: 16,
+            }}
+          >
+            <MedicineBoxOutlined />
+          </Flex>
+        ),
+    },
     {
       title: "通用名 / 商品名",
       dataIndex: "common_name",

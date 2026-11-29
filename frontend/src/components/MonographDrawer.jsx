@@ -8,6 +8,7 @@ import {
   Drawer,
   Empty,
   Flex,
+  Image,
   Space,
   Spin,
   Switch,
@@ -16,7 +17,7 @@ import {
   Typography,
   theme,
 } from "antd";
-import { FileTextOutlined, WarningOutlined } from "@ant-design/icons";
+import { FileTextOutlined, MedicineBoxOutlined, WarningOutlined } from "@ant-design/icons";
 import { api } from "../api";
 
 const { Text, Paragraph } = Typography;
@@ -107,34 +108,82 @@ export default function MonographDrawer({ drugId, onClose }) {
       {data && !loading && (
         <Space orientation="vertical" size={16} style={{ width: "100%" }}>
           <Card size="small" style={{ background: token.colorFillAlter }}>
-            <Space wrap size={[6, 6]} style={{ marginBottom: 12 }}>
-              <Tag variant="filled">{data.master.audit_status}</Tag>
-              <Tag variant="filled">
-                {data.master.drug_type === "2" ? "中成药" : data.master.drug_type === "3" ? "院内制剂（禁跨院调剂）" : "西药"}
-              </Tag>
-              {data.master.storage_mode === "cold_chain" && <Tag color="error">2-8℃ 冷链储运</Tag>}
-              <Tag color={data.master.pediatric_tag === "禁用" ? "error" : undefined} variant="filled">
-                儿童：{data.master.pediatric_tag}
-              </Tag>
-              <Tag color={data.master.pregnancy_tag === "禁用" ? "error" : undefined} variant="filled">
-                孕哺：{data.master.pregnancy_tag}
-              </Tag>
-              <Tag variant="filled">老年：{data.master.elderly_tag}</Tag>
-            </Space>
+            <Flex gap={16} align="flex-start" wrap="wrap">
+              <div style={{ flexShrink: 0 }}>
+                {data.master.image_url ? (
+                  <Image
+                    src={data.master.image_url}
+                    alt={`${data.master.common_name} 药盒图片`}
+                    width={120}
+                    height={120}
+                    style={{
+                      objectFit: "contain",
+                      borderRadius: 8,
+                      background: "#fff",
+                      border: `1px solid ${token.colorBorderSecondary}`,
+                      padding: 6,
+                      display: "block",
+                    }}
+                    preview={{ zIndex: 1090 }}
+                  />
+                ) : (
+                  <Flex
+                    vertical
+                    align="center"
+                    justify="center"
+                    gap={6}
+                    style={{
+                      width: 120,
+                      height: 120,
+                      borderRadius: 8,
+                      background: token.colorBgContainer,
+                      border: `1px dashed ${token.colorBorderSecondary}`,
+                      color: token.colorTextTertiary,
+                      fontSize: 12,
+                    }}
+                  >
+                    <MedicineBoxOutlined style={{ fontSize: 24, color: token.colorTextQuaternary }} />
+                    <span>暂无药盒图</span>
+                  </Flex>
+                )}
+              </div>
 
-            <Descriptions size="small" column={2} bordered>
-              <Descriptions.Item label="批准文号">
-                <Text code>{data.master.license_info}</Text>
-              </Descriptions.Item>
-              <Descriptions.Item label="69 条码">
-                <Text code>{data.master.barcode_69}</Text>
-              </Descriptions.Item>
-              <Descriptions.Item label="医保编码" span={2}>
-                <Text code>{data.master.medicare_code}</Text>
-              </Descriptions.Item>
-              <Descriptions.Item label="治疗大类">{data.master.category_l1}</Descriptions.Item>
-              <Descriptions.Item label="储运要求">{data.master.storage_note}</Descriptions.Item>
-            </Descriptions>
+              <div style={{ flex: 1, minWidth: 280 }}>
+                <Space wrap size={[6, 6]} style={{ marginBottom: 10 }}>
+                  <Tag variant="filled">{data.master.audit_status}</Tag>
+                  <Tag variant="filled">
+                    {data.master.drug_type === "2" ? "中成药" : data.master.drug_type === "3" ? "院内制剂（禁跨院调剂）" : "西药"}
+                  </Tag>
+                  {data.master.storage_mode === "cold_chain" && <Tag color="error">2-8℃ 冷链储运</Tag>}
+                  <Tag color={data.master.pediatric_tag === "禁用" ? "error" : undefined} variant="filled">
+                    儿童：{data.master.pediatric_tag}
+                  </Tag>
+                  <Tag color={data.master.pregnancy_tag === "禁用" ? "error" : undefined} variant="filled">
+                    孕哺：{data.master.pregnancy_tag}
+                  </Tag>
+                  <Tag variant="filled">老年：{data.master.elderly_tag}</Tag>
+                </Space>
+
+                <Descriptions
+                  size="small"
+                  column={2}
+                  bordered
+                  styles={{ label: { whiteSpace: "nowrap", padding: "6px 10px" }, content: { padding: "6px 10px" } }}
+                >
+                  <Descriptions.Item label="批准文号">
+                    <Text code style={{ whiteSpace: "nowrap" }}>{data.master.license_info}</Text>
+                  </Descriptions.Item>
+                  <Descriptions.Item label="69 条码">
+                    <Text code style={{ whiteSpace: "nowrap" }}>{data.master.barcode_69}</Text>
+                  </Descriptions.Item>
+                  <Descriptions.Item label="医保编码" span={2}>
+                    <Text code>{data.master.medicare_code}</Text>
+                  </Descriptions.Item>
+                  <Descriptions.Item label="治疗大类">{data.master.category_l1}</Descriptions.Item>
+                  <Descriptions.Item label="储运要求">{data.master.storage_note}</Descriptions.Item>
+                </Descriptions>
+              </div>
+            </Flex>
 
             {data.population_fallback_note && (
               <Alert
@@ -259,7 +308,7 @@ export default function MonographDrawer({ drugId, onClose }) {
               },
               {
                 key: "stock",
-                label: `四院实时库存（${data.hospital_stocks.length}）`,
+                label: `各院实时库存（${data.hospital_stocks.length}）`,
                 children: (
                   <Space orientation="vertical" size={8} style={{ width: "100%" }}>
                     {data.hospital_stocks.map((s) => (

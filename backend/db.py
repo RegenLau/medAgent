@@ -65,7 +65,8 @@ CREATE TABLE IF NOT EXISTS drug_master (
     retail_price REAL NOT NULL,
     audit_status TEXT NOT NULL DEFAULT '已审核',
     reviewed_by TEXT NOT NULL DEFAULT '湖北省药学专家审核组',
-    amend_date TEXT NOT NULL
+    amend_date TEXT NOT NULL,
+    image_url TEXT DEFAULT ''
 );
 
 -- 3. AI 数智人药师完整 37 字段说明书表 (/medicines/quick-config)
@@ -305,6 +306,9 @@ def init_schema() -> None:
     with get_conn() as conn:
         conn.execute("PRAGMA journal_mode = WAL")
         conn.executescript(SCHEMA_SQL)
+        cols = {r[1] for r in conn.execute("PRAGMA table_info(drug_master)").fetchall()}
+        if "image_url" not in cols:
+            conn.execute("ALTER TABLE drug_master ADD COLUMN image_url TEXT DEFAULT ''")
         conn.execute(
             """
             UPDATE reports

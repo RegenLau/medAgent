@@ -6,9 +6,9 @@ import {
   Col,
   Empty,
   Flex,
+  Image,
   Input,
   Row,
-  Segmented,
   Select,
   Space,
   Statistic,
@@ -20,11 +20,11 @@ import {
 import {
   ArrowRightOutlined,
   DashboardOutlined,
+  MedicineBoxOutlined,
   ReadOutlined,
   SearchOutlined,
   SwapOutlined,
   UndoOutlined,
-  UnorderedListOutlined,
 } from "@ant-design/icons";
 import { Bar, DualAxes } from "@ant-design/plots";
 import { api } from "../api";
@@ -36,8 +36,7 @@ const { Text } = Typography;
 
 const NAV_TITLES = {
   chat: "药事智能体",
-  overview: "省级与医共体供需全景",
-  shortages: "缺药登记明细",
+  overview: "供需全景",
   matching: "跨院余缺撮合调度",
   catalog: "37 字段说明书资料库",
 };
@@ -76,6 +75,7 @@ export default function CommissionView({
 }) {
   // 默认打开 WorkBuddy 客户端对话首页，左侧清晰提供全部业务模块入口
   const [activeNav, setActiveNav] = useState("chat");
+  const [overviewTab, setOverviewTab] = useState("overview");
   const [overview, setOverview] = useState(null);
   const [matching, setMatching] = useState(null);
   const [shortages, setShortages] = useState([]);
@@ -115,7 +115,8 @@ export default function CommissionView({
     setShortageStatusFilter(targetStatus);
     setShortageVerifyFilter("all");
     setShortageQuery("");
-    setActiveNav("shortages");
+    setActiveNav("overview");
+    setOverviewTab("shortages");
   };
 
   // 组装「省—医共体—单院」范围选项（复用后端原生支持的 scope 体系）
@@ -346,13 +347,6 @@ export default function CommissionView({
   const navItems = [
     { key: "overview", label: "供需全景", icon: <DashboardOutlined /> },
     {
-      key: "shortages",
-      label: "缺药登记明细",
-      icon: <UnorderedListOutlined />,
-      badge: kpi?.pending ?? 0,
-      urgent: (kpi?.pending ?? 0) > 0,
-    },
-    {
       key: "matching",
       label: "跨院余缺撮合",
       icon: <SwapOutlined />,
@@ -477,7 +471,7 @@ export default function CommissionView({
     {
       title: "登记单号 / 时间",
       key: "req",
-      width: 168,
+      width: 156,
       render: (_, r) => (
         <div>
           <Text strong className="tabular-nums" style={{ fontSize: 12.5 }}>
@@ -492,6 +486,7 @@ export default function CommissionView({
     {
       title: "医疗机构",
       key: "org",
+      width: 188,
       render: (_, r) => (
         <Space size={6} wrap>
           <Text strong>{r.dept_name}</Text>
@@ -502,13 +497,57 @@ export default function CommissionView({
       ),
     },
     {
+      title: "药品图片",
+      dataIndex: "image_url",
+      key: "image_url",
+      width: 82,
+      align: "center",
+      render: (url, r) =>
+        url ? (
+          <Image
+            src={url}
+            alt={r.common_name}
+            width={44}
+            height={44}
+            style={{
+              objectFit: "contain",
+              borderRadius: 6,
+              background: "#fff",
+              border: `1px solid ${token.colorBorderSecondary}`,
+              padding: 2,
+              display: "block",
+            }}
+            preview={{ zIndex: 1090 }}
+          />
+        ) : (
+          <Flex
+            align="center"
+            justify="center"
+            title="暂无药盒图片"
+            style={{
+              width: 44,
+              height: 44,
+              margin: "0 auto",
+              borderRadius: 6,
+              background: token.colorFillAlter,
+              border: `1px dashed ${token.colorBorderSecondary}`,
+              color: token.colorTextQuaternary,
+              fontSize: 16,
+            }}
+          >
+            <MedicineBoxOutlined />
+          </Flex>
+        ),
+    },
+    {
       title: "登记品规",
       key: "drug",
+      width: 196,
       render: (_, r) => (
         <div>
           <Button
             type="link"
-            style={{ padding: 0, height: "auto", fontWeight: 600 }}
+            style={{ padding: 0, height: "auto", fontWeight: 600, whiteSpace: "normal", textAlign: "left" }}
             onClick={() => onOpenMonograph(r.std_drug_id)}
           >
             {r.common_name}
@@ -520,7 +559,7 @@ export default function CommissionView({
     {
       title: "数量 / 人群",
       key: "qty_age",
-      width: 132,
+      width: 126,
       render: (_, r) => (
         <Space size={6}>
           <span className="tabular-nums" style={{ fontWeight: 600 }}>
@@ -536,12 +575,13 @@ export default function CommissionView({
       title: "来源渠道",
       dataIndex: "source_channel",
       key: "source_channel",
-      width: 116,
+      width: 110,
       render: (v) => <Tag variant="filled">{v}</Tag>,
     },
     {
       title: "医院核实情况",
       key: "verify",
+      width: 156,
       render: (_, r) => (
         <div>
           <Text style={{ fontSize: 13 }}>{r.verify_type}</Text>
@@ -556,7 +596,7 @@ export default function CommissionView({
     {
       title: "办理进度",
       key: "status",
-      width: 112,
+      width: 96,
       render: (_, r) => {
         const colorMap = {
           已满足: "success",
@@ -624,7 +664,52 @@ export default function CommissionView({
 
   const isChatView = activeNav === "chat";
   const isNewChatActive = isChatView && (!activeThread || activeThread.turns.length === 0);
-  const showMonthFilter = activeNav === "overview" || activeNav === "shortages";
+  const showMonthFilter = activeNav === "overview";
+
+  const handleSelectNav = (key) => {
+    if (key === "overview") {
+      setOverviewTab("overview");
+    }
+    setActiveNav(key);
+  };
+
+  const statusPillOptions = useMemo(() => {
+    const counts = { 待核实: 0, 处理中: 0, 已满足: 0, 未解决: 0 };
+    for (const r of shortages) {
+      if (counts[r.status] !== undefined) counts[r.status] += 1;
+    }
+    return [
+      { value: "all", label: `全部 (${shortages.length})` },
+      { value: "unmet", label: `未满足 (${kpi?.pending ?? 0})` },
+      { value: "待核实", label: `待核实 (${counts["待核实"]})` },
+      { value: "处理中", label: `处理中 (${counts["处理中"]})` },
+      { value: "已满足", label: `已满足 (${counts["已满足"]})` },
+      { value: "未解决", label: `未解决 (${counts["未解决"]})` },
+    ];
+  }, [shortages, kpi]);
+
+  const overviewTopbarTitle = (
+    <div className="wb-header-tabs" role="tablist" aria-label="供需监测视图切换">
+      <button
+        type="button"
+        role="tab"
+        aria-selected={overviewTab === "overview"}
+        className={`wb-header-tab ${overviewTab === "overview" ? "is-active" : ""}`}
+        onClick={() => setOverviewTab("overview")}
+      >
+        供需全景
+      </button>
+      <button
+        type="button"
+        role="tab"
+        aria-selected={overviewTab === "shortages"}
+        className={`wb-header-tab ${overviewTab === "shortages" ? "is-active" : ""}`}
+        onClick={() => setOverviewTab("shortages")}
+      >
+        缺药登记
+      </button>
+    </div>
+  );
 
   return (
     <AdminLayout
@@ -634,7 +719,7 @@ export default function CommissionView({
       activeScopeKey={scope}
       navItems={navItems}
       activeNav={activeNav}
-      onSelectNav={setActiveNav}
+      onSelectNav={handleSelectNav}
       onNewChatTask={() => {
         onNewChat?.();
         setActiveNav("chat");
@@ -660,10 +745,13 @@ export default function CommissionView({
       isDark={isDark}
       onToggleTheme={onToggleTheme}
       isChatView={isChatView}
+      scrollResetKey={overviewTab}
       pageTitle={
         isChatView
           ? activeThread?.title || "药事智能体"
-          : `${currentScopeLabel} · ${NAV_TITLES[activeNav] || ""}`
+          : activeNav === "overview"
+            ? overviewTopbarTitle
+            : `${currentScopeLabel} · ${NAV_TITLES[activeNav] || ""}`
       }
     >
       {/* 视图 0：WorkBuddy 对话任务视图（空态居中 / 对话态 Bubble.List 在上 + Sender 吸底） */}
@@ -691,8 +779,8 @@ export default function CommissionView({
         />
       )}
 
-      {/* 视图 1：省级 / 医共体供需全景（仅在此页展示 4 张 KPI 卡，大数字统一归黑并支持点击钻取） */}
-      {activeNav === "overview" && overview && (
+      {/* 视图 1A：省级 / 医共体供需全景（顶部 Tab「供需全景」） */}
+      {activeNav === "overview" && overviewTab === "overview" && overview && (
         <Space orientation="vertical" size={16} style={{ width: "100%" }}>
           <Row gutter={[14, 14]}>
             <Col xs={24} sm={12} lg={6}>
@@ -836,40 +924,24 @@ export default function CommissionView({
         </Space>
       )}
 
-      {/* 视图 1.5：缺药登记明细（省端/医共体只读督办台账，支持从全景各院一键下钻） */}
-      {activeNav === "shortages" && (
-        <Card
-          title="患者缺药登记明细（监管只读）"
-          extra={
-            <Tag variant="filled" className="tabular-nums">
-              共 {filteredShortages.length} / {shortages.length} 笔
-            </Tag>
-          }
-          styles={{ body: { padding: 0 } }}
-        >
-          <Flex
-            align="center"
-            justify="space-between"
-            wrap="wrap"
-            gap={10}
-            style={{
-              padding: "12px 16px",
-              borderBottom: `1px solid ${token.colorBorderSecondary}`,
-            }}
-          >
-            <Segmented
-              size="small"
-              value={shortageStatusFilter}
-              onChange={setShortageStatusFilter}
-              options={[
-                { label: "全部", value: "all" },
-                { label: `未满足 (${kpi?.pending ?? 0})`, value: "unmet" },
-                { label: "待核实", value: "待核实" },
-                { label: "处理中", value: "处理中" },
-                { label: "已满足", value: "已满足" },
-                { label: "未解决", value: "未解决" },
-              ]}
-            />
+      {/* 视图 1B：缺药登记明细（顶部 Tab「缺药登记」，省端/医共体只读督办台账） */}
+      {activeNav === "overview" && overviewTab === "shortages" && (
+        <Space orientation="vertical" size={14} style={{ width: "100%" }}>
+          <Flex align="center" justify="space-between" wrap="wrap" gap={10}>
+            <div className="wb-filter-pills" role="tablist" aria-label="办理进度筛选">
+              {statusPillOptions.map((opt) => (
+                <button
+                  key={opt.value}
+                  type="button"
+                  role="tab"
+                  aria-selected={shortageStatusFilter === opt.value}
+                  className={`wb-filter-pill tabular-nums ${shortageStatusFilter === opt.value ? "is-active" : ""}`}
+                  onClick={() => setShortageStatusFilter(opt.value)}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
 
             <Space size={8} wrap>
               {scopedOrgs.length > 1 && (
@@ -923,19 +995,21 @@ export default function CommissionView({
             </Space>
           </Flex>
 
-          {filteredShortages.length === 0 ? (
-            <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="当前筛选条件下暂无缺药登记记录" style={{ padding: "36px 0" }} />
-          ) : (
-            <Table
-              rowKey="id"
-              size="small"
-              columns={shortageColumns}
-              dataSource={filteredShortages}
-              pagination={{ pageSize: 10, hideOnSinglePage: true, showSizeChanger: false }}
-              scroll={{ x: 860 }}
-            />
-          )}
-        </Card>
+          <Card styles={{ body: { padding: 0 } }}>
+            {filteredShortages.length === 0 ? (
+              <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="当前筛选条件下暂无缺药登记记录" style={{ padding: "36px 0" }} />
+            ) : (
+              <Table
+                rowKey="id"
+                size="small"
+                columns={shortageColumns}
+                dataSource={filteredShortages}
+                pagination={{ pageSize: 10, hideOnSinglePage: true, showSizeChanger: false }}
+                scroll={{ x: 1100 }}
+              />
+            )}
+          </Card>
+        </Space>
       )}
 
       {/* 视图 2：跨院余缺撮合调度（补齐在途调拨跟踪表与进入接收院处置动作） */}

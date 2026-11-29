@@ -61,6 +61,7 @@ export default function AdminLayout({
   resetting = false,
   boot,
   pageTitle,
+  scrollResetKey = "",
   headerExtra = null,
   isChatView = false,
   isDark = false,
@@ -76,7 +77,7 @@ export default function AdminLayout({
       stageRef.current.scrollTop = 0;
     }
     window.scrollTo(0, 0);
-  }, [activeNav, activeScopeKey, portal, activeThreadId]);
+  }, [activeNav, activeScopeKey, portal, activeThreadId, scrollResetKey]);
 
   // 底部组织切换菜单：整合省卫健委监管、医共体、4 家医院药师端与患者小程序
   const orgSwitchMenu = useMemo(() => {
@@ -456,12 +457,16 @@ export default function AdminLayout({
         {!isNewChatActive && (
           <header className="wb-topbar">
             <Flex align="center" gap={10} style={{ minWidth: 0, flex: 1 }}>
-              <Typography.Text
-                strong
-                style={{ fontSize: 15, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
-              >
-                {pageTitle}
-              </Typography.Text>
+              {typeof pageTitle === "string" ? (
+                <Typography.Text
+                  strong
+                  style={{ fontSize: 15, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
+                >
+                  {pageTitle}
+                </Typography.Text>
+              ) : (
+                pageTitle
+              )}
             </Flex>
 
             <Flex align="center" gap={10} style={{ flexShrink: 0 }}>

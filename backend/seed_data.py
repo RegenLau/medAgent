@@ -14,7 +14,7 @@ from datetime import date, timedelta
 
 from .config import MONOGRAPH_FIELD_KEYS, SNAPSHOT_DATE
 from .db import get_conn, init_schema
-from .seed_monographs import DDI_RULES, DRUG_CATALOG
+from .seed_monographs import DDI_RULES, DRUG_CATALOG, DRUG_IMAGE_URLS
 
 ORGS_SEED: list[dict[str, str]] = [
     {
@@ -366,6 +366,12 @@ def seed_all(*, force_reset: bool = False) -> dict[str, int]:
     with get_conn() as conn:
         exists = conn.execute("SELECT 1 FROM orgs LIMIT 1").fetchone()
         if exists and not force_reset:
+            for drug_id, img_url in DRUG_IMAGE_URLS.items():
+                if img_url:
+                    conn.execute(
+                        "UPDATE drug_master SET image_url = ? WHERE std_drug_id = ? AND COALESCE(image_url, '') = ''",
+                        (img_url, drug_id),
+                    )
             return _row_counts(conn)
 
         if force_reset:
@@ -437,8 +443,8 @@ def seed_all(*, force_reset: bool = False) -> dict[str, int]:
                     common_name, trade_name, dose_form, spec, pkg_spec, pkg_unit, convrat,
                     manufacturer, drug_type, category_l1, category_l2, release_type,
                     storage_mode, storage_note, pediatric_tag, pregnancy_tag, elderly_tag,
-                    substitution_group, purchase_price, retail_price, amend_date
-                ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                    substitution_group, purchase_price, retail_price, amend_date, image_url
+                ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                 """,
                 (
                     m["std_drug_id"],
@@ -467,6 +473,7 @@ def seed_all(*, force_reset: bool = False) -> dict[str, int]:
                     m["purchase_price"],
                     m["retail_price"],
                     m["amend_date"],
+                    DRUG_IMAGE_URLS.get(m["std_drug_id"], ""),
                 ),
             )
             conn.execute(
