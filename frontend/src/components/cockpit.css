@@ -1,6 +1,6 @@
 /* ==========================================================================
-   湖北省药事供需与余缺调度指挥舱 · HUD 精密遥测深色科技风（隔离命名空间 .ck-*）
-   网格规范：3 列对称等宽 × 3 行等高严格拉通，所有水平与垂直基准线像素级对齐。
+   湖北省药事供需与余缺调度指挥舱 · 临床医疗专业深色风 + 实时遥测动态效果
+   动效准则：只用 transform / opacity / stroke-dashoffset 合成属性，零布局抖动，悬停可打断。
    ========================================================================== */
 
 .ck-root {
@@ -12,24 +12,25 @@
   width: 100vw;
   height: 100vh;
   overflow: hidden;
-  color: #e2e8f0;
-  background-color: #030711;
+  color: #f1f5f9;
+  background-color: #050c1a;
   background-image:
-    radial-gradient(ellipse 62% 52% at 50% 42%, rgba(6, 182, 212, 0.13), transparent 72%),
-    radial-gradient(ellipse 50% 35% at 50% 0%, rgba(14, 165, 233, 0.22), transparent 65%),
-    linear-gradient(rgba(34, 211, 238, 0.032) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(34, 211, 238, 0.032) 1px, transparent 1px);
-  background-size: 100% 100%, 100% 100%, 28px 28px, 28px 28px;
+    radial-gradient(ellipse 52% 24% at 50% 0%, rgba(29, 98, 216, 0.28), transparent 72%),
+    radial-gradient(ellipse 64% 54% at 50% 45%, rgba(15, 52, 112, 0.24), transparent 75%),
+    linear-gradient(rgba(59, 130, 246, 0.03) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(59, 130, 246, 0.03) 1px, transparent 1px),
+    linear-gradient(180deg, #071226 0%, #050d1d 55%, #040a17 100%);
+  background-size: 100% 100%, 100% 100%, 32px 32px, 32px 32px, 100% 100%;
   font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Segoe UI", Roboto, sans-serif;
   color-scheme: dark;
   user-select: none;
-  animation: ckBootIn 0.22s cubic-bezier(0.2, 0, 0, 1);
+  animation: ckBootIn 0.26s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 @keyframes ckBootIn {
   from {
     opacity: 0;
-    transform: scale(0.994);
+    transform: scale(0.992);
   }
   to {
     opacity: 1;
@@ -37,7 +38,7 @@
   }
 }
 
-/* 顶部对称斜切 HUD 指挥冠 */
+/* 顶部翼展式医疗指挥梁 */
 .ck-header {
   position: relative;
   height: 52px;
@@ -47,8 +48,19 @@
   grid-template-columns: 1fr auto 1fr;
   align-items: center;
   gap: 12px;
-  background: linear-gradient(180deg, rgba(6, 13, 28, 0.96) 0%, rgba(4, 9, 20, 0.82) 100%);
-  border-bottom: 1px solid rgba(34, 211, 238, 0.2);
+  background: linear-gradient(180deg, rgba(10, 26, 58, 0.95) 0%, rgba(6, 15, 34, 0.88) 100%);
+  border-bottom: 1px solid rgba(45, 112, 204, 0.42);
+}
+
+.ck-header::after {
+  content: "";
+  position: absolute;
+  left: 24%;
+  right: 24%;
+  bottom: -1px;
+  height: 1.5px;
+  background: linear-gradient(90deg, transparent, rgba(56, 189, 248, 0.78) 50%, transparent);
+  pointer-events: none;
 }
 
 .ck-header-left {
@@ -69,53 +81,91 @@
 .ck-crown {
   position: relative;
   height: 46px;
-  padding: 0 38px;
+  padding: 0 32px;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  background: linear-gradient(180deg, rgba(24, 74, 158, 0.52) 0%, rgba(9, 27, 62, 0.86) 100%);
+  clip-path: polygon(0 0, 100% 0, calc(100% - 20px) 100%, 20px 100%);
+  border-top: 2px solid rgba(96, 165, 250, 0.75);
+  box-shadow: 0 6px 24px rgba(14, 62, 142, 0.28);
+  overflow: hidden;
+}
+
+/* 顶冠微弱流光掠影 */
+.ck-crown::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 90px;
+  background: linear-gradient(90deg, transparent, rgba(125, 211, 252, 0.16), transparent);
+  transform: skewX(-24deg) translateX(-260px);
+  animation: ckCrownSheen 7s ease-in-out infinite;
+  pointer-events: none;
+}
+
+@keyframes ckCrownSheen {
+  0%, 55% {
+    transform: skewX(-24deg) translateX(-260px);
+  }
+  100% {
+    transform: skewX(-24deg) translateX(420px);
+  }
+}
+
+.ck-crown-louvers {
+  width: 38px;
+  height: 14px;
+  flex-shrink: 0;
+  opacity: 0.85;
+}
+
+.ck-louver-bar {
+  animation: ckLouverWave 2.4s ease-in-out infinite;
+}
+
+@keyframes ckLouverWave {
+  0%, 100% {
+    opacity: 0.35;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+.ck-crown-center {
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
-  background: linear-gradient(180deg, rgba(14, 165, 233, 0.22) 0%, rgba(8, 22, 46, 0.72) 100%);
-  clip-path: polygon(0 0, 100% 0, calc(100% - 20px) 100%, 20px 100%);
-  border-top: 2px solid rgba(56, 189, 248, 0.85);
-  box-shadow: 0 6px 26px rgba(6, 182, 212, 0.22);
-}
-
-.ck-crown::after {
-  content: "";
-  position: absolute;
-  bottom: 0;
-  left: 24px;
-  right: 24px;
-  height: 1.5px;
-  background: linear-gradient(90deg, transparent, #22d3ee, transparent);
 }
 
 .ck-crown-title {
-  font-size: 16.5px;
+  font-size: 17px;
   font-weight: 700;
   letter-spacing: 1.6px;
   color: #f8fafc;
   white-space: nowrap;
-  text-shadow: 0 0 16px rgba(34, 211, 238, 0.55);
+  text-shadow: 0 2px 12px rgba(56, 189, 248, 0.38);
 }
 
 .ck-crown-sub {
-  font-size: 9.5px;
-  letter-spacing: 2.2px;
-  color: #67e8f9;
-  opacity: 0.78;
+  font-size: 9px;
+  letter-spacing: 1.8px;
+  color: #7dd3fc;
+  opacity: 0.72;
   text-transform: uppercase;
   margin-top: 1px;
 }
 
-/* 胶囊切换器与按钮 */
+/* 顶部筛选器与操作按钮 */
 .ck-seg {
   display: inline-flex;
   align-items: center;
   padding: 2px;
-  border-radius: 6px;
-  background: rgba(8, 17, 34, 0.9);
-  border: 1px solid rgba(34, 211, 238, 0.22);
+  border-radius: 5px;
+  background: rgba(8, 22, 48, 0.9);
+  border: 1px solid rgba(45, 112, 204, 0.44);
   gap: 2px;
 }
 
@@ -126,21 +176,21 @@
   font-size: 11.5px;
   font-weight: 500;
   padding: 4px 9px;
-  border-radius: 4px;
+  border-radius: 3.5px;
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition: all 0.16s ease;
   white-space: nowrap;
 }
 
 .ck-seg-btn:hover {
   color: #e2e8f0;
-  background: rgba(34, 211, 238, 0.1);
+  background: rgba(59, 130, 246, 0.16);
 }
 
 .ck-seg-btn.is-active {
-  color: #ecfeff;
-  background: linear-gradient(135deg, rgba(6, 182, 212, 0.42), rgba(37, 99, 235, 0.38));
-  box-shadow: inset 0 0 0 1px rgba(34, 211, 238, 0.65), 0 0 10px rgba(34, 211, 238, 0.25);
+  color: #f8fafc;
+  background: linear-gradient(180deg, rgba(37, 99, 235, 0.58) 0%, rgba(29, 78, 216, 0.46) 100%);
+  box-shadow: inset 0 0 0 1px rgba(96, 165, 250, 0.65);
   font-weight: 600;
 }
 
@@ -149,26 +199,26 @@
   align-items: center;
   gap: 6px;
   height: 28px;
-  padding: 0 9px;
+  padding: 0 10px;
   border-radius: 5px;
   font-size: 11px;
-  color: #94a3b8;
-  background: rgba(8, 17, 34, 0.82);
-  border: 1px solid rgba(34, 211, 238, 0.18);
+  color: #cbd5e1;
+  background: rgba(8, 22, 48, 0.85);
+  border: 1px solid rgba(45, 112, 204, 0.38);
   white-space: nowrap;
 }
 
 .ck-telemetry-pill.is-pulsing {
-  border-color: rgba(16, 185, 129, 0.7);
-  color: #6ee7b7;
+  border-color: rgba(45, 212, 191, 0.68);
+  color: #99f6e4;
 }
 
 .ck-live-dot {
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: #10b981;
-  box-shadow: 0 0 8px #10b981;
+  background: #2dd4bf;
+  box-shadow: 0 0 7px rgba(45, 212, 191, 0.8);
   animation: ckPulse 2s infinite ease-in-out;
 }
 
@@ -190,27 +240,31 @@
   height: 28px;
   padding: 0 10px;
   border-radius: 5px;
-  border: 1px solid rgba(34, 211, 238, 0.28);
-  background: rgba(8, 17, 34, 0.85);
+  border: 1px solid rgba(59, 130, 246, 0.45);
+  background: rgba(10, 28, 62, 0.88);
   color: #e2e8f0;
   font-size: 11.5px;
   font-weight: 500;
   cursor: pointer;
-  transition: border-color 0.15s ease, background-color 0.15s ease, box-shadow 0.15s ease;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
   white-space: nowrap;
 }
 
 .ck-btn:hover {
-  border-color: #22d3ee;
-  background: rgba(6, 182, 212, 0.2);
+  border-color: #60a5fa;
+  background: rgba(37, 99, 235, 0.28);
   color: #ffffff;
-  box-shadow: 0 0 12px rgba(34, 211, 238, 0.25);
 }
 
 .ck-btn-primary {
-  border-color: rgba(34, 211, 238, 0.68);
-  background: linear-gradient(135deg, rgba(6, 182, 212, 0.36), rgba(37, 99, 235, 0.38));
-  color: #ecfeff;
+  border-color: rgba(45, 212, 191, 0.65);
+  background: linear-gradient(135deg, rgba(13, 148, 136, 0.68), rgba(14, 116, 144, 0.72));
+  color: #f0fdfa;
+}
+
+.ck-btn-primary:hover {
+  border-color: #5eead4;
+  background: linear-gradient(135deg, rgba(20, 184, 166, 0.82), rgba(14, 116, 144, 0.85));
 }
 
 .ck-btn-icon {
@@ -218,7 +272,7 @@
 }
 
 /* ==========================================================================
-   核心 3 列对称 × 3 行等高扁平网格（左右严格等宽，水平参考线 100% 拉通）
+   核心 3 列对称 × 3 行等高扁平网格（0px 误差严格对齐）
    ========================================================================== */
 .ck-grid {
   flex: 1;
@@ -231,21 +285,27 @@
   overflow: hidden;
 }
 
-.ck-slot-l1 { grid-column: 1; grid-row: 1; }
-.ck-slot-l2 { grid-column: 1; grid-row: 2; }
-.ck-slot-l3 { grid-column: 1; grid-row: 3; }
+.ck-slot-l1 { grid-column: 1; grid-row: 1; animation: ckRiseIn 0.34s cubic-bezier(0.22, 1, 0.36, 1) backwards; animation-delay: 0.02s; }
+.ck-slot-l2 { grid-column: 1; grid-row: 2; animation: ckRiseIn 0.34s cubic-bezier(0.22, 1, 0.36, 1) backwards; animation-delay: 0.07s; }
+.ck-slot-l3 { grid-column: 1; grid-row: 3; animation: ckRiseIn 0.34s cubic-bezier(0.22, 1, 0.36, 1) backwards; animation-delay: 0.12s; }
+.ck-slot-c-map { grid-column: 2; grid-row: 1 / 3; animation: ckRiseIn 0.38s cubic-bezier(0.22, 1, 0.36, 1) backwards; animation-delay: 0.04s; }
+.ck-slot-c-bottom { grid-column: 2; grid-row: 3; animation: ckRiseIn 0.38s cubic-bezier(0.22, 1, 0.36, 1) backwards; animation-delay: 0.14s; }
+.ck-slot-r1 { grid-column: 3; grid-row: 1; animation: ckRiseIn 0.34s cubic-bezier(0.22, 1, 0.36, 1) backwards; animation-delay: 0.05s; }
+.ck-slot-r2 { grid-column: 3; grid-row: 2; animation: ckRiseIn 0.34s cubic-bezier(0.22, 1, 0.36, 1) backwards; animation-delay: 0.1s; }
+.ck-slot-r3 { grid-column: 3; grid-row: 3; animation: ckRiseIn 0.34s cubic-bezier(0.22, 1, 0.36, 1) backwards; animation-delay: 0.15s; }
 
-/* 中央主沙盘跨越第 1~2 行，顶边与左1/右1严丝合缝，底边与左2/右2严丝合缝 */
-.ck-slot-c-map { grid-column: 2; grid-row: 1 / 3; }
+@keyframes ckRiseIn {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
 
-/* 中央底栏矩阵位于第 3 行，顶底边与左3/右3严丝合缝 */
-.ck-slot-c-bottom { grid-column: 2; grid-row: 3; }
-
-.ck-slot-r1 { grid-column: 3; grid-row: 1; }
-.ck-slot-r2 { grid-column: 3; grid-row: 2; }
-.ck-slot-r3 { grid-column: 3; grid-row: 3; }
-
-/* HUD 切角科技面板 */
+/* 沉稳暗海蓝临床面板 */
 .ck-panel {
   position: relative;
   display: flex;
@@ -254,42 +314,48 @@
   min-width: 0;
   height: 100%;
   padding: 9px 12px;
-  background: linear-gradient(180deg, rgba(8, 18, 36, 0.86) 0%, rgba(5, 11, 24, 0.9) 100%);
-  border: 1px solid rgba(34, 211, 238, 0.18);
-  border-radius: 4px;
-  box-shadow: inset 0 0 22px rgba(6, 182, 212, 0.04), 0 8px 24px rgba(0, 0, 0, 0.4);
+  background: linear-gradient(180deg, rgba(10, 25, 54, 0.88) 0%, rgba(6, 15, 34, 0.94) 100%);
+  border: 1px solid rgba(43, 108, 196, 0.45);
+  border-radius: 6px;
+  box-shadow:
+    inset 0 1px 0 rgba(96, 165, 250, 0.16),
+    inset 0 0 20px rgba(29, 78, 216, 0.06),
+    0 6px 20px rgba(2, 6, 18, 0.48);
   overflow: hidden;
+  transition: border-color 0.2s ease;
 }
 
-/* 四角精密准星角标 */
+.ck-panel:hover {
+  border-color: rgba(96, 165, 250, 0.65);
+}
+
 .ck-panel::before {
   content: "";
   position: absolute;
   inset: 0;
   pointer-events: none;
   background:
-    linear-gradient(to right, #22d3ee 2px, transparent 2px) 0 0,
-    linear-gradient(to bottom, #22d3ee 2px, transparent 2px) 0 0,
-    linear-gradient(to left, #22d3ee 2px, transparent 2px) 100% 0,
-    linear-gradient(to bottom, #22d3ee 2px, transparent 2px) 100% 0,
-    linear-gradient(to right, rgba(34, 211, 238, 0.55) 2px, transparent 2px) 0 100%,
-    linear-gradient(to top, rgba(34, 211, 238, 0.55) 2px, transparent 2px) 0 100%,
-    linear-gradient(to left, rgba(34, 211, 238, 0.55) 2px, transparent 2px) 100% 100%,
-    linear-gradient(to top, rgba(34, 211, 238, 0.55) 2px, transparent 2px) 100% 100%;
+    linear-gradient(to right, rgba(96, 165, 250, 0.78) 1.5px, transparent 1.5px) 0 0,
+    linear-gradient(to bottom, rgba(96, 165, 250, 0.78) 1.5px, transparent 1.5px) 0 0,
+    linear-gradient(to left, rgba(96, 165, 250, 0.78) 1.5px, transparent 1.5px) 100% 0,
+    linear-gradient(to bottom, rgba(96, 165, 250, 0.78) 1.5px, transparent 1.5px) 100% 0,
+    linear-gradient(to right, rgba(56, 189, 248, 0.45) 1.5px, transparent 1.5px) 0 100%,
+    linear-gradient(to top, rgba(56, 189, 248, 0.45) 1.5px, transparent 1.5px) 0 100%,
+    linear-gradient(to left, rgba(56, 189, 248, 0.45) 1.5px, transparent 1.5px) 100% 100%,
+    linear-gradient(to top, rgba(56, 189, 248, 0.45) 1.5px, transparent 1.5px) 100% 100%;
   background-repeat: no-repeat;
   background-size: 8px 8px;
 }
 
-/* 统一全屏所有小面板表头高度（24px），确保内部图表区起点也严格水平对齐 */
 .ck-panel-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  height: 24px;
+  height: 25px;
   padding-bottom: 5px;
   margin-bottom: 5px;
-  border-bottom: 1px solid rgba(34, 211, 238, 0.12);
+  border-bottom: 1px solid rgba(43, 108, 196, 0.24);
   flex-shrink: 0;
 }
 
@@ -297,60 +363,42 @@
   display: flex;
   align-items: center;
   gap: 7px;
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 600;
-  letter-spacing: 0.5px;
-  color: #f1f5f9;
+  letter-spacing: 0.4px;
+  color: #f8fafc;
   white-space: nowrap;
 }
 
-.ck-panel-idx {
-  font-size: 10px;
-  font-weight: 700;
-  letter-spacing: 0.5px;
-  color: #22d3ee;
-  padding: 1px 5px;
-  border-radius: 2px;
-  background: rgba(6, 182, 212, 0.16);
-  border-left: 2px solid #22d3ee;
-  font-variant-numeric: tabular-nums;
-}
-
-.ck-panel-idx.is-danger {
-  color: #fb7185;
-  background: rgba(244, 63, 94, 0.16);
-  border-left-color: #fb7185;
-}
-
-.ck-panel-idx.is-amber {
-  color: #fbbf24;
-  background: rgba(245, 158, 11, 0.16);
-  border-left-color: #fbbf24;
-}
-
-.ck-panel-idx.is-emerald {
-  color: #34d399;
-  background: rgba(16, 185, 129, 0.16);
-  border-left-color: #34d399;
+.ck-title-bar {
+  width: 3px;
+  height: 13px;
+  border-radius: 1.5px;
+  background: #38bdf8;
+  box-shadow: 0 0 6px rgba(56, 189, 248, 0.65);
+  flex-shrink: 0;
 }
 
 .ck-panel-link {
   border: 0;
   background: transparent;
-  color: #38bdf8;
+  color: #60a5fa;
   font-size: 11px;
+  font-weight: 500;
   cursor: pointer;
-  padding: 1px 4px;
+  padding: 1px 5px;
   border-radius: 3px;
   white-space: nowrap;
 }
 
 .ck-panel-link:hover {
-  color: #ecfeff;
-  background: rgba(34, 211, 238, 0.16);
+  color: #f8fafc;
+  background: rgba(59, 130, 246, 0.22);
 }
 
-/* 中央主沙盘面板（Row 1~2 合并）：内嵌顶置 4 表盘带 + 宽幅 GIS 地图 */
+/* ==========================================================================
+   中央主沙盘顶置：4 色语义发光玻璃 KPI 卡片
+   ========================================================================== */
 .ck-map-master {
   padding: 9px 11px;
   gap: 8px;
@@ -359,36 +407,79 @@
 .ck-gauge-strip {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 8px;
+  gap: 9px;
   flex-shrink: 0;
 }
 
-.ck-gauge-card {
+.ck-kpi-glass {
   position: relative;
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 6px 9px;
+  gap: 10px;
+  padding: 8px 10px;
   min-width: 0;
   text-align: left;
-  border-radius: 4px;
-  background: linear-gradient(135deg, rgba(10, 24, 48, 0.85), rgba(5, 12, 26, 0.85));
-  border: 1px solid rgba(34, 211, 238, 0.16);
+  border-radius: 6px;
   cursor: pointer;
-  transition: border-color 0.16s ease, transform 0.16s ease, box-shadow 0.16s ease;
+  transition: transform 0.18s ease, filter 0.18s ease, box-shadow 0.18s ease;
   overflow: hidden;
 }
 
-.ck-gauge-card:hover {
-  border-color: rgba(34, 211, 238, 0.65);
-  transform: translateY(-1px);
-  box-shadow: 0 4px 16px rgba(6, 182, 212, 0.18);
+.ck-kpi-glass:hover {
+  transform: translateY(-1.5px);
+  filter: brightness(1.08);
 }
 
-.ck-gauge-svg {
-  width: 48px;
-  height: 48px;
+.ck-kpi-glass:active {
+  transform: translateY(0) scale(0.99);
+  transition-duration: 0.08s;
+}
+
+.ck-kpi-glass.is-crimson {
+  background: linear-gradient(135deg, rgba(153, 27, 48, 0.48) 0%, rgba(42, 11, 24, 0.82) 100%);
+  border: 1px solid rgba(244, 63, 94, 0.62);
+  box-shadow: inset 0 1px 0 rgba(253, 164, 175, 0.24), inset 0 0 18px rgba(225, 29, 72, 0.14);
+}
+
+.ck-kpi-glass.is-teal {
+  background: linear-gradient(135deg, rgba(13, 118, 104, 0.48) 0%, rgba(8, 35, 40, 0.82) 100%);
+  border: 1px solid rgba(45, 212, 191, 0.58);
+  box-shadow: inset 0 1px 0 rgba(153, 246, 228, 0.24), inset 0 0 18px rgba(20, 184, 166, 0.14);
+}
+
+.ck-kpi-glass.is-cobalt {
+  background: linear-gradient(135deg, rgba(26, 82, 184, 0.5) 0%, rgba(9, 26, 64, 0.84) 100%);
+  border: 1px solid rgba(59, 130, 246, 0.65);
+  box-shadow: inset 0 1px 0 rgba(147, 197, 253, 0.24), inset 0 0 18px rgba(37, 99, 235, 0.16);
+}
+
+.ck-kpi-glass.is-amber {
+  background: linear-gradient(135deg, rgba(146, 88, 14, 0.48) 0%, rgba(40, 24, 9, 0.82) 100%);
+  border: 1px solid rgba(245, 158, 11, 0.6);
+  box-shadow: inset 0 1px 0 rgba(253, 230, 138, 0.24), inset 0 0 18px rgba(217, 119, 6, 0.14);
+}
+
+.ck-hex-badge {
+  width: 42px;
+  height: 44px;
   flex-shrink: 0;
+}
+
+.ck-hex-pulse {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: ckHexBreath 2.6s ease-in-out infinite;
+}
+
+@keyframes ckHexBreath {
+  0%, 100% {
+    opacity: 0.92;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.48;
+    transform: scale(0.95);
+  }
 }
 
 .ck-gauge-info {
@@ -398,44 +489,47 @@
 
 .ck-gauge-label {
   font-size: 10.5px;
-  color: #94a3b8;
+  color: #cbd5e1;
+  font-weight: 500;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
 .ck-gauge-val {
-  font-size: 20px;
-  font-weight: 700;
-  line-height: 1.12;
+  font-size: 22px;
+  font-weight: 800;
+  line-height: 1.1;
   margin-top: 2px;
+  color: #ffffff;
   display: flex;
   align-items: baseline;
   gap: 3px;
 }
 
 .ck-gauge-unit {
-  font-size: 10px;
-  font-weight: 500;
-  color: #94a3b8;
+  font-size: 11px;
+  font-weight: 600;
+  color: #cbd5e1;
 }
 
 .ck-gauge-sub {
   font-size: 10px;
-  color: #64748b;
+  color: #94a3b8;
   margin-top: 2px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
+/* 中央 GIS 地图包裹层 */
 .ck-gis-wrap {
   position: relative;
   flex: 1;
   min-height: 0;
-  border-radius: 4px;
-  background: radial-gradient(circle at 50% 52%, rgba(8, 47, 73, 0.44) 0%, rgba(3, 8, 18, 0.68) 74%);
-  border: 1px solid rgba(34, 211, 238, 0.12);
+  border-radius: 5px;
+  background: radial-gradient(circle at 50% 52%, rgba(20, 62, 130, 0.34) 0%, rgba(5, 13, 30, 0.82) 74%);
+  border: 1px solid rgba(43, 108, 196, 0.28);
   overflow: hidden;
 }
 
@@ -452,12 +546,12 @@
   display: flex;
   flex-direction: column;
   gap: 4px;
-  padding: 5px 8px;
-  border-radius: 4px;
-  background: rgba(3, 8, 18, 0.76);
-  border: 1px solid rgba(34, 211, 238, 0.18);
+  padding: 6px 9px;
+  border-radius: 5px;
+  background: rgba(6, 16, 36, 0.86);
+  border: 1px solid rgba(43, 108, 196, 0.38);
   font-size: 10px;
-  color: #94a3b8;
+  color: #cbd5e1;
   pointer-events: none;
 }
 
@@ -468,12 +562,54 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 4px 9px;
-  border-radius: 4px;
-  background: rgba(3, 8, 18, 0.8);
-  border: 1px solid rgba(34, 211, 238, 0.24);
+  padding: 4px 10px;
+  border-radius: 5px;
+  background: rgba(6, 16, 36, 0.88);
+  border: 1px solid rgba(56, 189, 248, 0.42);
   font-size: 10.5px;
-  color: #cbd5e1;
+  color: #e2e8f0;
+}
+
+/* 地图底部悬浮：实时跨院调剂流向轮播胶囊（悬停暂停可点击） */
+.ck-gis-ticker {
+  position: absolute;
+  bottom: 8px;
+  left: 45%;
+  transform: translateX(-50%);
+  max-width: calc(100% - 24px);
+  height: 24px;
+  padding: 0 12px;
+  border-radius: 999px;
+  background: rgba(7, 20, 46, 0.9);
+  border: 1px solid rgba(56, 189, 248, 0.42);
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 10.5px;
+  color: #e2e8f0;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: border-color 0.16s ease, background-color 0.16s ease;
+}
+
+.ck-gis-ticker:hover {
+  border-color: #5eead4;
+  background: rgba(12, 34, 74, 0.96);
+}
+
+.ck-ticker-fade {
+  animation: ckTickerSwap 0.32s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes ckTickerSwap {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
 
 .ck-legend-row {
@@ -483,8 +619,8 @@
 }
 
 .ck-dot {
-  width: 6px;
-  height: 6px;
+  width: 6.5px;
+  height: 6.5px;
   border-radius: 50%;
   flex-shrink: 0;
 }
@@ -504,6 +640,24 @@
   flex-shrink: 0;
 }
 
+.ck-gear-spin {
+  transform-origin: 58px 58px;
+  animation: ckSpinReverse 48s linear infinite;
+}
+
+@keyframes ckSpinReverse {
+  from {
+    transform: rotate(360deg);
+  }
+  to {
+    transform: rotate(0deg);
+  }
+}
+
+.ck-arc-smooth {
+  transition: stroke-dasharray 0.55s cubic-bezier(0.22, 1, 0.36, 1), stroke-dashoffset 0.55s cubic-bezier(0.22, 1, 0.36, 1), stroke-width 0.18s ease;
+}
+
 .ck-donut-legend {
   flex: 1;
   min-width: 0;
@@ -515,16 +669,18 @@
 .ck-stat-cell {
   text-align: left;
   padding: 6px 7px;
-  border-radius: 4px;
-  background: rgba(12, 23, 44, 0.72);
-  border: 1px solid rgba(56, 189, 248, 0.14);
+  border-radius: 5px;
+  background: rgba(12, 30, 64, 0.72);
+  border: 1px solid rgba(43, 108, 196, 0.3);
   cursor: pointer;
-  transition: border-color 0.15s ease, background-color 0.15s ease;
+  transition: border-color 0.16s ease, background-color 0.16s ease, transform 0.16s ease;
 }
 
-.ck-stat-cell:hover {
-  border-color: rgba(34, 211, 238, 0.55);
-  background: rgba(6, 182, 212, 0.12);
+.ck-stat-cell:hover,
+.ck-stat-cell.is-active {
+  border-color: #60a5fa;
+  background: rgba(30, 64, 138, 0.48);
+  transform: translateY(-1px);
 }
 
 .ck-stat-cell-k {
@@ -537,7 +693,7 @@
 }
 
 .ck-stat-cell-v {
-  font-size: 15px;
+  font-size: 15.5px;
   font-weight: 700;
   color: #f8fafc;
   margin-top: 2px;
@@ -558,12 +714,22 @@
   flex-shrink: 0;
 }
 
+.ck-rose-sector {
+  transform-origin: 66px 66px;
+  transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1), fill-opacity 0.24s ease;
+  cursor: pointer;
+}
+
+.ck-rose-sector.is-lit {
+  transform: scale(1.06);
+}
+
 .ck-rose-legend {
   flex: 1;
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 4px;
 }
 
 .ck-rose-item {
@@ -571,8 +737,17 @@
   align-items: center;
   justify-content: space-between;
   gap: 6px;
+  padding: 2px 5px;
+  border-radius: 4px;
   font-size: 10.5px;
   color: #cbd5e1;
+  transition: background-color 0.2s ease, color 0.2s ease;
+  cursor: default;
+}
+
+.ck-rose-item.is-lit {
+  background: rgba(56, 189, 248, 0.18);
+  color: #ffffff;
 }
 
 .ck-rose-name {
@@ -589,25 +764,101 @@
 .ck-matrix-legend {
   display: inline-flex;
   align-items: center;
-  gap: 10px;
+  gap: 9px;
   font-size: 10px;
   color: #94a3b8;
+  min-width: 0;
+}
+
+.ck-scan-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 7px;
+  border-radius: 4px;
+  background: rgba(13, 148, 136, 0.18);
+  border: 1px solid rgba(45, 212, 191, 0.38);
+  color: #99f6e4;
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+.ck-scan-col {
+  transition: x 0.34s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s ease;
+  pointer-events: none;
 }
 
 .ck-heat-cell {
   cursor: pointer;
-  transition: opacity 0.14s ease;
+}
+
+.ck-heat-cell rect {
+  transition: stroke 0.18s ease, stroke-width 0.18s ease, fill-opacity 0.18s ease;
 }
 
 .ck-heat-cell:hover rect {
-  stroke: #ffffff !important;
-  stroke-width: 1.4px !important;
+  stroke: #f8fafc !important;
+  stroke-width: 1.5px !important;
 }
 
-/* 动效：罗盘慢速扫描、流光飞线、声呐脉冲 */
+.ck-bullet-row .ck-bullet-bg {
+  transition: fill 0.16s ease;
+}
+
+.ck-bullet-row:hover .ck-bullet-bg {
+  fill: rgba(37, 99, 235, 0.34);
+}
+
+/* 零库存红格告警呼吸 */
+.ck-zero-pulse {
+  animation: ckZeroAlert 2.2s ease-in-out infinite;
+}
+
+@keyframes ckZeroAlert {
+  0%, 100% {
+    stroke-opacity: 1;
+    fill-opacity: 1;
+  }
+  50% {
+    stroke-opacity: 0.45;
+    fill-opacity: 0.62;
+  }
+}
+
+/* SVG 柱条平滑生长与伸缩过渡 */
+.ck-bar-smooth {
+  transition: width 0.52s cubic-bezier(0.22, 1, 0.36, 1), height 0.52s cubic-bezier(0.22, 1, 0.36, 1), x 0.52s cubic-bezier(0.22, 1, 0.36, 1), y 0.52s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* 五维雷达极坐标扫描指针 */
+.ck-radar-sweep {
+  transform-origin: 150px 92px;
+  animation: ckSpin 9s linear infinite;
+  pointer-events: none;
+}
+
+.ck-radar-poly {
+  transition: all 0.5s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* 通用动效：罗盘慢扫、流光飞线、卫星脉冲、声呐波纹 */
 .ck-flow-anim {
   stroke-dasharray: 6 6;
-  animation: ckDashMove 1.5s linear infinite;
+  animation: ckDashMove 1.6s linear infinite;
+}
+
+.ck-sat-flow {
+  stroke-dasharray: 2.5 3.5;
+  animation: ckSatMove 1.8s linear infinite;
+}
+
+@keyframes ckSatMove {
+  from {
+    stroke-dashoffset: 12;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
 }
 
 @keyframes ckDashMove {
@@ -627,11 +878,11 @@
 
 @keyframes ckSonarWave {
   0% {
-    transform: scale(0.7);
+    transform: scale(0.72);
     opacity: 0.9;
   }
   100% {
-    transform: scale(2.35);
+    transform: scale(2.3);
     opacity: 0;
   }
 }
@@ -665,20 +916,20 @@
   height: 28px;
   padding: 0 11px;
   border-radius: 7px;
-  border: 1px solid rgba(34, 211, 238, 0.42);
-  background: linear-gradient(135deg, #060d1f 0%, #0d2346 100%);
-  color: #e0f2fe;
+  border: 1px solid rgba(59, 130, 246, 0.48);
+  background: linear-gradient(135deg, #091a3a 0%, #12366e 100%);
+  color: #f1f5f9;
   font-size: 12px;
   font-weight: 600;
   cursor: pointer;
-  box-shadow: 0 1px 5px rgba(2, 132, 199, 0.22);
+  box-shadow: 0 1px 5px rgba(15, 52, 112, 0.28);
   transition: transform 0.15s ease, box-shadow 0.15s ease, border-color 0.15s ease;
 }
 
 .wb-cockpit-entry:hover {
-  border-color: #22d3ee;
+  border-color: #60a5fa;
   color: #ffffff;
-  box-shadow: 0 0 14px rgba(34, 211, 238, 0.36);
+  box-shadow: 0 0 12px rgba(59, 130, 246, 0.38);
   transform: translateY(-0.5px);
 }
 
@@ -686,8 +937,8 @@
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: #22d3ee;
-  box-shadow: 0 0 8px #22d3ee;
+  background: #2dd4bf;
+  box-shadow: 0 0 7px #2dd4bf;
 }
 
 /* 中窄屏优雅降级 */
@@ -734,16 +985,31 @@
   }
 }
 
-/* 严格遵守系统「减少动态效果」设置 */
+/* 严格遵守系统「减少动态效果」设置：停用全部循环扫描与脉冲 */
 @media (prefers-reduced-motion: reduce) {
   .ck-root,
+  .ck-crown::before,
+  .ck-louver-bar,
   .ck-live-dot,
+  .ck-slot-l1, .ck-slot-l2, .ck-slot-l3,
+  .ck-slot-c-map, .ck-slot-c-bottom,
+  .ck-slot-r1, .ck-slot-r2, .ck-slot-r3,
+  .ck-hex-pulse,
+  .ck-ticker-fade,
+  .ck-gear-spin,
+  .ck-zero-pulse,
+  .ck-radar-sweep,
   .ck-flow-anim,
+  .ck-sat-flow,
   .ck-sonar,
   .ck-compass-spin {
     animation: none !important;
   }
-  .ck-gauge-card,
+  .ck-kpi-glass,
+  .ck-arc-smooth,
+  .ck-bar-smooth,
+  .ck-scan-col,
+  .ck-rose-sector,
   .ck-btn,
   .wb-cockpit-entry {
     transition: none !important;

@@ -1,0 +1,1365 @@
+/* AI 数智人药师小程序端（/miniapp）独立样式表 */
+
+.ma-page {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+}
+
+.ma-header {
+  min-height: 54px;
+  padding: 8px 20px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  position: sticky;
+  top: 0;
+  z-index: 30;
+}
+
+.ma-stage {
+  flex: 1;
+  max-width: 1160px;
+  width: 100%;
+  margin: 0 auto;
+  padding: 16px 20px 20px;
+  display: flex;
+  align-items: center;
+}
+
+.ma-layout {
+  width: 100%;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 32px;
+}
+
+.ma-phone-col {
+  flex: 0 0 auto;
+  display: flex;
+  justify-content: center;
+}
+
+.ma-phone-frame {
+  position: relative;
+  flex-shrink: 0;
+}
+
+.ma-side-col {
+  flex: 1 1 360px;
+  min-width: 0;
+  max-width: 620px;
+}
+
+/* 仿真真机外框：严格包裹 390×844 标准 iPhone 逻辑视口（19.5:9），通过外层等比缩放适配一屏 */
+.ma-phone-shell {
+  position: relative;
+  width: 414px;
+  height: 868px;
+  flex-shrink: 0;
+  transform-origin: top left;
+  border-radius: 54px;
+  padding: 12px;
+  background: linear-gradient(145deg, #2d303c 0%, #171820 50%, #242733 100%);
+  box-shadow:
+    0 24px 54px rgba(20, 24, 46, 0.18),
+    0 4px 14px rgba(20, 24, 46, 0.08),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.16);
+  display: flex;
+}
+
+.ma-phone-shell::before {
+  content: "";
+  position: absolute;
+  left: -3px;
+  top: 158px;
+  width: 3px;
+  height: 30px;
+  border-radius: 2px 0 0 2px;
+  background: #2f323f;
+  box-shadow:
+    0 50px 0 0 #2f323f,
+    0 104px 0 0 #2f323f;
+}
+
+.ma-phone-shell::after {
+  content: "";
+  position: absolute;
+  right: -3px;
+  top: 224px;
+  width: 3px;
+  height: 76px;
+  border-radius: 0 2px 2px 0;
+  background: #2f323f;
+}
+
+.ma-page.is-dark .ma-phone-shell {
+  box-shadow:
+    0 28px 64px rgba(0, 0, 0, 0.58),
+    0 0 0 1px rgba(255, 255, 255, 0.12),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.12);
+}
+
+/* 手机内部独立屏幕：严格 390×844 标准真机尺寸 */
+.ma-screen {
+  position: relative;
+  width: 390px;
+  height: 844px;
+  border-radius: 42px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  color: #1d2129;
+  font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  background:
+    radial-gradient(110% 34% at 88% 0%, rgba(196, 206, 255, 0.52) 0%, rgba(232, 236, 255, 0.18) 58%, rgba(245, 246, 250, 0) 100%),
+    linear-gradient(180deg, #e7ebff 0%, #eff2ff 14%, #f5f6fa 34%, #f5f6fa 100%);
+}
+
+/* 顶部状态栏与微信导航栏（匹配真实 iPhone 44px 状态栏 + 44px 导航栏） */
+.ma-topbar {
+  flex-shrink: 0;
+  padding: 12px 16px 6px;
+  user-select: none;
+}
+
+.ma-statusbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 28px;
+  padding: 0 10px 6px;
+  font-size: 14px;
+  font-weight: 600;
+  color: #11131a;
+  letter-spacing: 0.01em;
+}
+
+.ma-status-icons {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.ma-battery {
+  display: inline-flex;
+  align-items: center;
+  gap: 1.5px;
+}
+
+.ma-battery-body {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  height: 13px;
+  padding: 0 3px;
+  border-radius: 4px;
+  background: #11131a;
+  color: #ffffff;
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.ma-battery-cap {
+  width: 2px;
+  height: 5px;
+  border-radius: 0 1px 1px 0;
+  background: rgba(17, 19, 26, 0.45);
+}
+
+.ma-navbar {
+  position: relative;
+  height: 40px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.ma-nav-back {
+  width: 34px;
+  height: 34px;
+  margin-left: -6px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: #1d2129;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background-color 0.16s ease, transform 0.14s ease;
+}
+
+.ma-nav-back:hover {
+  background: rgba(90, 82, 247, 0.08);
+}
+
+.ma-nav-back:active {
+  transform: scale(0.93);
+}
+
+.ma-nav-title {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  font-size: 17px;
+  font-weight: 600;
+  color: #161922;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+}
+
+.ma-wx-capsule {
+  display: inline-flex;
+  align-items: center;
+  height: 30px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.72);
+  border: 1px solid rgba(17, 24, 39, 0.09);
+  backdrop-filter: blur(8px);
+}
+
+.ma-wx-capsule-btn {
+  width: 34px;
+  height: 24px;
+  border: 0;
+  background: transparent;
+  color: #161922;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+}
+
+.ma-wx-capsule-divider {
+  width: 1px;
+  height: 15px;
+  background: rgba(17, 24, 39, 0.14);
+}
+
+/* 可滚动正文区域 */
+.ma-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 6px 14px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  scrollbar-width: none;
+}
+
+.ma-body::-webkit-scrollbar {
+  width: 0;
+  height: 0;
+}
+
+/* 顶部柔和浅紫蓝提示条（还原参考图 1） */
+.ma-notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 13px;
+  background: linear-gradient(135deg, rgba(226, 232, 255, 0.92) 0%, rgba(212, 222, 255, 0.78) 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.65);
+}
+
+.ma-notice-text {
+  font-size: 12.5px;
+  line-height: 1.62;
+  color: #5b6275;
+}
+
+.ma-progress-pill {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid rgba(90, 82, 247, 0.18);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.86);
+  color: #554cf5;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 0.16s ease, border-color 0.16s ease, transform 0.14s ease;
+}
+
+.ma-progress-pill:hover {
+  background: #ffffff;
+  border-color: rgba(90, 82, 247, 0.36);
+}
+
+.ma-progress-pill:active {
+  transform: scale(0.96);
+}
+
+.ma-progress-badge {
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: #5a52f7;
+  color: #ffffff;
+  font-size: 10.5px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* 白色圆角表单/需求卡片 */
+.ma-card {
+  background: #ffffff;
+  border-radius: 15px;
+  box-shadow: 0 4px 16px rgba(34, 42, 84, 0.045);
+}
+
+.ma-form-card {
+  padding: 2px 16px;
+}
+
+.ma-form-row {
+  min-height: 54px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  border-bottom: 1px solid #f2f3f7;
+}
+
+.ma-form-row:last-child {
+  border-bottom: 0;
+}
+
+.ma-form-row.is-clickable {
+  width: 100%;
+  padding: 0;
+  border-left: 0;
+  border-right: 0;
+  border-top: 0;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  transition: opacity 0.15s ease;
+}
+
+.ma-form-row.is-clickable:active {
+  opacity: 0.72;
+}
+
+.ma-field-label {
+  flex-shrink: 0;
+  font-size: 15px;
+  font-weight: 400;
+  color: #1d2129;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.ma-required {
+  color: #f04438;
+  font-size: 14px;
+  line-height: 1;
+}
+
+.ma-field-value {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  font-size: 14.5px;
+  color: #1d2129;
+}
+
+.ma-field-value.is-placeholder {
+  color: #a6abb8;
+}
+
+.ma-field-value-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: right;
+}
+
+.ma-field-chevron {
+  flex-shrink: 0;
+  color: #b4b9c6;
+  font-size: 12px;
+}
+
+.ma-clean-input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  text-align: right;
+  font-size: 14.5px;
+  color: #1d2129;
+  font-family: inherit;
+  padding: 6px 0;
+}
+
+.ma-clean-input::placeholder {
+  color: #a6abb8;
+}
+
+.ma-clean-date {
+  border: 0;
+  outline: none;
+  background: transparent;
+  font-size: 14px;
+  color: #1d2129;
+  font-family: inherit;
+  text-align: right;
+  cursor: pointer;
+  padding: 4px 0;
+}
+
+/* 用药人群内联单选胶囊 */
+.ma-age-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ma-age-chip {
+  height: 28px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 1px solid #eceef4;
+  background: #f6f7fb;
+  color: #5b6275;
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease, transform 0.12s ease;
+}
+
+.ma-age-chip:hover {
+  border-color: #c8cbfa;
+  color: #4f46e5;
+}
+
+.ma-age-chip:active {
+  transform: scale(0.95);
+}
+
+.ma-age-chip.is-active {
+  border-color: #5a52f7;
+  background: #efeefe;
+  color: #544bf5;
+  font-weight: 600;
+}
+
+/* 购药/缺药需求卡片 */
+.ma-demand-card {
+  padding: 16px;
+}
+
+.ma-demand-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ma-demand-title {
+  font-size: 15px;
+  font-weight: 500;
+  color: #1d2129;
+}
+
+.ma-demand-limit {
+  font-size: 13.5px;
+  font-weight: 400;
+  color: #4e5466;
+}
+
+.ma-add-drug-btn {
+  width: calc(100% - 28px);
+  margin: 18px auto 6px;
+  height: 46px;
+  border-radius: 11px;
+  border: 1px solid #c3c4f8;
+  background: #ffffff;
+  color: #5850f5;
+  font-size: 15.5px;
+  font-weight: 500;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  cursor: pointer;
+  transition: background-color 0.16s ease, border-color 0.16s ease, transform 0.14s ease;
+}
+
+.ma-add-drug-btn:hover {
+  background: #f5f5ff;
+  border-color: #9e9cf5;
+}
+
+.ma-add-drug-btn:active {
+  transform: scale(0.985);
+}
+
+.ma-add-drug-btn.is-compact {
+  width: 100%;
+  margin: 12px 0 0;
+  height: 40px;
+  font-size: 14px;
+  border-style: dashed;
+}
+
+/* 已添加药品条目 */
+.ma-selected-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 14px;
+}
+
+.ma-selected-item {
+  border: 1px solid #eef0f7;
+  background: #fafbff;
+  border-radius: 12px;
+  padding: 11px;
+  transition: border-color 0.16s ease;
+}
+
+.ma-selected-top {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.ma-drug-thumb {
+  width: 54px;
+  height: 54px;
+  border-radius: 8px;
+  background: #ffffff;
+  border: 1px solid #eef0f5;
+  padding: 3px;
+  object-fit: contain;
+  flex-shrink: 0;
+  display: block;
+}
+
+.ma-drug-thumb-fallback {
+  width: 54px;
+  height: 54px;
+  border-radius: 8px;
+  background: #f1f2fe;
+  border: 1px solid #e2e4fb;
+  color: #5a52f7;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 20px;
+  flex-shrink: 0;
+}
+
+.ma-drug-meta {
+  flex: 1;
+  min-width: 0;
+}
+
+.ma-drug-title-line {
+  display: block;
+  line-height: 1.42;
+}
+
+.ma-in-hosp-tag {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: #14b8a6;
+  color: #ffffff;
+  font-size: 10.5px;
+  font-weight: 600;
+  vertical-align: 1.5px;
+  margin-right: 5px;
+}
+
+.ma-cold-tag {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: #fff1f0;
+  border: 1px solid #ffccc7;
+  color: #cf1322;
+  font-size: 10.5px;
+  font-weight: 500;
+  vertical-align: 1.5px;
+  margin-right: 5px;
+}
+
+.ma-drug-name {
+  font-size: 14px;
+  font-weight: 600;
+  color: #1d2129;
+  word-break: break-word;
+}
+
+.ma-drug-sub {
+  margin-top: 3px;
+  font-size: 12px;
+  color: #7c8292;
+  line-height: 1.45;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ma-remove-btn {
+  width: 24px;
+  height: 24px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: #9ba1b0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+.ma-remove-btn:hover {
+  background: rgba(240, 68, 56, 0.08);
+  color: #f04438;
+}
+
+.ma-selected-note {
+  margin-top: 8px;
+  padding: 7px 9px;
+  border-radius: 8px;
+  background: #ffffff;
+  border: 1px solid #edf0f8;
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: #5b6275;
+}
+
+.ma-selected-note-warn {
+  margin-top: 3px;
+  color: #d92d20;
+}
+
+.ma-selected-foot {
+  margin-top: 9px;
+  padding-top: 8px;
+  border-top: 1px dashed #e6e9f2;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ma-channel-chip {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 6px;
+  background: #eff0fe;
+  color: #554cf5;
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.ma-mono-link {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  color: #554cf5;
+  font-size: 12px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  cursor: pointer;
+}
+
+.ma-mono-link:hover {
+  text-decoration: underline;
+}
+
+/* 数量步进器 */
+.ma-stepper {
+  display: inline-flex;
+  align-items: center;
+  background: #ffffff;
+  border: 1px solid #e4e7f0;
+  border-radius: 999px;
+  height: 26px;
+  padding: 0 2px;
+}
+
+.ma-stepper-btn {
+  width: 22px;
+  height: 22px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: #4e5466;
+  font-size: 13px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+.ma-stepper-btn:hover:not(:disabled) {
+  background: #f1f2fe;
+  color: #554cf5;
+}
+
+.ma-stepper-btn:disabled {
+  color: #cbd0dc;
+  cursor: not-allowed;
+}
+
+.ma-stepper-val {
+  min-width: 34px;
+  text-align: center;
+  font-size: 12px;
+  font-weight: 600;
+  color: #1d2129;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 底部吸底提交栏（精确还原参考图 1） */
+.ma-footer {
+  flex-shrink: 0;
+  background: #ffffff;
+  padding: 12px 16px 8px;
+  box-shadow: 0 -4px 16px rgba(20, 26, 56, 0.045);
+  z-index: 5;
+}
+
+.ma-submit-btn {
+  width: 100%;
+  height: 46px;
+  border: 0;
+  border-radius: 10px;
+  background: linear-gradient(90deg, #6962ff 0%, #554cf5 100%);
+  color: #ffffff;
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+  box-shadow: 0 6px 16px rgba(88, 80, 245, 0.24);
+  transition: opacity 0.16s ease, transform 0.14s ease, box-shadow 0.16s ease;
+}
+
+.ma-submit-btn:hover:not(:disabled) {
+  box-shadow: 0 8px 20px rgba(88, 80, 245, 0.32);
+}
+
+.ma-submit-btn:active:not(:disabled) {
+  transform: scale(0.985);
+}
+
+.ma-submit-btn.is-incomplete {
+  background: linear-gradient(90deg, #a6a2fb 0%, #9690f8 100%);
+  box-shadow: none;
+}
+
+.ma-submit-btn:disabled {
+  opacity: 0.72;
+  cursor: wait;
+}
+
+.ma-home-indicator {
+  width: 128px;
+  height: 4.5px;
+  border-radius: 999px;
+  background: #1a1c24;
+  margin: 12px auto 2px;
+  opacity: 0.85;
+}
+
+/* 手机内轻提示 Toast */
+.ma-inner-toast {
+  position: absolute;
+  left: 50%;
+  bottom: 92px;
+  transform: translateX(-50%);
+  z-index: 40;
+  max-width: calc(100% - 40px);
+  padding: 9px 14px;
+  border-radius: 10px;
+  background: rgba(22, 25, 34, 0.88);
+  color: #ffffff;
+  font-size: 12.5px;
+  line-height: 1.45;
+  text-align: center;
+  backdrop-filter: blur(8px);
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.18);
+  animation: maFadeUp 0.2s cubic-bezier(0.22, 1, 0.36, 1) both;
+  pointer-events: none;
+}
+
+/* 手机内部底部半屏弹窗（精确还原参考图 2） */
+.ma-sheet-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 30;
+  background: rgba(15, 19, 36, 0.48);
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  animation: maBackdropIn 0.2s ease both;
+}
+
+.ma-sheet {
+  background: #ffffff;
+  border-radius: 22px 22px 0 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  box-shadow: 0 -10px 32px rgba(15, 19, 36, 0.18);
+  animation: maSheetUp 0.2s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.ma-sheet.is-tall {
+  height: 71.5%;
+}
+
+.ma-sheet.is-medium {
+  max-height: 62%;
+}
+
+.ma-sheet-header {
+  position: relative;
+  flex-shrink: 0;
+  height: 54px;
+  padding: 0 16px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.ma-sheet-title {
+  font-size: 16.5px;
+  font-weight: 600;
+  color: #161922;
+}
+
+.ma-sheet-close {
+  position: absolute;
+  right: 12px;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 2;
+  width: 34px;
+  height: 34px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: #6b7280;
+  font-size: 16px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+.ma-sheet-close:hover {
+  background: #f3f4f8;
+  color: #161922;
+}
+
+/* 弹窗内胶囊搜索框（还原参考图 2） */
+.ma-search-bar {
+  flex-shrink: 0;
+  margin: 0 16px;
+  height: 44px;
+  padding: 4px 4px 4px 14px;
+  border-radius: 999px;
+  border: 1.2px solid #d5daf0;
+  background: #ffffff;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  transition: border-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.ma-search-bar:focus-within {
+  border-color: #5a52f7;
+  box-shadow: 0 0 0 3px rgba(90, 82, 247, 0.1);
+}
+
+.ma-search-icon {
+  color: #8c93a5;
+  font-size: 15px;
+  flex-shrink: 0;
+}
+
+.ma-search-input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  font-size: 14px;
+  color: #1d2129;
+  font-family: inherit;
+}
+
+.ma-search-input::placeholder {
+  color: #9ba1b0;
+}
+
+.ma-search-clear {
+  width: 20px;
+  height: 20px;
+  border: 0;
+  border-radius: 999px;
+  background: #e5e7ef;
+  color: #646b7c;
+  font-size: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.ma-search-btn {
+  height: 35px;
+  padding: 0 18px;
+  border: 0;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #6861ff 0%, #554cf5 100%);
+  color: #ffffff;
+  font-size: 14px;
+  font-weight: 500;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: opacity 0.15s ease, transform 0.12s ease;
+}
+
+.ma-search-btn:active {
+  transform: scale(0.96);
+}
+
+/* 快捷识药胶囊行：拍药盒 / 扫条码 / 处方码（还原参考图 2） */
+.ma-quick-scan-row {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 16px 8px;
+  flex-wrap: wrap;
+}
+
+.ma-scan-pill {
+  height: 32px;
+  padding: 0 13px;
+  border: 0;
+  border-radius: 999px;
+  background: #f0f1fe;
+  color: #363c52;
+  font-size: 13px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  transition: background-color 0.16s ease, color 0.16s ease, transform 0.12s ease;
+}
+
+.ma-scan-pill .anticon {
+  color: #5b53f5;
+  font-size: 14px;
+}
+
+.ma-scan-pill:hover {
+  background: #e4e6fd;
+  color: #1d2129;
+}
+
+.ma-scan-pill:active {
+  transform: scale(0.96);
+}
+
+.ma-scan-pill:disabled {
+  opacity: 0.65;
+  cursor: wait;
+}
+
+/* 弹窗药品列表 */
+.ma-sheet-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 2px 16px 18px;
+  scrollbar-width: thin;
+}
+
+.ma-drug-option {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 13px 0;
+  border-bottom: 1px solid #f2f3f7;
+}
+
+.ma-drug-option:last-child {
+  border-bottom: 0;
+}
+
+.ma-drug-option-img {
+  width: 60px;
+  height: 60px;
+  border-radius: 8px;
+  background: #ffffff;
+  border: 1px solid #f0f1f6;
+  padding: 3px;
+  object-fit: contain;
+  flex-shrink: 0;
+  display: block;
+}
+
+.ma-drug-option-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.ma-drug-option-title {
+  display: block;
+  line-height: 1.44;
+}
+
+.ma-drug-option-name {
+  font-size: 14.5px;
+  font-weight: 600;
+  color: #1d2129;
+  word-break: break-word;
+}
+
+.ma-drug-option-spec {
+  margin-top: 4px;
+  font-size: 12.5px;
+  color: #86909c;
+  line-height: 1.35;
+}
+
+.ma-drug-option-mfr {
+  margin-top: 2px;
+  font-size: 12px;
+  color: #86909c;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ma-pick-btn {
+  flex-shrink: 0;
+  min-width: 62px;
+  height: 31px;
+  padding: 0 15px;
+  border: 0;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #6861ff 0%, #554cf5 100%);
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: opacity 0.15s ease, transform 0.12s ease;
+}
+
+.ma-pick-btn:active:not(:disabled) {
+  transform: scale(0.95);
+}
+
+.ma-pick-btn.is-picked {
+  background: #eef0f7;
+  color: #8c93a5;
+  cursor: default;
+}
+
+/* 医院选择弹窗分组列表 */
+.ma-org-group-label {
+  padding: 10px 4px 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #7c8292;
+}
+
+.ma-org-option {
+  width: 100%;
+  padding: 12px 12px;
+  margin-bottom: 6px;
+  border-radius: 11px;
+  border: 1px solid #eef0f6;
+  background: #fafbff;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.ma-org-option:hover {
+  border-color: #c5c6f8;
+  background: #f5f5ff;
+}
+
+.ma-org-option.is-selected {
+  border-color: #5a52f7;
+  background: #f1f1ff;
+}
+
+.ma-org-option-name {
+  font-size: 14.5px;
+  font-weight: 600;
+  color: #1d2129;
+}
+
+.ma-org-option-meta {
+  margin-top: 2px;
+  font-size: 11.5px;
+  color: #7c8292;
+}
+
+.ma-org-level {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: #e8eafe;
+  color: #554cf5;
+  font-size: 10.5px;
+  font-weight: 500;
+}
+
+/* 办理进度视图 */
+.ma-progress-card {
+  background: #ffffff;
+  border-radius: 14px;
+  padding: 14px;
+  box-shadow: 0 4px 16px rgba(34, 42, 84, 0.045);
+}
+
+.ma-progress-top {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.ma-status-pill {
+  flex-shrink: 0;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.ma-status-pill.is-pending {
+  background: #efeefe;
+  color: #554cf5;
+}
+
+.ma-status-pill.is-processing {
+  background: #fff4e5;
+  color: #d97706;
+}
+
+.ma-status-pill.is-done {
+  background: #e8faf4;
+  color: #0f9f78;
+}
+
+.ma-status-pill.is-closed {
+  background: #f2f3f7;
+  color: #6e7382;
+}
+
+.ma-reply-box {
+  margin-top: 10px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  background: #f5f6fc;
+  border-left: 3px solid #5a52f7;
+  font-size: 12px;
+  line-height: 1.55;
+  color: #464c5e;
+}
+
+.ma-empty-box {
+  background: #ffffff;
+  border-radius: 15px;
+  padding: 36px 20px;
+  text-align: center;
+  color: #86909c;
+  box-shadow: 0 4px 16px rgba(34, 42, 84, 0.04);
+}
+
+/* 右侧演示路径列表 */
+.ma-demo-step {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  transition: border-color 0.16s ease, background-color 0.16s ease;
+}
+
+.ma-demo-step-num {
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  background: rgba(90, 82, 247, 0.12);
+  color: #554cf5;
+  font-size: 12px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+
+/* 焦点可见性 */
+.ma-screen button:focus-visible,
+.ma-screen input:focus-visible {
+  outline: 2px solid #5a52f7;
+  outline-offset: 2px;
+}
+
+@keyframes maBackdropIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes maSheetUp {
+  from {
+    transform: translateY(20px);
+    opacity: 0.72;
+  }
+  to {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+
+@keyframes maFadeUp {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 6px);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ma-sheet-backdrop,
+  .ma-sheet,
+  .ma-inner-toast {
+    animation: none;
+  }
+
+  .ma-nav-back,
+  .ma-progress-pill,
+  .ma-age-chip,
+  .ma-add-drug-btn,
+  .ma-submit-btn,
+  .ma-scan-pill,
+  .ma-pick-btn,
+  .ma-org-option,
+  .ma-stepper-btn,
+  .ma-remove-btn {
+    transition: none;
+  }
+}
+
+@media (max-width: 960px) {
+  .ma-layout {
+    flex-direction: column;
+    align-items: center;
+    gap: 24px;
+  }
+
+  .ma-side-col {
+    width: 100%;
+    max-width: 560px;
+  }
+}
+
+@media (max-width: 460px) {
+  .ma-stage {
+    padding: 0 0 24px;
+    display: block;
+  }
+
+  .ma-phone-col {
+    width: 100%;
+  }
+
+  .ma-phone-frame {
+    width: 100% !important;
+    height: min(844px, calc(100vh - 54px)) !important;
+  }
+
+  .ma-phone-shell {
+    width: 100%;
+    height: 100%;
+    transform: none !important;
+    padding: 0;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+  }
+
+  .ma-phone-shell::before,
+  .ma-phone-shell::after {
+    display: none;
+  }
+
+  .ma-screen {
+    width: 100%;
+    height: 100%;
+    border-radius: 0;
+  }
+
+  .ma-side-col {
+    padding: 0 12px;
+  }
+}

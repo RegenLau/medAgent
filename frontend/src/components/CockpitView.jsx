@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Tooltip } from "antd";
 import {
   CloseOutlined,
@@ -22,7 +22,7 @@ const HANJIANG_PATH =
   "M 243.6 55.7 L 289.5 78.7 L 317.0 98.6 L 332.8 119.3 L 342.0 144.6 L 361.6 184.4 L 381.3 222.7 L 418.7 239.5 L 454.8 230.3 L 473.1 230.3";
 
 const HUBEI_PREFECTURE_CELLS = [
-  { name: "恩施州", pilotId: "YGT_HF", cx: 152, cy: 256, d: "M 0.0 93.4 L 20.1 101.0 L 209.7 213.8 L 252.7 334.0 L 249.0 380.0 L 0.0 380.0 Z", shade: 0 },
+  { name: "恩施州", pilotId: "YGT_HF", cx: 146, cy: 266, d: "M 0.0 93.4 L 20.1 101.0 L 209.7 213.8 L 252.7 334.0 L 249.0 380.0 L 0.0 380.0 Z", shade: 0 },
   { name: "神农架", cx: 218, cy: 156, d: "M 281.1 162.1 L 209.7 213.8 L 20.1 101.0 L 268.6 114.5 Z", shade: 1 },
   { name: "十堰", cx: 230, cy: 76, d: "M 268.6 114.5 L 20.1 101.0 L 0.0 93.4 L 0.0 0.0 L 328.9 0.0 Z", shade: 2 },
   { name: "宜昌", cx: 272, cy: 222, d: "M 252.7 334.0 L 209.7 213.8 L 281.1 162.1 L 302.6 172.6 L 323.8 235.2 Z", shade: 0 },
@@ -36,7 +36,7 @@ const HUBEI_PREFECTURE_CELLS = [
   { name: "鄂州", cx: 508, cy: 246, d: "M 492.2 278.0 L 474.6 264.6 L 506.3 212.6 L 551.2 246.5 Z", shade: 1 },
   { name: "黄冈", cx: 542, cy: 212, d: "M 551.2 246.5 L 506.3 212.6 L 496.3 181.2 L 507.2 117.1 L 577.0 0.0 L 680.0 0.0 L 680.0 264.2 Z", shade: 2 },
   { name: "黄石", cx: 528, cy: 288, d: "M 492.2 278.0 L 551.2 246.5 L 680.0 264.2 L 680.0 380.0 L 524.5 380.0 Z", shade: 0 },
-  { name: "咸宁", pilotId: "YGT_TC", cx: 465, cy: 304, d: "M 407.6 298.9 L 447.9 260.9 L 474.6 264.6 L 492.2 278.0 L 524.5 380.0 L 387.4 380.0 Z", shade: 0 },
+  { name: "咸宁", pilotId: "YGT_TC", cx: 468, cy: 300, d: "M 407.6 298.9 L 447.9 260.9 L 474.6 264.6 L 492.2 278.0 L 524.5 380.0 L 387.4 380.0 Z", shade: 0 },
 ];
 
 const PILOT_HUBS = {
@@ -45,11 +45,11 @@ const PILOT_HUBS = {
     label: "恩施 · 鹤峰医共体",
     x: 194.4,
     y: 281.7,
-    tagX: 162,
-    tagY: 348,
+    pinTopY: 222,
+    boxOffsetX: 0,
     satellites: [
-      { dx: -14, dy: -9 },
-      { dx: 12, dy: -12 },
+      { dx: -14, dy: 9 },
+      { dx: 13, dy: 10 },
     ],
   },
   YGT_TC: {
@@ -57,16 +57,17 @@ const PILOT_HUBS = {
     label: "咸宁 · 通城医共体",
     x: 442.3,
     y: 330.7,
-    tagX: 528,
-    tagY: 336,
+    pinTopY: 274,
+    boxOffsetX: 52,
     satellites: [
-      { dx: -13, dy: -10 },
-      { dx: 14, dy: -8 },
+      { dx: -13, dy: 8 },
+      { dx: 14, dy: 7 },
     ],
   },
 };
 
-const ROSE_PALETTE = ["#00e5ff", "#38bdf8", "#3b82f6", "#6366f1", "#14b8a6", "#0284c7"];
+// 沉稳柔和的临床医疗图表色板（对齐病理科调度参考图：临床蓝、冰青、薄荷绿、暖琥珀、珊瑚红、雾靛）
+const ROSE_PALETTE = ["#3b82f6", "#5eead4", "#38bdf8", "#fbbf24", "#f87171", "#6366f1"];
 
 function shortHospRow(name = "") {
   if (name === "通城县人民医院") return "通城人民";
@@ -149,91 +150,171 @@ function sectorPath(cx, cy, rInner, rOuter, startAngle, endAngle) {
   ].join(" ");
 }
 
-/** 240° 发光刻度遥测圆弧表盘 */
-function TelemetryArcGauge({ ratio = 0, color = "#22d3ee", centerText = "", label, value, unit, sub, onClick }) {
-  const clamped = Math.max(0, Math.min(1, Number(ratio) || 0));
-  const r = 22;
-  const c = 2 * Math.PI * r;
-  const arcSpan = c * (240 / 360);
-  const activeLen = arcSpan * clamped;
+/**
+ * 平滑可打断数值过渡 Hook：切换范围或月份时从当前帧数值无缝缓动至新目标，支持减少动态效果直出。
+ */
+function useAnimatedNumber(target, { decimals = 0, duration = 420, disabled = false } = {}) {
+  const safeTarget = Number.isFinite(Number(target)) ? Number(target) : 0;
+  const [display, setDisplay] = useState(safeTarget);
+  const currentRef = useRef(safeTarget);
 
-  const ticks = Array.from({ length: 9 }, (_, i) => {
-    const deg = -120 + i * 30;
-    const p1 = polarToCartesian(30, 32, 26.2, deg);
-    const p2 = polarToCartesian(30, 32, 28.4, deg);
-    return { p1, p2, lit: i / 8 <= clamped + 0.02 };
+  useEffect(() => {
+    if (disabled) {
+      currentRef.current = safeTarget;
+      setDisplay(safeTarget);
+      return undefined;
+    }
+    const from = currentRef.current;
+    const diff = safeTarget - from;
+    if (Math.abs(diff) < 0.001) {
+      currentRef.current = safeTarget;
+      setDisplay(safeTarget);
+      return undefined;
+    }
+    let rafId = 0;
+    const t0 = performance.now();
+    const tick = (now) => {
+      const p = Math.min(1, (now - t0) / duration);
+      const eased = 1 - Math.pow(1 - p, 3);
+      const next = from + diff * eased;
+      currentRef.current = next;
+      setDisplay(next);
+      if (p < 1) {
+        rafId = window.requestAnimationFrame(tick);
+      } else {
+        currentRef.current = safeTarget;
+        setDisplay(safeTarget);
+      }
+    };
+    rafId = window.requestAnimationFrame(tick);
+    return () => window.cancelAnimationFrame(rafId);
+  }, [safeTarget, duration, disabled]);
+
+  return decimals > 0 ? display.toFixed(decimals) : String(Math.round(display));
+}
+
+/** 复刻病理科参考图顶冠双侧斜向百叶刻度纹 //// */
+function CrownLouvers({ flip = false }) {
+  return (
+    <svg
+      viewBox="0 0 40 14"
+      className="ck-crown-louvers"
+      style={flip ? { transform: "scaleX(-1)" } : undefined}
+      aria-hidden="true"
+    >
+      {[0, 1, 2, 3, 4].map((i) => (
+        <polygon
+          key={i}
+          className="ck-louver-bar"
+          style={{ animationDelay: `${i * 0.16}s` }}
+          points={`${4 + i * 7},13 ${9 + i * 7},2 ${12 + i * 7},2 ${7 + i * 7},13`}
+          fill="#60a5fa"
+          fillOpacity={0.28 + i * 0.14}
+        />
+      ))}
+    </svg>
+  );
+}
+
+/** 复刻病理科参考图第 2 排：四色语义玻璃 KPI 卡片 + 正六边形发光盾牌徽标 */
+function MedicalHexKpiCard({
+  tone = "cobalt",
+  iconKind = "dispatch",
+  label,
+  numericValue = 0,
+  decimals = 0,
+  fallbackText = null,
+  reducedMotion = false,
+  pulseAlert = false,
+  unit,
+  sub,
+  subHighlight,
+  onClick,
+}) {
+  const palette = {
+    crimson: { stroke: "#fb7185", fill: "rgba(244, 63, 94, 0.22)", subCol: "#fda4af" },
+    teal: { stroke: "#2dd4bf", fill: "rgba(45, 212, 191, 0.2)", subCol: "#5eead4" },
+    cobalt: { stroke: "#60a5fa", fill: "rgba(59, 130, 246, 0.22)", subCol: "#93c5fd" },
+    amber: { stroke: "#fbbf24", fill: "rgba(245, 158, 11, 0.22)", subCol: "#fcd34d" },
+  }[tone];
+
+  const animatedText = useAnimatedNumber(numericValue, {
+    decimals,
+    disabled: reducedMotion || fallbackText !== null,
   });
 
   return (
-    <button type="button" className="ck-gauge-card" onClick={onClick}>
-      <svg viewBox="0 0 60 60" className="ck-gauge-svg" aria-hidden="true">
-        {ticks.map((t, idx) => (
-          <line
-            key={idx}
-            x1={t.p1.x}
-            y1={t.p1.y}
-            x2={t.p2.x}
-            y2={t.p2.y}
-            stroke={t.lit ? color : "rgba(148,163,184,0.22)"}
-            strokeWidth="1.3"
-          />
-        ))}
-        <circle
-          cx="30"
-          cy="32"
-          r={r}
-          fill="none"
-          stroke="rgba(148, 163, 184, 0.16)"
-          strokeWidth="4.6"
-          strokeLinecap="round"
-          strokeDasharray={`${arcSpan.toFixed(2)} ${c.toFixed(2)}`}
-          transform="rotate(150 30 32)"
+    <button type="button" className={`ck-kpi-glass is-${tone}`} onClick={onClick}>
+      <svg viewBox="0 0 44 48" className="ck-hex-badge" aria-hidden="true">
+        {/* 外层微光正六边形 */}
+        <polygon
+          className={pulseAlert ? "ck-hex-pulse" : undefined}
+          points="22,2 40,12.5 40,35.5 22,46 4,35.5 4,12.5"
+          fill={palette.fill}
+          stroke={palette.stroke}
+          strokeWidth="1.4"
         />
-        <circle
-          cx="30"
-          cy="32"
-          r={r}
+        {/* 内层细正六边形环 */}
+        <polygon
+          points="22,6.5 36,14.8 36,33.2 22,41.5 8,33.2 8,14.8"
           fill="none"
-          stroke={color}
-          strokeWidth="4.6"
-          strokeLinecap="round"
-          strokeDasharray={`${Math.max(1.5, activeLen).toFixed(2)} ${c.toFixed(2)}`}
-          transform="rotate(150 30 32)"
-          style={{ filter: `drop-shadow(0 0 4px ${color}88)` }}
+          stroke={palette.stroke}
+          strokeOpacity="0.45"
+          strokeWidth="0.9"
         />
-        <text
-          x="30"
-          y="35"
-          textAnchor="middle"
-          fill="#e2e8f0"
-          fontSize="10.5"
-          fontWeight="700"
-          className="tabular-nums"
-        >
-          {centerText}
-        </text>
+        {/* 临床语义中心符号 */}
+        {iconKind === "alert" && (
+          <g stroke={palette.stroke} strokeWidth="1.8" fill="none" strokeLinecap="round" strokeLinejoin="round">
+            <polygon points="22,14 31,30 13,30" />
+            <line x1="22" y1="20" x2="22" y2="24.5" />
+            <circle cx="22" cy="27.5" r="0.8" fill={palette.stroke} />
+          </g>
+        )}
+        {iconKind === "check" && (
+          <g stroke={palette.stroke} strokeWidth="2" fill="none" strokeLinecap="round" strokeLinejoin="round">
+            <circle cx="22" cy="24" r="8.5" strokeWidth="1.5" />
+            <polyline points="18,24.2 21,27.2 26.5,21.2" />
+          </g>
+        )}
+        {iconKind === "dispatch" && (
+          <g stroke={palette.stroke} strokeWidth="1.8" fill="none" strokeLinecap="round" strokeLinejoin="round">
+            <polyline points="15,20 29,20 25.5,16.5" />
+            <polyline points="29,27.5 15,27.5 18.5,31" />
+          </g>
+        )}
+        {iconKind === "clock" && (
+          <g stroke={palette.stroke} strokeWidth="1.8" fill="none" strokeLinecap="round" strokeLinejoin="round">
+            <circle cx="22" cy="24" r="8.5" strokeWidth="1.5" />
+            <polyline points="22,19 22,24.2 25.8,26.4" />
+          </g>
+        )}
       </svg>
 
       <div className="ck-gauge-info">
         <div className="ck-gauge-label">{label}</div>
-        <div className="ck-gauge-val tabular-nums" style={{ color, textShadow: `0 0 14px ${color}44` }}>
-          <span>{value}</span>
+        <div className="ck-gauge-val tabular-nums">
+          <span>{fallbackText !== null ? fallbackText : animatedText}</span>
           {unit && <span className="ck-gauge-unit">{unit}</span>}
         </div>
-        <div className="ck-gauge-sub tabular-nums">{sub}</div>
+        <div className="ck-gauge-sub tabular-nums">
+          <span style={{ color: palette.subCol }}>{subHighlight}</span>
+          {sub && <span> · {sub}</span>}
+        </div>
       </div>
     </button>
   );
 }
 
-/** 图表 01：缺药双台账同心圆环图（外环：患者登记；内环：云药房 2.4 医院余缺，独立不累加） */
-function DualLedgerRingChart({ kpi = {}, surplusStats = {}, onDrillShortages }) {
+/** 图表 01：缺药双台账同心圆环图（支持外环精密旋转 + 悬停双向联动聚焦 + 数值平滑过渡） */
+function DualLedgerRingChart({ kpi = {}, surplusStats = {}, reducedMotion = false, onDrillShortages }) {
+  const [hoverSeg, setHoverSeg] = useState(null);
   const reg = Number(kpi.registered || 0);
   const res = Number(kpi.resolved || 0);
   const pen = Number(kpi.pending || 0);
   const spTotal = Number(surplusStats.total || 0);
   const spOver = Number(surplusStats.overstock || 0);
   const spShort = Number(surplusStats.shortage || 0);
+  const animReg = useAnimatedNumber(reg, { decimals: 0, disabled: reducedMotion });
 
   const rOut = 43;
   const cOut = 2 * Math.PI * rOut;
@@ -245,6 +326,15 @@ function DualLedgerRingChart({ kpi = {}, surplusStats = {}, onDrillShortages }) 
   const inOverLen = spTotal > 0 ? (spOver / spTotal) * cIn : 0;
   const inShortLen = spTotal > 0 ? (spShort / spTotal) * cIn : 0;
 
+  const segMeta = {
+    pen: { val: pen, sub: "未满足(笔)", color: "#fca5a5" },
+    res: { val: res, sub: "已满足(笔)", color: "#5eead4" },
+    over: { val: spOver, sub: "积压余量(单)", color: "#93c5fd" },
+    short: { val: spShort, sub: "院端报缺(单)", color: "#fde68a" },
+  };
+  const activeCenter = hoverSeg ? segMeta[hoverSeg] : null;
+  const arcOpacity = (key) => (hoverSeg && hoverSeg !== key ? 0.36 : 1);
+
   return (
     <div className="ck-donut-layout">
       <svg viewBox="0 0 116 116" className="ck-donut-svg" role="img" aria-label="缺药双台账同心环图">
@@ -253,22 +343,29 @@ function DualLedgerRingChart({ kpi = {}, surplusStats = {}, onDrillShortages }) 
           cy="58"
           r="53"
           fill="none"
-          stroke="rgba(34, 211, 238, 0.22)"
-          strokeWidth="1.5"
-          strokeDasharray="1.5 4.5"
+          stroke="rgba(96, 165, 250, 0.3)"
+          strokeWidth="1.2"
+          strokeDasharray="2 4"
+          className="ck-gear-spin"
         />
 
-        <circle cx="58" cy="58" r={rOut} fill="none" stroke="rgba(148,163,184,0.14)" strokeWidth="8" />
+        <circle cx="58" cy="58" r={rOut} fill="none" stroke="rgba(30, 58, 108, 0.55)" strokeWidth="8" />
         {outResLen > 0 && (
           <circle
             cx="58"
             cy="58"
             r={rOut}
             fill="none"
-            stroke="#10b981"
-            strokeWidth="8"
+            stroke="#2dd4bf"
+            strokeWidth={hoverSeg === "res" ? "9.8" : "8"}
+            strokeOpacity={arcOpacity("res")}
             strokeDasharray={`${outResLen.toFixed(1)} ${cOut.toFixed(1)}`}
             transform="rotate(-90 58 58)"
+            className="ck-arc-smooth"
+            style={{ cursor: "pointer" }}
+            onMouseEnter={() => setHoverSeg("res")}
+            onMouseLeave={() => setHoverSeg(null)}
+            onClick={() => onDrillShortages?.("all", "patient")}
           />
         )}
         {outPenLen > 0 && (
@@ -277,26 +374,37 @@ function DualLedgerRingChart({ kpi = {}, surplusStats = {}, onDrillShortages }) 
             cy="58"
             r={rOut}
             fill="none"
-            stroke="#fb7185"
-            strokeWidth="8"
+            stroke="#f87171"
+            strokeWidth={hoverSeg === "pen" ? "9.8" : "8"}
+            strokeOpacity={arcOpacity("pen")}
             strokeDasharray={`${outPenLen.toFixed(1)} ${cOut.toFixed(1)}`}
             strokeDashoffset={(-outResLen).toFixed(1)}
             transform="rotate(-90 58 58)"
-            style={{ filter: "drop-shadow(0 0 4px rgba(244,63,94,0.65))" }}
+            className="ck-arc-smooth"
+            style={{ cursor: "pointer" }}
+            onMouseEnter={() => setHoverSeg("pen")}
+            onMouseLeave={() => setHoverSeg(null)}
+            onClick={() => onDrillShortages?.("all", "patient")}
           />
         )}
 
-        <circle cx="58" cy="58" r={rIn} fill="none" stroke="rgba(148,163,184,0.14)" strokeWidth="6.5" />
+        <circle cx="58" cy="58" r={rIn} fill="none" stroke="rgba(30, 58, 108, 0.55)" strokeWidth="6.5" />
         {inOverLen > 0 && (
           <circle
             cx="58"
             cy="58"
             r={rIn}
             fill="none"
-            stroke="#22d3ee"
-            strokeWidth="6.5"
+            stroke="#3b82f6"
+            strokeWidth={hoverSeg === "over" ? "8.2" : "6.5"}
+            strokeOpacity={arcOpacity("over")}
             strokeDasharray={`${inOverLen.toFixed(1)} ${cIn.toFixed(1)}`}
             transform="rotate(-90 58 58)"
+            className="ck-arc-smooth"
+            style={{ cursor: "pointer" }}
+            onMouseEnter={() => setHoverSeg("over")}
+            onMouseLeave={() => setHoverSeg(null)}
+            onClick={() => onDrillShortages?.("all", "hospital")}
           />
         )}
         {inShortLen > 0 && (
@@ -306,65 +414,111 @@ function DualLedgerRingChart({ kpi = {}, surplusStats = {}, onDrillShortages }) 
             r={rIn}
             fill="none"
             stroke="#fbbf24"
-            strokeWidth="6.5"
+            strokeWidth={hoverSeg === "short" ? "8.2" : "6.5"}
+            strokeOpacity={arcOpacity("short")}
             strokeDasharray={`${inShortLen.toFixed(1)} ${cIn.toFixed(1)}`}
             strokeDashoffset={(-inOverLen).toFixed(1)}
             transform="rotate(-90 58 58)"
+            className="ck-arc-smooth"
+            style={{ cursor: "pointer" }}
+            onMouseEnter={() => setHoverSeg("short")}
+            onMouseLeave={() => setHoverSeg(null)}
+            onClick={() => onDrillShortages?.("all", "hospital")}
           />
         )}
 
-        <text x="58" y="56" textAnchor="middle" fill="#f8fafc" fontSize="17" fontWeight="700" className="tabular-nums">
-          {reg}
+        <text
+          x="58"
+          y="56"
+          textAnchor="middle"
+          fill={activeCenter ? activeCenter.color : "#f8fafc"}
+          fontSize="18"
+          fontWeight="700"
+          className="tabular-nums"
+        >
+          {activeCenter ? activeCenter.val : animReg}
         </text>
-        <text x="58" y="69" textAnchor="middle" fill="#94a3b8" fontSize="9">
-          患者登记(笔)
+        <text x="58" y="69" textAnchor="middle" fill="#94a3b8" fontSize="8.8">
+          {activeCenter ? activeCenter.sub : "患者登记(笔)"}
         </text>
       </svg>
 
       <div className="ck-donut-legend">
         <Tooltip title="点击查看患者未满足缺药明细（与医院余缺独立建账）">
-          <button type="button" className="ck-stat-cell" onClick={() => onDrillShortages?.("all", "patient")}>
+          <button
+            type="button"
+            className={`ck-stat-cell ${hoverSeg === "pen" ? "is-active" : ""}`}
+            onMouseEnter={() => setHoverSeg("pen")}
+            onMouseLeave={() => setHoverSeg(null)}
+            onFocus={() => setHoverSeg("pen")}
+            onBlur={() => setHoverSeg(null)}
+            onClick={() => onDrillShortages?.("all", "patient")}
+          >
             <div className="ck-stat-cell-k">
-              <span className="ck-dot" style={{ background: "#fb7185" }} />
+              <span className="ck-dot" style={{ background: "#f87171" }} />
               患者未满足
             </div>
-            <div className="ck-stat-cell-v tabular-nums" style={{ color: "#fb7185" }}>
+            <div className="ck-stat-cell-v tabular-nums">
               {pen} <span style={{ fontSize: 10, fontWeight: 400, color: "#94a3b8" }}>笔</span>
             </div>
           </button>
         </Tooltip>
 
         <Tooltip title="点击查看患者已满足登记明细">
-          <button type="button" className="ck-stat-cell" onClick={() => onDrillShortages?.("all", "patient")}>
+          <button
+            type="button"
+            className={`ck-stat-cell ${hoverSeg === "res" ? "is-active" : ""}`}
+            onMouseEnter={() => setHoverSeg("res")}
+            onMouseLeave={() => setHoverSeg(null)}
+            onFocus={() => setHoverSeg("res")}
+            onBlur={() => setHoverSeg(null)}
+            onClick={() => onDrillShortages?.("all", "patient")}
+          >
             <div className="ck-stat-cell-k">
-              <span className="ck-dot" style={{ background: "#10b981" }} />
+              <span className="ck-dot" style={{ background: "#2dd4bf" }} />
               患者已满足
             </div>
-            <div className="ck-stat-cell-v tabular-nums" style={{ color: "#34d399" }}>
+            <div className="ck-stat-cell-v tabular-nums">
               {res} <span style={{ fontSize: 10, fontWeight: 400, color: "#94a3b8" }}>({kpi.resolve_rate ?? 0}%)</span>
             </div>
           </button>
         </Tooltip>
 
         <Tooltip title="云药房 2.4 机构积压余量上报（独立台账）">
-          <button type="button" className="ck-stat-cell" onClick={() => onDrillShortages?.("all", "hospital")}>
+          <button
+            type="button"
+            className={`ck-stat-cell ${hoverSeg === "over" ? "is-active" : ""}`}
+            onMouseEnter={() => setHoverSeg("over")}
+            onMouseLeave={() => setHoverSeg(null)}
+            onFocus={() => setHoverSeg("over")}
+            onBlur={() => setHoverSeg(null)}
+            onClick={() => onDrillShortages?.("all", "hospital")}
+          >
             <div className="ck-stat-cell-k">
-              <span className="ck-dot" style={{ background: "#22d3ee" }} />
+              <span className="ck-dot" style={{ background: "#3b82f6" }} />
               院端积压余量
             </div>
-            <div className="ck-stat-cell-v tabular-nums" style={{ color: "#22d3ee" }}>
+            <div className="ck-stat-cell-v tabular-nums">
               {spOver} <span style={{ fontSize: 10, fontWeight: 400, color: "#94a3b8" }}>单</span>
             </div>
           </button>
         </Tooltip>
 
         <Tooltip title="云药房 2.4 机构短缺报缺（独立台账）">
-          <button type="button" className="ck-stat-cell" onClick={() => onDrillShortages?.("all", "hospital")}>
+          <button
+            type="button"
+            className={`ck-stat-cell ${hoverSeg === "short" ? "is-active" : ""}`}
+            onMouseEnter={() => setHoverSeg("short")}
+            onMouseLeave={() => setHoverSeg(null)}
+            onFocus={() => setHoverSeg("short")}
+            onBlur={() => setHoverSeg(null)}
+            onClick={() => onDrillShortages?.("all", "hospital")}
+          >
             <div className="ck-stat-cell-k">
               <span className="ck-dot" style={{ background: "#fbbf24" }} />
               院端短缺报缺
             </div>
-            <div className="ck-stat-cell-v tabular-nums" style={{ color: "#fbbf24" }}>
+            <div className="ck-stat-cell-v tabular-nums">
               {spShort} <span style={{ fontSize: 10, fontWeight: 400, color: "#94a3b8" }}>单</span>
             </div>
           </button>
@@ -374,8 +528,9 @@ function DualLedgerRingChart({ kpi = {}, surplusStats = {}, onDrillShortages }) 
   );
 }
 
-/** 图表 02：人群缺药占比 vs 门急诊发药占比 双向镜像蝴蝶图 */
-function PopulationButterflyChart({ ageRows = [] }) {
+/** 图表 02：人群缺药占比 vs 门急诊发药占比 双向镜像蝴蝶图（平滑伸缩 + 重点人群脉冲聚焦） */
+function PopulationButterflyChart({ ageRows = [], reducedMotion = false }) {
+  const [hoverIdx, setHoverIdx] = useState(null);
   const maxPct = Math.max(...ageRows.flatMap((r) => [r.reqPct, r.dispPct]), 50);
   const halfSpan = 88;
   const leftBase = 132;
@@ -385,29 +540,29 @@ function PopulationButterflyChart({ ageRows = [] }) {
     <svg viewBox="0 0 300 132" className="ck-svg-full" role="img" aria-label="重点人群缺药与发药镜像对比图">
       <defs>
         <linearGradient id="bfLeftGrad" x1="1" y1="0" x2="0" y2="0">
-          <stop offset="0%" stopColor="#fb7185" stopOpacity="0.45" />
-          <stop offset="100%" stopColor="#f43f5e" stopOpacity="0.95" />
+          <stop offset="0%" stopColor="#f87171" stopOpacity="0.55" />
+          <stop offset="100%" stopColor="#ef4444" stopOpacity="0.95" />
         </linearGradient>
         <linearGradient id="bfRightGrad" x1="0" y1="0" x2="1" y2="0">
-          <stop offset="0%" stopColor="#0284c7" stopOpacity="0.45" />
-          <stop offset="100%" stopColor="#22d3ee" stopOpacity="0.95" />
+          <stop offset="0%" stopColor="#3b82f6" stopOpacity="0.55" />
+          <stop offset="100%" stopColor="#60a5fa" stopOpacity="0.95" />
         </linearGradient>
       </defs>
 
-      <text x={leftBase - 4} y="15" textAnchor="end" fill="#fda4af" fontSize="9.5" fontWeight="600">
+      <text x={leftBase - 4} y="15" textAnchor="end" fill="#fca5a5" fontSize="9.5" fontWeight="600">
         ← 缺药占比
       </text>
-      <text x="150" y="15" textAnchor="middle" fill="#64748b" fontSize="9.5">
+      <text x="150" y="15" textAnchor="middle" fill="#94a3b8" fontSize="9.5">
         人群
       </text>
-      <text x={rightBase + 4} y="15" textAnchor="start" fill="#67e8f9" fontSize="9.5" fontWeight="600">
+      <text x={rightBase + 4} y="15" textAnchor="start" fill="#93c5fd" fontSize="9.5" fontWeight="600">
         发药量占比 →
       </text>
 
       {[0.5, 1].map((k) => (
-        <g key={k} opacity="0.35">
-          <line x1={leftBase - halfSpan * k} y1="22" x2={leftBase - halfSpan * k} y2="112" stroke="#334155" strokeDasharray="2 3" />
-          <line x1={rightBase + halfSpan * k} y1="22" x2={rightBase + halfSpan * k} y2="112" stroke="#334155" strokeDasharray="2 3" />
+        <g key={k} opacity="0.45">
+          <line x1={leftBase - halfSpan * k} y1="22" x2={leftBase - halfSpan * k} y2="112" stroke="rgba(59,130,246,0.22)" strokeDasharray="2 3" />
+          <line x1={rightBase + halfSpan * k} y1="22" x2={rightBase + halfSpan * k} y2="112" stroke="rgba(59,130,246,0.22)" strokeDasharray="2 3" />
         </g>
       ))}
 
@@ -415,27 +570,30 @@ function PopulationButterflyChart({ ageRows = [] }) {
         const y = 29 + idx * 29;
         const lw = Math.max(3, (r.reqPct / maxPct) * halfSpan);
         const rw = Math.max(3, (r.dispPct / maxPct) * halfSpan);
+        const isFocus = hoverIdx === idx;
+        const rowOpacity = hoverIdx === null || isFocus ? 1 : 0.58;
+        const showPedBeacon = !reducedMotion && idx === 0 && r.reqPct >= 50;
+
         return (
           <Tooltip
             key={r.label}
             title={`${r.label}：患者缺药 ${r.reqCount} 笔（${r.reqPct}%），脱敏发药 ${r.dispQty.toLocaleString()} 单位（${r.dispPct}%）`}
           >
-            <g style={{ cursor: "default" }}>
-              <rect x={leftBase - halfSpan} y={y} width={halfSpan} height="11.5" rx="2" fill="rgba(30,41,59,0.55)" />
-              <rect
-                x={leftBase - lw}
-                y={y}
-                width={lw}
-                height="11.5"
-                rx="2"
-                fill="url(#bfLeftGrad)"
-                style={idx === 0 ? { filter: "drop-shadow(0 0 5px rgba(244,63,94,0.45))" } : undefined}
-              />
+            <g
+              style={{ cursor: "default", opacity: rowOpacity, transition: "opacity 0.18s ease" }}
+              onMouseEnter={() => setHoverIdx(idx)}
+              onMouseLeave={() => setHoverIdx(null)}
+            >
+              <rect x={leftBase - halfSpan} y={y} width={halfSpan} height="11" rx="2" fill="rgba(18, 42, 84, 0.65)" />
+              <rect x={leftBase - lw} y={y} width={lw} height="11" rx="2" fill="url(#bfLeftGrad)" className="ck-bar-smooth" />
+              {showPedBeacon && (
+                <circle cx={leftBase - lw + 2} cy={y + 5.5} r="3.6" fill="none" stroke="#fca5a5" strokeWidth="1.2" className="ck-sonar" />
+              )}
               <text
                 x={Math.max(28, leftBase - lw - 5)}
-                y={y + 9}
+                y={y + 8.8}
                 textAnchor="end"
-                fill={idx === 0 ? "#fda4af" : "#cbd5e1"}
+                fill={idx === 0 ? "#fecaca" : "#cbd5e1"}
                 fontSize="9.5"
                 fontWeight="600"
                 className="tabular-nums"
@@ -443,26 +601,26 @@ function PopulationButterflyChart({ ageRows = [] }) {
                 {r.reqPct}%
               </text>
 
-              <rect x="134" y={y - 1.5} width="32" height="14.5" rx="3" fill="rgba(15,23,42,0.95)" stroke="rgba(56,189,248,0.22)" />
-              <text x="150" y={y + 8.8} textAnchor="middle" fill="#f1f5f9" fontSize="10" fontWeight="600">
+              <rect
+                x="134"
+                y={y - 1.5}
+                width="32"
+                height="14"
+                rx="3"
+                fill="rgba(12, 32, 68, 0.95)"
+                stroke={isFocus ? "#5eead4" : "rgba(59, 130, 246, 0.38)"}
+              />
+              <text x="150" y={y + 8.6} textAnchor="middle" fill="#f1f5f9" fontSize="10" fontWeight="600">
                 {r.label}
               </text>
 
-              <rect x={rightBase} y={y} width={halfSpan} height="11.5" rx="2" fill="rgba(30,41,59,0.55)" />
-              <rect
-                x={rightBase}
-                y={y}
-                width={rw}
-                height="11.5"
-                rx="2"
-                fill="url(#bfRightGrad)"
-                style={idx === 0 ? { filter: "drop-shadow(0 0 5px rgba(34,211,238,0.45))" } : undefined}
-              />
+              <rect x={rightBase} y={y} width={halfSpan} height="11" rx="2" fill="rgba(18, 42, 84, 0.65)" />
+              <rect x={rightBase} y={y} width={rw} height="11" rx="2" fill="url(#bfRightGrad)" className="ck-bar-smooth" />
               <text
                 x={Math.min(272, rightBase + rw + 5)}
-                y={y + 9}
+                y={y + 8.8}
                 textAnchor="start"
-                fill={idx === 0 ? "#67e8f9" : "#cbd5e1"}
+                fill={idx === 0 ? "#bfdbfe" : "#cbd5e1"}
                 fontSize="9.5"
                 fontWeight="600"
                 className="tabular-nums"
@@ -474,18 +632,18 @@ function PopulationButterflyChart({ ageRows = [] }) {
         );
       })}
 
-      <line x1="20" y1="118" x2="280" y2="118" stroke="rgba(56,189,248,0.14)" />
-      <text x="150" y="128" textAnchor="middle" fill="#64748b" fontSize="9" className="tabular-nums">
+      <line x1="20" y1="118" x2="280" y2="118" stroke="rgba(59, 130, 246, 0.2)" />
+      <text x="150" y="128" textAnchor="middle" fill="#94a3b8" fontSize="9" className="tabular-nums">
         儿童发药 {ageRows[0]?.dispQty?.toLocaleString() || 0} 单位 · 缺药 {ageRows[0]?.reqCount || 0} 笔
       </text>
     </svg>
   );
 }
 
-/** 图表 03：近三月供需剪刀差发光面积 + 堆叠柱双轴图 */
-function AreaDualTrendChart({ presTrend = [], shortageTrend = [] }) {
+/** 图表 03：近三月消耗与缺药复合双轴图（柱高平滑过渡 + 趋势曲线轨迹光点 + 峰值声呐） */
+function AreaDualTrendChart({ presTrend = [], shortageTrend = [], reducedMotion = false }) {
   if (!presTrend.length) {
-    return <div style={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center", color: "#64748b", fontSize: 11 }}>暂无趋势数据</div>;
+    return <div style={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center", color: "#94a3b8", fontSize: 11 }}>暂无趋势数据</div>;
   }
 
   const rows = presTrend.map((p) => {
@@ -536,16 +694,16 @@ function AreaDualTrendChart({ presTrend = [], shortageTrend = [] }) {
     <svg viewBox={`0 0 ${W} ${H}`} className="ck-svg-full" role="img" aria-label="近三月发药量与缺药趋势图">
       <defs>
         <linearGradient id="trPedBar" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor="#22d3ee" stopOpacity="0.95" />
-          <stop offset="100%" stopColor="#0284c7" stopOpacity="0.7" />
+          <stop offset="0%" stopColor="#3b82f6" stopOpacity="0.95" />
+          <stop offset="100%" stopColor="#1d4ed8" stopOpacity="0.8" />
         </linearGradient>
         <linearGradient id="trOthBar" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor="#3b82f6" stopOpacity="0.45" />
-          <stop offset="100%" stopColor="#1e293b" stopOpacity="0.55" />
+          <stop offset="0%" stopColor="#5eead4" stopOpacity="0.82" />
+          <stop offset="100%" stopColor="#0f766e" stopOpacity="0.68" />
         </linearGradient>
-        <linearGradient id="trAreaRed" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor="#fb7185" stopOpacity="0.34" />
-          <stop offset="100%" stopColor="#fb7185" stopOpacity="0.0" />
+        <linearGradient id="trAreaWarm" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor="#f87171" stopOpacity="0.32" />
+          <stop offset="100%" stopColor="#f87171" stopOpacity="0.0" />
         </linearGradient>
       </defs>
 
@@ -559,10 +717,10 @@ function AreaDualTrendChart({ presTrend = [], shortageTrend = [] }) {
               y1={y}
               x2={W - padR}
               y2={y}
-              stroke="rgba(56,189,248,0.12)"
+              stroke="rgba(59, 130, 246, 0.16)"
               strokeDasharray={idx === 0 ? undefined : "3 3"}
             />
-            <text x={padL - 5} y={y + 3} textAnchor="end" fill="#64748b" fontSize="9" className="tabular-nums">
+            <text x={padL - 5} y={y + 3} textAnchor="end" fill="#94a3b8" fontSize="9" className="tabular-nums">
               {val >= 1000 ? `${(val / 1000).toFixed(1)}k` : val}
             </text>
           </g>
@@ -578,10 +736,26 @@ function AreaDualTrendChart({ presTrend = [], shortageTrend = [] }) {
             title={`${r.month}：总发药 ${r.total} 单位（儿童 ${r.ped}），患者缺药 ${r.shortage} 笔`}
           >
             <g>
-              <line x1={r.x} y1={padT} x2={r.x} y2={baseY} stroke="rgba(56,189,248,0.06)" />
-              <rect x={r.x - barW / 2} y={baseY - pedH - othH} width={barW} height={othH} rx="2" fill="url(#trOthBar)" />
-              <rect x={r.x - barW / 2} y={baseY - pedH} width={barW} height={pedH} rx="2" fill="url(#trPedBar)" />
-              <text x={r.x} y={H - 6} textAnchor="middle" fill="#94a3b8" fontSize="10">
+              <line x1={r.x} y1={padT} x2={r.x} y2={baseY} stroke="rgba(59, 130, 246, 0.08)" />
+              <rect
+                x={r.x - barW / 2}
+                y={baseY - pedH - othH}
+                width={barW}
+                height={othH}
+                rx="2"
+                fill="url(#trOthBar)"
+                className="ck-bar-smooth"
+              />
+              <rect
+                x={r.x - barW / 2}
+                y={baseY - pedH}
+                width={barW}
+                height={pedH}
+                rx="2"
+                fill="url(#trPedBar)"
+                className="ck-bar-smooth"
+              />
+              <text x={r.x} y={H - 6} textAnchor="middle" fill="#cbd5e1" fontSize="10">
                 {r.label}
               </text>
             </g>
@@ -589,37 +763,53 @@ function AreaDualTrendChart({ presTrend = [], shortageTrend = [] }) {
         );
       })}
 
-      <path d={areaPath} fill="url(#trAreaRed)" pointerEvents="none" />
-      <path
-        d={smoothLine}
-        fill="none"
-        stroke="#fb7185"
-        strokeWidth="2.2"
-        style={{ filter: "drop-shadow(0 0 5px rgba(244,63,94,0.65))" }}
-      />
-      {pts.map((pt) => (
-        <g key={`pt-${pt.month}`}>
-          <circle cx={pt.x} cy={pt.y} r="6" fill="rgba(244,63,94,0.2)" />
-          <circle cx={pt.x} cy={pt.y} r="3.2" fill="#090d16" stroke="#fb7185" strokeWidth="2" />
-          <text
-            x={pt.x}
-            y={Math.max(11, pt.y - 8)}
-            textAnchor="middle"
-            fill="#fda4af"
-            fontSize="9.5"
-            fontWeight="700"
-            className="tabular-nums"
-          >
-            {pt.shortage}笔
-          </text>
-        </g>
-      ))}
+      <path d={areaPath} fill="url(#trAreaWarm)" pointerEvents="none" />
+      <path d={smoothLine} fill="none" stroke="#f87171" strokeWidth="2.1" />
+      {!reducedMotion && pts.length > 1 && (
+        <circle r="2.7" fill="#fff1f2" pointerEvents="none">
+          <animateMotion dur="3.4s" repeatCount="indefinite" path={smoothLine} />
+        </circle>
+      )}
+      {pts.map((pt, idx) => {
+        const isLast = idx === pts.length - 1;
+        return (
+          <g key={`pt-${pt.month}`}>
+            {isLast && !reducedMotion && (
+              <circle cx={pt.x} cy={pt.y} r="6.8" fill="none" stroke="#f87171" strokeWidth="1.2" className="ck-sonar" />
+            )}
+            <circle cx={pt.x} cy={pt.y} r="5.5" fill="rgba(248,113,113,0.22)" />
+            <circle cx={pt.x} cy={pt.y} r="3.2" fill="#071226" stroke="#f87171" strokeWidth="2" />
+            <text
+              x={pt.x}
+              y={Math.max(11, pt.y - 8)}
+              textAnchor="middle"
+              fill="#fecaca"
+              fontSize="9.5"
+              fontWeight="700"
+              className="tabular-nums"
+            >
+              {pt.shortage}笔
+            </text>
+          </g>
+        );
+      })}
     </svg>
   );
 }
 
-/** 图表 04（中栏第 3 行宽幅）：试点机构 × 核心监控药品 14 天库存水位热力矩阵 */
-function StockHeatmapMatrix({ orgs = [], scope = "hubei", inventoryItems = [], snapshotOk = true, onOpenMonograph, onDrillShortages }) {
+/** 图表 04（中栏第 3 行宽幅）：试点机构 × 核心监控药品 14 天库存水位热力矩阵（支持逐列自动巡检 + 悬停锁定 + 零库存呼吸） */
+function StockHeatmapMatrix({
+  orgs = [],
+  scope = "hubei",
+  inventoryItems = [],
+  snapshotOk = true,
+  reducedMotion = false,
+  onOpenMonograph,
+  onDrillShortages,
+}) {
+  const [scanCol, setScanCol] = useState(0);
+  const [hoverCol, setHoverCol] = useState(null);
+
   const visibleOrgs = useMemo(() => {
     if (scope === "hubei") return orgs;
     if (scope.startsWith("YGT_")) return orgs.filter((o) => o.ygt_id === scope);
@@ -654,9 +844,21 @@ function StockHeatmapMatrix({ orgs = [], scope = "hubei", inventoryItems = [], s
     return { columns: cols, cellMap: map };
   }, [inventoryItems]);
 
+  useEffect(() => {
+    setScanCol(0);
+  }, [columns.length, scope]);
+
+  useEffect(() => {
+    if (reducedMotion || hoverCol !== null || columns.length <= 1) return undefined;
+    const id = window.setInterval(() => {
+      setScanCol((prev) => (prev + 1) % columns.length);
+    }, 3000);
+    return () => window.clearInterval(id);
+  }, [reducedMotion, hoverCol, columns.length]);
+
   if (!snapshotOk) {
     return (
-      <div style={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center", color: "#64748b", fontSize: 12 }}>
+      <div style={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center", color: "#94a3b8", fontSize: 12 }}>
         所选月份暂无机构库存上报快照（缺数）
       </div>
     );
@@ -664,7 +866,7 @@ function StockHeatmapMatrix({ orgs = [], scope = "hubei", inventoryItems = [], s
 
   if (!visibleOrgs.length || !columns.length) {
     return (
-      <div style={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center", color: "#64748b", fontSize: 12 }}>
+      <div style={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center", color: "#94a3b8", fontSize: 12 }}>
         正在加载库存遥测矩阵…
       </div>
     );
@@ -684,21 +886,51 @@ function StockHeatmapMatrix({ orgs = [], scope = "hubei", inventoryItems = [], s
   const cellW = Math.max(24, colW - 5);
   const cellH = Math.min(28, Math.max(16, rowH - 4.5));
 
+  const activeColIdx = hoverCol !== null ? hoverCol : reducedMotion ? null : scanCol % columns.length;
+  const scanFrameX = activeColIdx !== null ? padL + colW * (activeColIdx + 0.5) - (cellW + 4) / 2 : 0;
+
   return (
-    <svg viewBox={`0 0 ${W} ${H}`} className="ck-svg-full" role="img" aria-label="试点机构与核心药品库存健康度热力矩阵">
-      {/* 顶部药品列头 */}
+    <svg
+      viewBox={`0 0 ${W} ${H}`}
+      className="ck-svg-full"
+      role="img"
+      aria-label="试点机构与核心药品库存健康度热力矩阵"
+      onMouseLeave={() => setHoverCol(null)}
+    >
+      {/* 左上角巡检态标识 */}
+      <text x={padL - 8} y="14" textAnchor="end" fill="#5eead4" fontSize="9" fontWeight="600">
+        {hoverCol !== null ? "锁定品规" : !reducedMotion ? "自动巡检" : "机构\\品规"}
+      </text>
+
+      {/* 纵向遥测扫描框（悬停任意列时立即跟随并暂停轮巡） */}
+      {activeColIdx !== null && (
+        <rect
+          x={scanFrameX}
+          y="2"
+          width={cellW + 4}
+          height={H - 4}
+          rx="4"
+          fill="rgba(45, 212, 191, 0.07)"
+          stroke="rgba(94, 234, 212, 0.42)"
+          strokeWidth="1"
+          className="ck-scan-col"
+        />
+      )}
+
       {columns.map((col, cIdx) => {
         const cx = padL + colW * (cIdx + 0.5);
+        const isScanned = activeColIdx === cIdx;
         return (
           <text
             key={col.std_drug_id}
             x={cx}
             y="14"
             textAnchor="middle"
-            fill="#94a3b8"
+            fill={isScanned ? "#5eead4" : "#94a3b8"}
             fontSize="9.5"
-            fontWeight="500"
-            style={{ cursor: "pointer" }}
+            fontWeight={isScanned ? "700" : "500"}
+            style={{ cursor: "pointer", transition: "fill 0.2s ease" }}
+            onMouseEnter={() => setHoverCol(cIdx)}
             onClick={() => onOpenMonograph?.(col.std_drug_id)}
           >
             {col.shortLabel}
@@ -706,18 +938,16 @@ function StockHeatmapMatrix({ orgs = [], scope = "hubei", inventoryItems = [], s
         );
       })}
 
-      {/* 逐院行与热力晶格 */}
       {visibleOrgs.map((org, rIdx) => {
         const cy = padT + rowH * (rIdx + 0.5);
         const isLead = org.is_ld_org === "1";
         return (
           <g key={org.std_org_id}>
-            {/* 左侧医院名（点击下钻该院缺药明细） */}
             <text
               x={padL - 8}
               y={cy + 3.5}
               textAnchor="end"
-              fill={isLead ? "#e0f2fe" : "#cbd5e1"}
+              fill={isLead ? "#f8fafc" : "#cbd5e1"}
               fontSize="10"
               fontWeight={isLead ? "600" : "400"}
               style={{ cursor: "pointer" }}
@@ -734,18 +964,18 @@ function StockHeatmapMatrix({ orgs = [], scope = "hubei", inventoryItems = [], s
 
               if (!rec) {
                 return (
-                  <g key={col.std_drug_id}>
+                  <g key={col.std_drug_id} onMouseEnter={() => setHoverCol(cIdx)}>
                     <rect
                       x={x}
                       y={y}
                       width={cellW}
                       height={cellH}
                       rx="3"
-                      fill="rgba(15,23,42,0.45)"
-                      stroke="rgba(148,163,184,0.12)"
+                      fill="rgba(12, 28, 58, 0.55)"
+                      stroke="rgba(59, 130, 246, 0.18)"
                       strokeDasharray="2 2"
                     />
-                    <text x={cx} y={cy + 3} textAnchor="middle" fill="#475569" fontSize="8.5">
+                    <text x={cx} y={cy + 3} textAnchor="middle" fill="#64748b" fontSize="8.5">
                       —
                     </text>
                   </g>
@@ -758,24 +988,25 @@ function StockHeatmapMatrix({ orgs = [], scope = "hubei", inventoryItems = [], s
               const isHigh = !isZero && rec.risk_level === "high";
               const isWarn = !isZero && !isHigh && (rec.risk_level === "medium" || rec.near_expiry);
 
-              let fill = "rgba(16, 185, 129, 0.16)";
-              let stroke = "rgba(52, 211, 153, 0.34)";
-              let textColor = "#6ee7b7";
+              // 临床克制四色晶格（对齐参考图堆叠分布色系）
+              let fill = "rgba(37, 99, 235, 0.22)";
+              let stroke = "rgba(96, 165, 250, 0.42)";
+              let textColor = "#bfdbfe";
               let cellText = `${qty}`;
 
               if (isZero) {
-                fill = "rgba(244, 63, 94, 0.42)";
-                stroke = "#fb7185";
-                textColor = "#ffe4e6";
+                fill = "rgba(225, 29, 72, 0.48)";
+                stroke = "rgba(251, 113, 133, 0.82)";
+                textColor = "#fff1f2";
                 cellText = "0库";
               } else if (isHigh) {
-                fill = "rgba(244, 63, 94, 0.22)";
-                stroke = "rgba(251, 113, 133, 0.58)";
-                textColor = "#fda4af";
+                fill = "rgba(239, 68, 68, 0.26)";
+                stroke = "rgba(248, 113, 113, 0.62)";
+                textColor = "#fecaca";
                 cellText = `${days}d`;
               } else if (isWarn) {
-                fill = "rgba(245, 158, 11, 0.22)";
-                stroke = "rgba(251, 191, 36, 0.56)";
+                fill = "rgba(217, 119, 6, 0.26)";
+                stroke = "rgba(251, 191, 36, 0.58)";
                 textColor = "#fde68a";
                 cellText = rec.near_expiry ? `临期` : `${days}d`;
               }
@@ -784,15 +1015,29 @@ function StockHeatmapMatrix({ orgs = [], scope = "hubei", inventoryItems = [], s
 
               return (
                 <Tooltip key={col.std_drug_id} title={tip}>
-                  <g className="ck-heat-cell" onClick={() => onOpenMonograph?.(col.std_drug_id)}>
-                    <rect x={x} y={y} width={cellW} height={cellH} rx="3" fill={fill} stroke={stroke} strokeWidth="1" />
+                  <g
+                    className="ck-heat-cell"
+                    onMouseEnter={() => setHoverCol(cIdx)}
+                    onClick={() => onOpenMonograph?.(col.std_drug_id)}
+                  >
+                    <rect
+                      x={x}
+                      y={y}
+                      width={cellW}
+                      height={cellH}
+                      rx="3"
+                      fill={fill}
+                      stroke={stroke}
+                      strokeWidth="1"
+                      className={isZero ? "ck-zero-pulse" : undefined}
+                    />
                     <text
                       x={cx}
                       y={cy + 3.4}
                       textAnchor="middle"
                       fill={textColor}
                       fontSize="9.2"
-                      fontWeight={isZero || isHigh ? "700" : "500"}
+                      fontWeight={isZero || isHigh ? "700" : "600"}
                       className="tabular-nums"
                     >
                       {cellText}
@@ -808,8 +1053,9 @@ function StockHeatmapMatrix({ orgs = [], scope = "hubei", inventoryItems = [], s
   );
 }
 
-/** 图表 05：AI 药师把关五边形极坐标雷达图 */
-function PharmacistRadarChart({ axes = [] }) {
+/** 图表 05：AI 药师把关五边形极坐标雷达图（极坐标扫描扇区 + 风险极值脉冲） */
+function PharmacistRadarChart({ axes = [], reducedMotion = false }) {
+  const [hoverKey, setHoverKey] = useState(null);
   const cx = 150;
   const cy = 92;
   const maxR = 54;
@@ -831,9 +1077,13 @@ function PharmacistRadarChart({ axes = [] }) {
     <svg viewBox="0 0 300 176" className="ck-svg-full" role="img" aria-label="AI药师把关五维风险雷达图">
       <defs>
         <radialGradient id="ckRadarFill" cx="50%" cy="50%" r="55%">
-          <stop offset="0%" stopColor="#22d3ee" stopOpacity="0.46" />
-          <stop offset="100%" stopColor="#f43f5e" stopOpacity="0.28" />
+          <stop offset="0%" stopColor="#38bdf8" stopOpacity="0.48" />
+          <stop offset="100%" stopColor="#3b82f6" stopOpacity="0.22" />
         </radialGradient>
+        <linearGradient id="ckRadarSweepGrad" x1="0" y1="1" x2="1" y2="0">
+          <stop offset="0%" stopColor="#5eead4" stopOpacity="0.0" />
+          <stop offset="100%" stopColor="#5eead4" stopOpacity="0.28" />
+        </linearGradient>
       </defs>
 
       {levels.map((lv) => {
@@ -847,9 +1097,9 @@ function PharmacistRadarChart({ axes = [] }) {
           <polygon
             key={lv}
             points={pts}
-            fill={lv === 1 ? "rgba(8,25,52,0.38)" : "none"}
-            stroke="rgba(56, 189, 248, 0.18)"
-            strokeWidth={lv === 1 ? "1.1" : "0.8"}
+            fill={lv === 1 ? "rgba(12, 32, 68, 0.5)" : "none"}
+            stroke="rgba(59, 130, 246, 0.24)"
+            strokeWidth={lv === 1 ? "1.1" : "0.85"}
             strokeDasharray={lv === 1 ? undefined : "2 2"}
           />
         );
@@ -857,33 +1107,44 @@ function PharmacistRadarChart({ axes = [] }) {
 
       {axes.map((_, i) => {
         const end = getPt(i, 1);
-        return <line key={i} x1={cx} y1={cy} x2={end.x} y2={end.y} stroke="rgba(56,189,248,0.2)" strokeWidth="0.9" />;
+        return <line key={i} x1={cx} y1={cy} x2={end.x} y2={end.y} stroke="rgba(59, 130, 246, 0.24)" strokeWidth="0.9" />;
       })}
 
-      <polygon
-        points={dataPoly}
-        fill="url(#ckRadarFill)"
-        stroke="#22d3ee"
-        strokeWidth="2"
-        style={{ filter: "drop-shadow(0 0 6px rgba(34,211,238,0.45))" }}
-      />
+      {/* 极坐标雷达扫描指针 */}
+      {!reducedMotion && (
+        <g className="ck-radar-sweep">
+          <path d={sectorPath(cx, cy, 2, maxR, -34, 0)} fill="url(#ckRadarSweepGrad)" />
+          <line x1={cx} y1={cy} x2={cx} y2={cy - maxR} stroke="rgba(94, 234, 212, 0.72)" strokeWidth="1.2" />
+        </g>
+      )}
+
+      <polygon points={dataPoly} fill="url(#ckRadarFill)" stroke="#60a5fa" strokeWidth="2" className="ck-radar-poly" />
 
       {dataPts.map((pt) => {
         const labelPos = getPt(pt.idx, 1.32);
         const anchor = pt.idx === 0 ? "middle" : pt.idx <= 2 ? "start" : "end";
         const dx = pt.idx === 0 ? 0 : pt.idx <= 2 ? 3 : -3;
+        const isHovered = hoverKey === pt.key;
         return (
           <Tooltip key={pt.key} title={pt.tip}>
-            <g style={{ cursor: "pointer" }} onClick={pt.onClick}>
-              <circle cx={pt.x} cy={pt.y} r="6.5" fill={`${pt.color}33`} />
-              <circle cx={pt.x} cy={pt.y} r="3.4" fill={pt.color} stroke="#040812" strokeWidth="1.2" />
+            <g
+              style={{ cursor: "pointer" }}
+              onMouseEnter={() => setHoverKey(pt.key)}
+              onMouseLeave={() => setHoverKey(null)}
+              onClick={pt.onClick}
+            >
+              {pt.idx === 0 && pt.value > 0 && !reducedMotion && (
+                <circle cx={pt.x} cy={pt.y} r="7.5" fill="none" stroke={pt.color} strokeWidth="1.2" className="ck-sonar" />
+              )}
+              <circle cx={pt.x} cy={pt.y} r={isHovered ? "7.5" : "6.2"} fill={`${pt.color}38`} />
+              <circle cx={pt.x} cy={pt.y} r={isHovered ? "4" : "3.3"} fill="#071226" stroke={pt.color} strokeWidth="2" />
               <text
                 x={labelPos.x + dx}
                 y={labelPos.y - 2}
                 textAnchor={anchor}
-                fill="#cbd5e1"
+                fill={isHovered ? "#ffffff" : "#cbd5e1"}
                 fontSize="10"
-                fontWeight="500"
+                fontWeight={isHovered ? "700" : "500"}
               >
                 {pt.label}
               </text>
@@ -897,7 +1158,7 @@ function PharmacistRadarChart({ axes = [] }) {
                 className="tabular-nums"
               >
                 {pt.value}
-                <tspan fontSize="9" fill="#64748b" fontWeight="400">
+                <tspan fontSize="9" fill="#94a3b8" fontWeight="400">
                   {" "}
                   {pt.unit}
                 </tspan>
@@ -910,73 +1171,106 @@ function PharmacistRadarChart({ axes = [] }) {
   );
 }
 
-/** 图表 06：治疗领域消耗南丁格尔极坐标玫瑰图 */
-function CategoryRoseChart({ categories = [] }) {
+/** 图表 06：治疗领域消耗南丁格尔极坐标玫瑰图（自动扇区聚光轮播 + 悬停接管 + 中心占比读数） */
+function CategoryRoseChart({ categories = [], reducedMotion = false }) {
   const items = categories.slice(0, 6);
+  const [autoIdx, setAutoIdx] = useState(0);
+  const [hoverIdx, setHoverIdx] = useState(null);
+
+  useEffect(() => {
+    setAutoIdx(0);
+  }, [items.length]);
+
+  useEffect(() => {
+    if (reducedMotion || hoverIdx !== null || items.length <= 1) return undefined;
+    const id = window.setInterval(() => {
+      setAutoIdx((prev) => (prev + 1) % items.length);
+    }, 2800);
+    return () => window.clearInterval(id);
+  }, [reducedMotion, hoverIdx, items.length]);
+
   if (!items.length) {
-    return <div style={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center", color: "#64748b", fontSize: 11 }}>暂无分类消耗</div>;
+    return <div style={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center", color: "#94a3b8", fontSize: 11 }}>暂无分类消耗</div>;
   }
 
   const maxVal = Math.max(...items.map((c) => Number(c.disp_qty || 0)), 1);
+  const totalVal = items.reduce((s, c) => s + Number(c.disp_qty || 0), 0) || 1;
   const stepDeg = 360 / items.length;
+  const activeIdx = hoverIdx !== null ? hoverIdx : reducedMotion ? null : autoIdx % items.length;
+  const activeItem = activeIdx !== null ? items[activeIdx] : null;
+  const activeShare = activeItem ? Math.round((Number(activeItem.disp_qty || 0) / totalVal) * 100) : null;
 
   return (
-    <div className="ck-rose-layout">
+    <div className="ck-rose-layout" onMouseLeave={() => setHoverIdx(null)}>
       <svg viewBox="0 0 132 132" className="ck-rose-svg" role="img" aria-label="各治疗领域发药量南丁格尔玫瑰图">
-        {[20, 38, 56].map((r) => (
-          <circle key={r} cx="66" cy="66" r={r} fill="none" stroke="rgba(56,189,248,0.14)" strokeDasharray="2 3" />
+        {[22, 39, 56].map((r) => (
+          <circle key={r} cx="66" cy="66" r={r} fill="none" stroke="rgba(59, 130, 246, 0.2)" strokeDasharray="2 3" />
         ))}
-        <line x1="8" y1="66" x2="124" y2="66" stroke="rgba(56,189,248,0.1)" />
-        <line x1="66" y1="8" x2="66" y2="124" stroke="rgba(56,189,248,0.1)" />
+        <line x1="8" y1="66" x2="124" y2="66" stroke="rgba(59, 130, 246, 0.14)" />
+        <line x1="66" y1="8" x2="66" y2="124" stroke="rgba(59, 130, 246, 0.14)" />
 
         {items.map((c, idx) => {
           const val = Number(c.disp_qty || 0);
-          const rOut = 17 + (val / maxVal) * 41;
-          const a0 = idx * stepDeg + 4;
-          const a1 = (idx + 1) * stepDeg - 4;
+          const rOut = 19 + (val / maxVal) * 38;
+          const a0 = idx * stepDeg + 3.2;
+          const a1 = (idx + 1) * stepDeg - 3.2;
           const color = ROSE_PALETTE[idx % ROSE_PALETTE.length];
+          const isLit = activeIdx === idx;
           return (
-            <Tooltip key={c.category_l1} title={`${c.category_l1}：发药 ${val} 单位（单归属不重复累加）`}>
+            <Tooltip key={c.category_l1} title={`${c.category_l1}：发药 ${val} 单位（占 Top6 领域 ${Math.round((val / totalVal) * 100)}%，单归属不重复累加）`}>
               <path
-                d={sectorPath(66, 66, 12, rOut, a0, a1)}
+                d={sectorPath(66, 66, 15, rOut, a0, a1)}
                 fill={color}
-                fillOpacity="0.82"
-                stroke="#ecfeff"
-                strokeOpacity="0.35"
-                strokeWidth="0.8"
-                style={idx === 0 ? { filter: "drop-shadow(0 0 5px rgba(0,229,255,0.45))" } : undefined}
+                fillOpacity={isLit ? "1" : activeIdx !== null ? "0.7" : "0.86"}
+                stroke="#071226"
+                strokeWidth="1"
+                className={`ck-rose-sector ${isLit ? "is-lit" : ""}`}
+                onMouseEnter={() => setHoverIdx(idx)}
               />
             </Tooltip>
           );
         })}
 
-        <circle cx="66" cy="66" r="10.5" fill="#050b18" stroke="rgba(34,211,238,0.45)" strokeWidth="1.2" />
-        <circle cx="66" cy="66" r="3" fill="#22d3ee" />
+        <circle cx="66" cy="66" r="13.5" fill="#071226" stroke="rgba(96, 165, 250, 0.52)" strokeWidth="1.2" />
+        {activeShare !== null ? (
+          <text x="66" y="69" textAnchor="middle" fill="#5eead4" fontSize="8.5" fontWeight="700" className="tabular-nums">
+            {activeShare}%
+          </text>
+        ) : (
+          <circle cx="66" cy="66" r="3" fill="#60a5fa" />
+        )}
       </svg>
 
       <div className="ck-rose-legend">
-        {items.map((c, idx) => (
-          <div key={c.category_l1} className="ck-rose-item tabular-nums">
-            <span className="ck-rose-name" title={c.category_l1}>
-              <span className="ck-dot" style={{ background: ROSE_PALETTE[idx % ROSE_PALETTE.length] }} />
-              <span>{shortCat(c.category_l1)}</span>
-            </span>
-            <strong style={{ color: idx === 0 ? "#22d3ee" : "#e2e8f0", flexShrink: 0 }}>{c.disp_qty}</strong>
-          </div>
-        ))}
+        {items.map((c, idx) => {
+          const isLit = activeIdx === idx;
+          return (
+            <div
+              key={c.category_l1}
+              className={`ck-rose-item tabular-nums ${isLit ? "is-lit" : ""}`}
+              onMouseEnter={() => setHoverIdx(idx)}
+            >
+              <span className="ck-rose-name" title={c.category_l1}>
+                <span className="ck-dot" style={{ background: ROSE_PALETTE[idx % ROSE_PALETTE.length] }} />
+                <span>{shortCat(c.category_l1)}</span>
+              </span>
+              <strong style={{ color: isLit ? "#5eead4" : "#f8fafc", flexShrink: 0 }}>{c.disp_qty}</strong>
+            </div>
+          );
+        })}
       </div>
     </div>
   );
 }
 
-/** 图表 07：高危品规 14 天维持天数警戒水位子弹图（点击药名弹出 37 字段说明书） */
+/** 图表 07：高危品规 14 天维持天数警戒水位子弹图（平滑水位过渡 + 零库呼吸告警） */
 function SurvivalBulletChart({ items = [], snapshotOk = true, onOpenMonograph }) {
   if (!snapshotOk) {
-    return <div style={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center", color: "#64748b", fontSize: 11 }}>当期无库存快照（缺数）</div>;
+    return <div style={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center", color: "#94a3b8", fontSize: 11 }}>当期无库存快照（缺数）</div>;
   }
   const rows = items.slice(0, 5);
   if (!rows.length) {
-    return <div style={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center", color: "#64748b", fontSize: 11 }}>当前无断货高危品规</div>;
+    return <div style={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center", color: "#94a3b8", fontSize: 11 }}>当前无断货高危品规</div>;
   }
 
   const trackX = 96;
@@ -986,10 +1280,10 @@ function SurvivalBulletChart({ items = [], snapshotOk = true, onOpenMonograph })
   return (
     <svg viewBox="0 0 300 134" className="ck-svg-full" role="img" aria-label="断货高危品规14天维持水位尺">
       {[
-        { d: 0, label: "0d", col: "#64748b" },
-        { d: 3, label: "3d红线", col: "#fb7185" },
+        { d: 0, label: "0d", col: "#94a3b8" },
+        { d: 3, label: "3d红线", col: "#f87171" },
         { d: 7, label: "7d", col: "#fbbf24" },
-        { d: 14, label: "14d", col: "#34d399" },
+        { d: 14, label: "14d", col: "#2dd4bf" },
       ].map((tk) => {
         const x = xAtDay(tk.d);
         return (
@@ -1000,10 +1294,11 @@ function SurvivalBulletChart({ items = [], snapshotOk = true, onOpenMonograph })
               x2={x}
               y2="128"
               stroke={tk.col}
-              strokeOpacity={tk.d === 3 || tk.d === 7 ? "0.45" : "0.18"}
+              strokeOpacity={tk.d === 3 || tk.d === 7 ? "0.48" : "0.22"}
               strokeDasharray={tk.d === 0 || tk.d === 14 ? undefined : "2 2"}
             />
-            <text x={x} y="11" textAnchor="middle" fill={tk.col} fontSize="8.8" className="tabular-nums">
+            {tk.d === 3 && <circle cx={x} cy="16" r="2" fill="#f87171" />}
+            <text x={x} y="11" textAnchor="middle" fill={tk.col} fontSize="8.8" fontWeight="600" className="tabular-nums">
               {tk.label}
             </text>
           </g>
@@ -1014,7 +1309,7 @@ function SurvivalBulletChart({ items = [], snapshotOk = true, onOpenMonograph })
         const y = 22 + idx * 21.5;
         const days = Number(item.estimated_cover_days || 0);
         const isZero = Number(item.inventory_num) === 0;
-        const barW = isZero ? 8 : Math.max(8, (Math.min(14, days) / 14) * trackW);
+        const barW = isZero ? 10 : Math.max(10, (Math.min(14, days) / 14) * trackW);
         const shortDrug = shortDrugWithOrg(item.dept_name, item.common_name);
 
         return (
@@ -1022,25 +1317,25 @@ function SurvivalBulletChart({ items = [], snapshotOk = true, onOpenMonograph })
             key={`${item.dept_name}-${item.std_drug_id}`}
             title={`${item.dept_name} · ${item.common_name}（${item.spec}）：现存 ${item.inventory_num}${item.pkg_unit}，预计维持 ${days} 天，14天建议补货 ${item.recommended_restock_qty}${item.pkg_unit}（点击查看说明书）`}
           >
-            <g style={{ cursor: "pointer" }} onClick={() => onOpenMonograph?.(item.std_drug_id)}>
+            <g className="ck-bullet-row" style={{ cursor: "pointer" }} onClick={() => onOpenMonograph?.(item.std_drug_id)}>
               <text x="90" y={y + 8.5} textAnchor="end" fill="#e2e8f0" fontSize="10" fontWeight="500">
                 {shortDrug}
               </text>
-              <rect x={trackX} y={y} width={trackW} height="10" rx="2" fill="rgba(30,41,59,0.65)" />
+              <rect className="ck-bullet-bg" x={trackX} y={y} width={trackW} height="10" rx="2.5" fill="rgba(18, 42, 84, 0.7)" />
               <rect
                 x={trackX}
                 y={y}
                 width={barW}
                 height="10"
-                rx="2"
-                fill={isZero ? "#f43f5e" : days <= 3 ? "#fb7185" : "#fbbf24"}
-                style={isZero ? { filter: "drop-shadow(0 0 5px rgba(244,63,94,0.75))" } : undefined}
+                rx="2.5"
+                fill={isZero ? "#ef4444" : days <= 3 ? "#f87171" : "#fbbf24"}
+                className={`ck-bar-smooth ${isZero ? "ck-zero-pulse" : ""}`}
               />
               <text
                 x="296"
                 y={y + 8.5}
                 textAnchor="end"
-                fill={isZero ? "#fb7185" : "#fcd34d"}
+                fill={isZero ? "#fca5a5" : "#fde68a"}
                 fontSize="9.5"
                 fontWeight="700"
                 className="tabular-nums"
@@ -1052,6 +1347,79 @@ function SurvivalBulletChart({ items = [], snapshotOk = true, onOpenMonograph })
         );
       })}
     </svg>
+  );
+}
+
+/** 地图底部悬浮：真实在途调拨与跨院撮合建议实时轮播胶囊（悬停暂停、点击直达） */
+function LiveDispatchTicker({ dispatches = [], matches = [], reducedMotion = false, onDrillTransfer }) {
+  const [idx, setIdx] = useState(0);
+  const [paused, setPaused] = useState(false);
+
+  const feed = useMemo(() => {
+    const list = [];
+    for (const r of dispatches.slice(0, 4)) {
+      const inTransit = r.state === "2" && (r.response_state === "0" || r.response_state === "1");
+      list.push({
+        id: `dp-${r.dispatch_id || `${r.donor_name}-${r.receiver_name}-${r.common_name}`}`,
+        badge: inTransit ? "在途调拨" : r.response_state === "2" ? "调拨办结" : "待院响应",
+        badgeCol: inTransit ? "#2dd4bf" : "#93c5fd",
+        route: `${shortHospRow(r.donor_name)} → ${shortHospRow(r.receiver_name)}`,
+        drug: `${shortMatrixDrug(r.common_name, r.spec)} ${r.transfer_quantity}${r.pkg_unit || ""}`,
+        view: "dispatches",
+      });
+    }
+    const prio = matches.filter((m) => m.is_priority).slice(0, 4);
+    const pickMatches = prio.length > 0 ? prio : matches.slice(0, 4);
+    for (const m of pickMatches) {
+      list.push({
+        id: `mt-${m.donor_org_id}-${m.receiver_org_id}-${m.std_drug_id}`,
+        badge: m.same_alliance ? "院际建议" : "跨区撮合",
+        badgeCol: m.same_alliance ? "#60a5fa" : "#fbbf24",
+        route: `${shortHospRow(m.donor_org)} → ${shortHospRow(m.receiver_org)}`,
+        drug: `${shortMatrixDrug(m.common_name, m.spec)} 可调${m.suggested_transfer_qty}${m.pkg_unit || ""}`,
+        view: "priority",
+      });
+    }
+    return list;
+  }, [dispatches, matches]);
+
+  useEffect(() => {
+    setIdx(0);
+  }, [feed.length]);
+
+  useEffect(() => {
+    if (reducedMotion || paused || feed.length <= 1) return undefined;
+    const t = window.setInterval(() => {
+      setIdx((prev) => (prev + 1) % feed.length);
+    }, 3600);
+    return () => window.clearInterval(t);
+  }, [reducedMotion, paused, feed.length]);
+
+  if (!feed.length) return null;
+  const cur = feed[idx % feed.length];
+
+  return (
+    <button
+      type="button"
+      className="ck-gis-ticker tabular-nums"
+      onMouseEnter={() => setPaused(true)}
+      onMouseLeave={() => setPaused(false)}
+      onFocus={() => setPaused(true)}
+      onBlur={() => setPaused(false)}
+      onClick={() => onDrillTransfer?.(cur.view, "all")}
+      title="真实在途单据与跨院调剂建议轮播（悬停暂停，点击查看明细）"
+    >
+      <span className="ck-dot" style={{ background: cur.badgeCol, boxShadow: `0 0 6px ${cur.badgeCol}` }} />
+      <span key={cur.id} className="ck-ticker-fade" style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+        <strong style={{ color: cur.badgeCol }}>{cur.badge}</strong>
+        <span>{cur.route}</span>
+        <span style={{ color: "#94a3b8" }}>·</span>
+        <span style={{ color: "#f8fafc", fontWeight: 600 }}>{cur.drug}</span>
+      </span>
+      <span style={{ color: "#64748b", fontSize: 9.5, marginLeft: 2 }}>
+        {(idx % feed.length) + 1}/{feed.length}
+      </span>
+    </button>
   );
 }
 
@@ -1074,6 +1442,8 @@ export default function CockpitView({
   onAskAgent,
 }) {
   const [inventoryItems, setInventoryItems] = useState([]);
+  const [invLoading, setInvLoading] = useState(false);
+  const [invError, setInvError] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(Boolean(document.fullscreenElement));
   const [syncPulse, setSyncPulse] = useState(false);
   const [reducedMotion, setReducedMotion] = useState(() =>
@@ -1092,13 +1462,22 @@ export default function CockpitView({
 
   useEffect(() => {
     let active = true;
+    setInvLoading(true);
+    setInvError(false);
     api
       .inventory(scope, { month })
       .then((res) => {
-        if (active) setInventoryItems(res?.items || []);
+        if (active) {
+          setInventoryItems(res?.items || []);
+          setInvLoading(false);
+        }
       })
       .catch(() => {
-        if (active) setInventoryItems([]);
+        if (active) {
+          setInventoryItems([]);
+          setInvLoading(false);
+          setInvError(true);
+        }
       });
     return () => {
       active = false;
@@ -1237,7 +1616,7 @@ export default function CockpitView({
         value: snapshotOk ? Number(inv.high_risk_count || 0) : 0,
         max: 20,
         unit: "条",
-        color: "#fb7185",
+        color: "#f87171",
         tip: `14 天断货高危 ${inv.high_risk_count ?? 0} 条（零库存 ${inv.zero_stock_count ?? 0} 条），点击进入智能库管预测`,
         onClick: () => (onDrillForecast ? onDrillForecast("high") : onDrillTransfer?.("priority", "all")),
       },
@@ -1247,7 +1626,7 @@ export default function CockpitView({
         value: Number(kpi.pediatric_requests || 0),
         max: 16,
         unit: "笔",
-        color: "#38bdf8",
+        color: "#60a5fa",
         tip: `儿童群体缺药登记 ${kpi.pediatric_requests ?? 0} 笔，点击查看患者缺药台账`,
         onClick: () => onDrillShortages?.("all", "patient"),
       },
@@ -1257,7 +1636,7 @@ export default function CockpitView({
         value: ddiCnt,
         max: 12,
         unit: "组",
-        color: "#f43f5e",
+        color: "#fbbf24",
         tip: `跨院调剂涉及药物相互作用监测提醒 ${ddiCnt} 组，点击进入 DDI 把关`,
         onClick: () => onDrillTransfer?.("priority", "ddi"),
       },
@@ -1267,7 +1646,7 @@ export default function CockpitView({
         value: altCnt,
         max: 10,
         unit: "条",
-        color: "#fbbf24",
+        color: "#38bdf8",
         tip: `异规格剂量折算与缓控释不可互换红线共 ${altCnt} 条，点击查看临床备选核查`,
         onClick: () => onDrillTransfer?.("alternatives", "all"),
       },
@@ -1277,7 +1656,7 @@ export default function CockpitView({
         value: snapshotOk ? coldNearCnt : 0,
         max: 12,
         unit: "项",
-        color: "#34d399",
+        color: "#2dd4bf",
         tip: `近效期 ${inv.near_expiry_count ?? 0} 批 + 冷链预警 ${inv.cold_chain_alert_count ?? 0} 条，点击优先消化`,
         onClick: () => onDrillTransfer?.("priority", "cold_near"),
       },
@@ -1303,12 +1682,6 @@ export default function CockpitView({
     onAskAgent?.(prompt, ["restock-dispatch", "shortage-substitution"]);
   };
 
-  const totalMonitored = Math.max(1, Number(inv.total_records || 114));
-  const riskRatio = snapshotOk ? Number(inv.alert_count || 0) / totalMonitored : 0;
-  const coverRatio = snapshotOk ? Number(inv.transfer_cover_rate || 0) / 100 : 0;
-  const prioRatio = matches.length ? Number(matching?.summary?.priority_count || 0) / matches.length : 0;
-  const coldNearRatio = snapshotOk ? Math.min(1, ((inv.near_expiry_count || 0) + (inv.cold_chain_alert_count || 0)) / 16) : 0;
-
   const compassTicks = useMemo(
     () =>
       Array.from({ length: 72 }, (_, i) => {
@@ -1325,7 +1698,7 @@ export default function CockpitView({
 
   return (
     <div className="ck-root" role="region" aria-label="湖北省药事供需与余缺调度指挥舱">
-      {/* 1. 顶部对称斜切 HUD 指挥冠 */}
+      {/* 1. 顶部翼展式医疗指挥梁 */}
       <header className="ck-header">
         <div className="ck-header-left">
           <div className="ck-seg" role="tablist" aria-label="范围切换">
@@ -1364,14 +1737,25 @@ export default function CockpitView({
         </div>
 
         <div className="ck-crown">
-          <div className="ck-crown-title">湖北省药事供需与余缺调度指挥舱</div>
-          <div className="ck-crown-sub">HUBEI PHARMACY SUPPLY &amp; DISPATCH TELEMETRY</div>
+          <CrownLouvers />
+          <div className="ck-crown-center">
+            <div className="ck-crown-title">湖北省药事供需与余缺调度指挥舱</div>
+            <div className="ck-crown-sub">PHARMACY SUPPLY &amp; DISPATCH MANAGEMENT</div>
+          </div>
+          <CrownLouvers flip />
         </div>
 
         <div className="ck-header-right">
-          <span className={`ck-telemetry-pill tabular-nums ${syncPulse ? "is-pulsing" : ""}`}>
-            <span className="ck-live-dot" />
-            {syncPulse ? "实时同步" : `快照 ${overview?.as_of || "2026-11-28"}`}
+          <span className={`ck-telemetry-pill tabular-nums ${syncPulse || invLoading ? "is-pulsing" : ""}`}>
+            <span
+              className="ck-live-dot"
+              style={invError ? { background: "#f87171", boxShadow: "0 0 7px rgba(248,113,113,0.8)" } : undefined}
+            />
+            {invError
+              ? "库存接口异常"
+              : syncPulse || invLoading
+                ? "遥测同步中…"
+                : `数据截至 ${overview?.as_of || "2026-11-28"}`}
           </span>
 
           <button type="button" className="ck-btn ck-btn-primary" onClick={handleTriggerAiSummary}>
@@ -1397,95 +1781,112 @@ export default function CockpitView({
         </div>
       </header>
 
-      {/* 2. 扁平对称 3 列 × 3 行网格（所有水平与垂直基准线像素级对齐） */}
+      {/* 2. 扁平对称 3 列 × 3 行网格（0px 误差严格对齐） */}
       <div className="ck-grid">
         {/* 左 1（Row 1, Col 1） */}
         <div className="ck-panel ck-slot-l1">
           <div className="ck-panel-head">
             <div className="ck-panel-title">
-              <span className="ck-panel-idx">01</span>
+              <span className="ck-title-bar" />
               <span>缺药双台账同心环</span>
             </div>
             <button type="button" className="ck-panel-link" onClick={() => onDrillShortages?.("all", "patient")}>
-              台账 →
+              查看台账 →
             </button>
           </div>
-          <DualLedgerRingChart kpi={kpi} surplusStats={surplusStats} onDrillShortages={onDrillShortages} />
+          <DualLedgerRingChart
+            kpi={kpi}
+            surplusStats={surplusStats}
+            reducedMotion={reducedMotion}
+            onDrillShortages={onDrillShortages}
+          />
         </div>
 
         {/* 左 2（Row 2, Col 1） */}
         <div className="ck-panel ck-slot-l2">
           <div className="ck-panel-head">
             <div className="ck-panel-title">
-              <span className="ck-panel-idx is-amber">02</span>
-              <span>人群缺药 vs 发药镜像图</span>
+              <span className="ck-title-bar" />
+              <span>人群缺药与发药镜像分布</span>
             </div>
-            <span style={{ fontSize: 10, color: "#64748b" }} className="tabular-nums">
+            <span style={{ fontSize: 10, color: "#94a3b8" }} className="tabular-nums">
               T+1 脱敏
             </span>
           </div>
-          <PopulationButterflyChart ageRows={ageRows} />
+          <PopulationButterflyChart ageRows={ageRows} reducedMotion={reducedMotion} />
         </div>
 
         {/* 左 3（Row 3, Col 1） */}
         <div className="ck-panel ck-slot-l3">
           <div className="ck-panel-head">
             <div className="ck-panel-title">
-              <span className="ck-panel-idx">03</span>
-              <span>近三月消耗与缺药曲线</span>
+              <span className="ck-title-bar" />
+              <span>近三月消耗与缺药联动</span>
             </div>
-            <span style={{ fontSize: 10, color: "#64748b" }}>柱:发药 / 线:缺药</span>
+            <span style={{ fontSize: 10, color: "#94a3b8" }}>柱:发药 / 线:缺药</span>
           </div>
           <AreaDualTrendChart
             presTrend={overview?.monthly_pres_trend || []}
             shortageTrend={overview?.monthly_shortage_trend || []}
+            reducedMotion={reducedMotion}
           />
         </div>
 
-        {/* 中上主沙盘（Row 1~2, Col 2，顶齐左1/右1，底齐左2/右2） */}
+        {/* 中上主沙盘（Row 1~2, Col 2） */}
         <div className="ck-panel ck-map-master ck-slot-c-map">
+          {/* 复刻病理科参考图第 2 排：四色语义发光玻璃卡 + 六边形医疗盾牌徽标 */}
           <div className="ck-gauge-strip">
-            <TelemetryArcGauge
-              ratio={riskRatio}
-              color="#fb7185"
-              centerText={snapshotOk ? `${Math.round(riskRatio * 100)}%` : "—"}
+            <MedicalHexKpiCard
+              tone="crimson"
+              iconKind="alert"
               label="14天断货高危"
-              value={snapshotOk ? inv.high_risk_count ?? 0 : "缺数"}
+              numericValue={Number(inv.high_risk_count || 0)}
+              fallbackText={snapshotOk ? null : "缺数"}
+              reducedMotion={reducedMotion}
+              pulseAlert={snapshotOk && Number(inv.high_risk_count || 0) > 0}
               unit={snapshotOk ? "条" : ""}
-              sub={`零库存 ${snapshotOk ? inv.zero_stock_count ?? 0 : "—"} · 中危 ${snapshotOk ? inv.medium_risk_count ?? 0 : "—"}`}
+              subHighlight={`零库存 ${snapshotOk ? inv.zero_stock_count ?? 0 : "—"}`}
+              sub={`中危 ${snapshotOk ? inv.medium_risk_count ?? 0 : "—"}`}
               onClick={() => (onDrillForecast ? onDrillForecast("high") : onDrillTransfer?.("priority", "all"))}
             />
 
-            <TelemetryArcGauge
-              ratio={coverRatio}
-              color="#10b981"
-              centerText={snapshotOk ? `${Math.round(coverRatio * 100)}%` : "—"}
+            <MedicalHexKpiCard
+              tone="teal"
+              iconKind="check"
               label="余缺内部消化率"
-              value={snapshotOk ? `${inv.transfer_cover_rate ?? 0}` : "缺数"}
+              numericValue={Number(inv.transfer_cover_rate || 0)}
+              decimals={1}
+              fallbackText={snapshotOk ? null : "缺数"}
+              reducedMotion={reducedMotion}
               unit={snapshotOk ? "%" : ""}
-              sub={snapshotOk ? `覆盖 ${inv.total_transfer_cover_qty ?? 0}/${inv.total_restock_qty ?? 0}` : "无当期快照"}
+              subHighlight={snapshotOk ? `覆盖 ${inv.total_transfer_cover_qty ?? 0}` : "无快照"}
+              sub={snapshotOk ? `总需 ${inv.total_restock_qty ?? 0}` : ""}
               onClick={() => onDrillTransfer?.("priority", "all")}
             />
 
-            <TelemetryArcGauge
-              ratio={prioRatio}
-              color="#22d3ee"
-              centerText={snapshotOk ? `${matches.length}` : "—"}
+            <MedicalHexKpiCard
+              tone="cobalt"
+              iconKind="dispatch"
               label="跨院可调剂建议"
-              value={snapshotOk ? matches.length : "缺数"}
+              numericValue={matches.length}
+              fallbackText={snapshotOk ? null : "缺数"}
+              reducedMotion={reducedMotion}
               unit={snapshotOk ? "组" : ""}
-              sub={`重点 ${matching?.summary?.priority_count ?? 0} · 在途 ${activeDispatches.length} 单`}
+              subHighlight={`重点 ${matching?.summary?.priority_count ?? 0}`}
+              sub={`在途 ${activeDispatches.length} 单`}
               onClick={() => onDrillTransfer?.("priority", "all")}
             />
 
-            <TelemetryArcGauge
-              ratio={coldNearRatio}
-              color="#fbbf24"
-              centerText={snapshotOk ? `${inv.cold_chain_alert_count ?? 0}冷` : "—"}
-              label="近效期与冷链"
-              value={snapshotOk ? inv.near_expiry_count ?? 0 : "缺数"}
+            <MedicalHexKpiCard
+              tone="amber"
+              iconKind="clock"
+              label="近效期与冷链预警"
+              numericValue={Number(inv.near_expiry_count || 0)}
+              fallbackText={snapshotOk ? null : "缺数"}
+              reducedMotion={reducedMotion}
               unit={snapshotOk ? "批" : ""}
-              sub={`冷链风险 ${snapshotOk ? inv.cold_chain_alert_count ?? 0 : "—"} 条`}
+              subHighlight={`冷链 ${snapshotOk ? inv.cold_chain_alert_count ?? 0 : "—"} 条`}
+              sub="优先消化"
               onClick={() => onDrillTransfer?.("priority", "cold_near")}
             />
           </div>
@@ -1502,21 +1903,22 @@ export default function CockpitView({
                 <clipPath id="hbGisClip">
                   <path d={HUBEI_BORDER_PATH} />
                 </clipPath>
+                {/* 温润内敛的医疗钴青试点高光（不刺眼、有层次） */}
                 <linearGradient id="hbPilotCell" x1="0" y1="0" x2="1" y2="1">
-                  <stop offset="0%" stopColor="#0891b2" stopOpacity="0.46" />
-                  <stop offset="100%" stopColor="#1d4ed8" stopOpacity="0.28" />
+                  <stop offset="0%" stopColor="#1b5ea8" stopOpacity="0.72" />
+                  <stop offset="100%" stopColor="#0f766e" stopOpacity="0.56" />
                 </linearGradient>
                 <linearGradient id="hbCrossBeam" x1="1" y1="1" x2="0" y2="0">
-                  <stop offset="0%" stopColor="#10b981" />
-                  <stop offset="50%" stopColor="#22d3ee" />
-                  <stop offset="100%" stopColor="#fb7185" />
+                  <stop offset="0%" stopColor="#2dd4bf" />
+                  <stop offset="55%" stopColor="#60a5fa" />
+                  <stop offset="100%" stopColor="#fbbf24" />
                 </linearGradient>
                 <radialGradient id="hbSweepGrad" cx="50%" cy="50%" r="50%">
-                  <stop offset="0%" stopColor="#22d3ee" stopOpacity="0.0" />
-                  <stop offset="100%" stopColor="#22d3ee" stopOpacity="0.11" />
+                  <stop offset="0%" stopColor="#38bdf8" stopOpacity="0.0" />
+                  <stop offset="100%" stopColor="#38bdf8" stopOpacity="0.12" />
                 </radialGradient>
-                <filter id="ckMapGlow" x="-20%" y="-20%" width="140%" height="140%">
-                  <feGaussianBlur stdDeviation="3" result="blur" />
+                <filter id="ckSoftGlow" x="-20%" y="-20%" width="140%" height="140%">
+                  <feGaussianBlur stdDeviation="2.4" result="blur" />
                   <feMerge>
                     <feMergeNode in="blur" />
                     <feMergeNode in="SourceGraphic" />
@@ -1524,11 +1926,12 @@ export default function CockpitView({
                 </filter>
               </defs>
 
-              <g opacity="0.72">
-                <circle cx="340" cy="190" r="176" fill="none" stroke="rgba(34,211,238,0.12)" strokeWidth="0.9" />
-                <circle cx="340" cy="190" r="132" fill="none" stroke="rgba(34,211,238,0.07)" strokeDasharray="3 5" />
-                <line x1="148" y1="190" x2="532" y2="190" stroke="rgba(34,211,238,0.06)" />
-                <line x1="340" y1="8" x2="340" y2="366" stroke="rgba(34,211,238,0.06)" />
+              {/* 克制内敛的极坐标罗盘 */}
+              <g opacity="0.7">
+                <circle cx="340" cy="190" r="176" fill="none" stroke="rgba(59, 130, 246, 0.18)" strokeWidth="0.9" />
+                <circle cx="340" cy="190" r="132" fill="none" stroke="rgba(59, 130, 246, 0.12)" strokeDasharray="3 5" />
+                <line x1="142" y1="190" x2="538" y2="190" stroke="rgba(59, 130, 246, 0.1)" />
+                <line x1="340" y1="6" x2="340" y2="368" stroke="rgba(59, 130, 246, 0.1)" />
                 {compassTicks.map((t) => (
                   <line
                     key={t.deg}
@@ -1536,8 +1939,8 @@ export default function CockpitView({
                     y1={t.p1.y}
                     x2={t.p2.x}
                     y2={t.p2.y}
-                    stroke={t.major ? "rgba(34,211,238,0.38)" : "rgba(34,211,238,0.14)"}
-                    strokeWidth={t.major ? "1.2" : "0.7"}
+                    stroke={t.major ? "rgba(96, 165, 250, 0.42)" : "rgba(59, 130, 246, 0.18)"}
+                    strokeWidth={t.major ? "1.2" : "0.75"}
                   />
                 ))}
                 {!reducedMotion && (
@@ -1550,15 +1953,17 @@ export default function CockpitView({
                 )}
               </g>
 
-              <path d={HUBEI_BORDER_PATH} transform="translate(0, 10)" fill="rgba(2, 8, 20, 0.85)" stroke="rgba(6, 182, 212, 0.2)" strokeWidth="1" />
-              <path d={HUBEI_BORDER_PATH} transform="translate(0, 5)" fill="rgba(6, 20, 42, 0.88)" stroke="rgba(34, 211, 238, 0.32)" strokeWidth="1.1" />
+              {/* 沉稳深藏蓝双层立体底座 */}
+              <path d={HUBEI_BORDER_PATH} transform="translate(0, 10)" fill="rgba(3, 10, 24, 0.9)" stroke="rgba(37, 99, 194, 0.3)" strokeWidth="1" />
+              <path d={HUBEI_BORDER_PATH} transform="translate(0, 5)" fill="rgba(8, 24, 54, 0.92)" stroke="rgba(56, 189, 248, 0.42)" strokeWidth="1.1" />
 
+              {/* 15 市州内敛藏海蓝拼图 */}
               <g clipPath="url(#hbGisClip)">
                 {HUBEI_PREFECTURE_CELLS.map((cell) => {
                   const isPilot = Boolean(cell.pilotId);
                   const isSelectedPilot = isPilot && (scope === "hubei" || scope === cell.pilotId);
-                  const baseShades = ["#07162c", "#0a1d38", "#061224", "#102a52"];
-                  const fill = isSelectedPilot ? "url(#hbPilotCell)" : baseShades[cell.shade] || "#07162c";
+                  const baseShades = ["#0b1e3f", "#0e254d", "#091834", "#15366e"];
+                  const fill = isSelectedPilot ? "url(#hbPilotCell)" : baseShades[cell.shade] || "#0b1e3f";
                   return (
                     <g
                       key={cell.name}
@@ -1568,14 +1973,14 @@ export default function CockpitView({
                       <path
                         d={cell.d}
                         fill={fill}
-                        stroke={isSelectedPilot ? "rgba(34, 211, 238, 0.52)" : "rgba(56, 189, 248, 0.17)"}
-                        strokeWidth={isSelectedPilot ? "1.3" : "0.85"}
+                        stroke={isSelectedPilot ? "rgba(94, 234, 212, 0.68)" : "rgba(96, 165, 250, 0.25)"}
+                        strokeWidth={isSelectedPilot ? "1.4" : "0.85"}
                       />
                       <text
                         x={cell.cx}
                         y={cell.cy}
                         textAnchor="middle"
-                        fill={cell.capital ? "#cbd5e1" : isSelectedPilot ? "#a5f3fc" : "rgba(148,163,184,0.42)"}
+                        fill={cell.capital ? "#e2e8f0" : isSelectedPilot ? "#ccfbf1" : "rgba(148, 163, 184, 0.58)"}
                         fontSize={cell.capital ? "10.5" : "9"}
                         fontWeight={cell.capital || isSelectedPilot ? "600" : "400"}
                         pointerEvents="none"
@@ -1583,23 +1988,23 @@ export default function CockpitView({
                         {cell.name}
                       </text>
                       {cell.capital && (
-                        <circle cx={cell.cx} cy={cell.cy - 11} r="2.6" fill="#38bdf8" pointerEvents="none" />
+                        <circle cx={cell.cx} cy={cell.cy - 11} r="2.5" fill="#60a5fa" pointerEvents="none" />
                       )}
                     </g>
                   );
                 })}
 
-                <path d={YANGTZE_PATH} fill="none" stroke="rgba(34, 211, 238, 0.34)" strokeWidth="1.8" strokeLinecap="round" pointerEvents="none" />
-                <path d={HANJIANG_PATH} fill="none" stroke="rgba(56, 189, 248, 0.22)" strokeWidth="1.2" strokeLinecap="round" pointerEvents="none" />
+                <path d={YANGTZE_PATH} fill="none" stroke="rgba(56, 189, 248, 0.38)" strokeWidth="1.7" strokeLinecap="round" pointerEvents="none" />
+                <path d={HANJIANG_PATH} fill="none" stroke="rgba(96, 165, 250, 0.26)" strokeWidth="1.2" strokeLinecap="round" pointerEvents="none" />
               </g>
 
+              {/* 外轮廓柔和冰蓝边界 */}
               <path
                 d={HUBEI_BORDER_PATH}
                 fill="none"
-                stroke="#22d3ee"
+                stroke="#60a5fa"
                 strokeWidth="1.6"
-                strokeOpacity="0.88"
-                filter="url(#ckMapGlow)"
+                filter="url(#ckSoftGlow)"
                 pointerEvents="none"
               />
 
@@ -1609,45 +2014,45 @@ export default function CockpitView({
                 >
                   <g style={{ cursor: "pointer" }} onClick={() => onDrillTransfer?.("priority", "cross_alliance")}>
                     <path
-                      d="M 442.3 330.7 Q 318 188 194.4 281.7"
+                      d="M 442.3 330.7 Q 318 192 194.4 281.7"
                       fill="none"
-                      stroke="rgba(34, 211, 238, 0.18)"
-                      strokeWidth="6"
+                      stroke="rgba(56, 189, 248, 0.18)"
+                      strokeWidth="5.5"
                     />
                     <path
-                      d="M 442.3 330.7 Q 318 188 194.4 281.7"
+                      d="M 442.3 330.7 Q 318 192 194.4 281.7"
                       fill="none"
                       stroke="url(#hbCrossBeam)"
-                      strokeWidth="2.4"
+                      strokeWidth="2.2"
                       className="ck-flow-anim"
-                      filter="url(#ckMapGlow)"
                     />
                     {!reducedMotion && (
                       <>
-                        <circle r="3.6" fill="#ecfeff" filter="url(#ckMapGlow)">
-                          <animateMotion dur="2.8s" repeatCount="indefinite" path="M 442.3 330.7 Q 318 188 194.4 281.7" />
+                        <circle r="3.4" fill="#f8fafc" filter="url(#ckSoftGlow)">
+                          <animateMotion dur="2.8s" repeatCount="indefinite" path="M 442.3 330.7 Q 318 192 194.4 281.7" />
                         </circle>
-                        <circle r="2.6" fill="#34d399">
+                        <circle r="2.5" fill="#5eead4">
                           <animateMotion
                             dur="2.8s"
                             begin="1.4s"
                             repeatCount="indefinite"
-                            path="M 442.3 330.7 Q 318 188 194.4 281.7"
+                            path="M 442.3 330.7 Q 318 192 194.4 281.7"
                           />
                         </circle>
                       </>
                     )}
-                    <g transform="translate(318, 224)">
+                    <g transform="translate(318, 226)">
                       <rect
-                        x="-66"
+                        x="-68"
                         y="-11"
-                        width="132"
+                        width="136"
                         height="20"
                         rx="10"
-                        fill="rgba(4, 10, 24, 0.9)"
-                        stroke="rgba(34, 211, 238, 0.62)"
+                        fill="rgba(7, 20, 46, 0.92)"
+                        stroke="rgba(96, 165, 250, 0.62)"
+                        strokeWidth="1.1"
                       />
-                      <text x="0" y="2.5" textAnchor="middle" fill="#ecfeff" fontSize="9.8" fontWeight="600" className="tabular-nums">
+                      <text x="0" y="2.5" textAnchor="middle" fill="#f1f5f9" fontSize="9.8" fontWeight="600" className="tabular-nums">
                         跨区 {crossRoutes.tcToHfMatches.length} 组 · 在途 {crossRoutes.tcToHfDispatches.length} 单
                       </text>
                     </g>
@@ -1661,14 +2066,14 @@ export default function CockpitView({
               ].map(({ hub, stats }) => {
                 const active = scope === "hubei" || scope === hub.id;
                 const alert = (stats?.pending || 0) > 0 || (stats?.zero || 0) > 0;
-                const col = alert ? "#fb7185" : "#10b981";
+                const ringCol = alert ? "#fbbf24" : "#2dd4bf";
+                const boxX = hub.x + hub.boxOffsetX;
                 return (
                   <g
                     key={hub.id}
-                    style={{ cursor: "pointer", opacity: active ? 1 : 0.38 }}
+                    style={{ cursor: "pointer", opacity: active ? 1 : 0.42 }}
                     onClick={() => handleToggleHubScope(hub.id)}
                   >
-                    {/* 医共体下属基层分院微光伴星点 */}
                     {hub.satellites.map((sat, idx) => (
                       <g key={idx}>
                         <line
@@ -1676,29 +2081,37 @@ export default function CockpitView({
                           y1={hub.y}
                           x2={hub.x + sat.dx}
                           y2={hub.y + sat.dy}
-                          stroke="#22d3ee"
-                          strokeOpacity="0.45"
-                          strokeWidth="0.9"
+                          stroke="#93c5fd"
+                          strokeOpacity="0.72"
+                          strokeWidth="1"
+                          className="ck-sat-flow"
                         />
-                        <circle cx={hub.x + sat.dx} cy={hub.y + sat.dy} r="2.3" fill="#67e8f9" />
+                        <circle cx={hub.x + sat.dx} cy={hub.y + sat.dy} r="2.2" fill="#e0f2fe" />
                       </g>
                     ))}
 
-                    <circle cx={hub.x} cy={hub.y} r="17" fill="none" stroke={col} strokeWidth="1.4" className="ck-sonar" />
-                    <circle cx={hub.x} cy={hub.y} r="10" fill={`${col}2e`} stroke={col} strokeWidth="1.5" />
-                    <circle cx={hub.x} cy={hub.y} r="4.2" fill="#ffffff" stroke={col} strokeWidth="2" filter="url(#ckMapGlow)" />
-                    <line x1={hub.x} y1={hub.y} x2={hub.tagX} y2={hub.tagY - 9} stroke={col} strokeOpacity="0.6" strokeWidth="1" />
-                    <g transform={`translate(${hub.tagX}, ${hub.tagY})`}>
+                    <ellipse cx={hub.x} cy={hub.y} rx="15" ry="8" fill="none" stroke={ringCol} strokeWidth="1.2" className="ck-sonar" />
+                    <ellipse cx={hub.x} cy={hub.y} rx="9.5" ry="5" fill="rgba(56,189,248,0.22)" stroke={ringCol} strokeWidth="1.3" />
+                    <circle cx={hub.x} cy={hub.y} r="3.2" fill="#ffffff" />
+
+                    <polyline
+                      points={`${hub.x},${hub.y} ${hub.x},${hub.pinTopY} ${boxX},${hub.pinTopY}`}
+                      fill="none"
+                      stroke="#60a5fa"
+                      strokeWidth="1.3"
+                    />
+                    <g transform={`translate(${boxX}, ${hub.pinTopY - 11})`}>
                       <rect
-                        x="-54"
+                        x="-56"
                         y="-10"
-                        width="108"
-                        height="18"
-                        rx="3"
-                        fill="rgba(4, 10, 24, 0.92)"
-                        stroke={scope === hub.id ? "#22d3ee" : `${col}99`}
+                        width="112"
+                        height="20"
+                        rx="4"
+                        fill="rgba(7, 20, 46, 0.94)"
+                        stroke={scope === hub.id ? "#5eead4" : "rgba(96, 165, 250, 0.68)"}
+                        strokeWidth="1.2"
                       />
-                      <text x="0" y="2.5" textAnchor="middle" fill="#f8fafc" fontSize="9.6" fontWeight="600">
+                      <text x="0" y="3" textAnchor="middle" fill="#f1f5f9" fontSize="9.6" fontWeight="600">
                         {hub.label}
                       </text>
                     </g>
@@ -1709,22 +2122,22 @@ export default function CockpitView({
 
             <div className="ck-gis-hud-tl">
               <span className="ck-legend-row">
-                <span className="ck-dot" style={{ background: "#0891b2" }} />
+                <span className="ck-dot" style={{ background: "#2dd4bf" }} />
                 已接入试点市州（2 医共体 · 6 院）
               </span>
               <span className="ck-legend-row">
-                <span className="ck-dot" style={{ background: "#fb7185" }} />
-                缺药/零库预警靶点
+                <span className="ck-dot" style={{ background: "#fbbf24" }} />
+                余缺预警与跨区通道
               </span>
               <span className="ck-legend-row">
-                <span className="ck-dot" style={{ background: "#1e293b", border: "1px solid #475569" }} />
+                <span className="ck-dot" style={{ background: "#0e254d", border: "1px solid #60a5fa" }} />
                 待扩面政区
               </span>
             </div>
 
             <div className="ck-gis-hud-tr tabular-nums">
               <span>
-                视角：<strong style={{ color: "#22d3ee" }}>{currentScopeName}</strong>
+                视角：<strong style={{ color: "#5eead4" }}>{currentScopeName}</strong>
               </span>
               {scope !== "hubei" && (
                 <button
@@ -1737,19 +2150,26 @@ export default function CockpitView({
                 </button>
               )}
             </div>
+
+            <LiveDispatchTicker
+              dispatches={activeDispatches}
+              matches={matches}
+              reducedMotion={reducedMotion}
+              onDrillTransfer={onDrillTransfer}
+            />
           </div>
         </div>
 
-        {/* 中下宽幅矩阵（Row 3, Col 2，顶底与左3、右3 100% 拉通平齐） */}
+        {/* 中下宽幅矩阵（Row 3, Col 2） */}
         <div className="ck-panel ck-slot-c-bottom">
           <div className="ck-panel-head">
             <div className="ck-panel-title">
-              <span className="ck-panel-idx is-emerald">04</span>
+              <span className="ck-title-bar" />
               <span>试点机构 × 核心药品 14 天库存水位热力矩阵</span>
             </div>
             <div className="ck-matrix-legend">
               <span className="ck-legend-row">
-                <span className="ck-dot" style={{ background: "#fb7185" }} />
+                <span className="ck-dot" style={{ background: "#f87171" }} />
                 0库/高危
               </span>
               <span className="ck-legend-row">
@@ -1757,7 +2177,7 @@ export default function CockpitView({
                 中危/临期
               </span>
               <span className="ck-legend-row">
-                <span className="ck-dot" style={{ background: "#10b981" }} />
+                <span className="ck-dot" style={{ background: "#3b82f6" }} />
                 充足(现存量)
               </span>
             </div>
@@ -1767,42 +2187,43 @@ export default function CockpitView({
             scope={scope}
             inventoryItems={inventoryItems}
             snapshotOk={snapshotOk}
+            reducedMotion={reducedMotion}
             onOpenMonograph={onOpenMonograph}
             onDrillShortages={onDrillShortages}
           />
         </div>
 
-        {/* 右 1（Row 1, Col 3，与左 1 完全同高对齐） */}
+        {/* 右 1（Row 1, Col 3） */}
         <div className="ck-panel ck-slot-r1">
           <div className="ck-panel-head">
             <div className="ck-panel-title">
-              <span className="ck-panel-idx is-danger">05</span>
+              <span className="ck-title-bar" />
               <span>AI 药师把关五维雷达</span>
             </div>
             <button type="button" className="ck-panel-link" onClick={() => onDrillTransfer?.("priority", "all")}>
-              把关 →
+              进入把关 →
             </button>
           </div>
-          <PharmacistRadarChart axes={radarAxes} />
+          <PharmacistRadarChart axes={radarAxes} reducedMotion={reducedMotion} />
         </div>
 
-        {/* 右 2（Row 2, Col 3，与左 2 完全同高对齐） */}
+        {/* 右 2（Row 2, Col 3） */}
         <div className="ck-panel ck-slot-r2">
           <div className="ck-panel-head">
             <div className="ck-panel-title">
-              <span className="ck-panel-idx">06</span>
+              <span className="ck-title-bar" />
               <span>治疗大类发药玫瑰图</span>
             </div>
-            <span style={{ fontSize: 10, color: "#64748b" }}>单归属包装量</span>
+            <span style={{ fontSize: 10, color: "#94a3b8" }}>单归属包装量</span>
           </div>
-          <CategoryRoseChart categories={overview?.pres_by_category || []} />
+          <CategoryRoseChart categories={overview?.pres_by_category || []} reducedMotion={reducedMotion} />
         </div>
 
-        {/* 右 3（Row 3, Col 3，与左 3、中 3 完全同高对齐） */}
+        {/* 右 3（Row 3, Col 3） */}
         <div className="ck-panel ck-slot-r3">
           <div className="ck-panel-head">
             <div className="ck-panel-title">
-              <span className="ck-panel-idx is-danger">07</span>
+              <span className="ck-title-bar" />
               <span>断货高危 14 天维持水位尺</span>
             </div>
             <button
@@ -1810,7 +2231,7 @@ export default function CockpitView({
               className="ck-panel-link"
               onClick={() => (onDrillForecast ? onDrillForecast("high") : onDrillTransfer?.("priority", "all"))}
             >
-              库管 →
+              进入库管 →
             </button>
           </div>
           <SurvivalBulletChart
