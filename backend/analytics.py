@@ -937,6 +937,7 @@ def build_monthly_facts(scope: str, month: str = DEFAULT_MONTH) -> dict[str, Any
             "resolved": 0,
             "pending": 0,
             "varieties": set(),
+            "latest_created_at": "",
         }
     by_drug: dict[str, dict[str, Any]] = {}
     by_category: dict[str, dict[str, Any]] = {}
@@ -950,6 +951,8 @@ def build_monthly_facts(scope: str, month: str = DEFAULT_MONTH) -> dict[str, Any
         o_entry["resolved"] += 1 if is_res else 0
         o_entry["pending"] += 0 if is_res else 1
         o_entry["varieties"].add(r["std_drug_id"])
+        if r["created_at"] > o_entry["latest_created_at"]:
+            o_entry["latest_created_at"] = r["created_at"]
 
         d_entry = by_drug.setdefault(
             r["std_drug_id"],
@@ -999,8 +1002,15 @@ def build_monthly_facts(scope: str, month: str = DEFAULT_MONTH) -> dict[str, Any
                 "pending": o["pending"],
                 "varieties": len(o["varieties"]),
                 "resolve_rate": round(res / reg * 100, 1) if reg else 0.0,
+                "latest_created_at": o["latest_created_at"],
             }
         )
+
+    recent_active_coverage = sorted(
+        [c for c in coverage if c["registered"] > 0],
+        key=lambda c: (c["latest_created_at"], c["registered"]),
+        reverse=True,
+    )[:5]
 
     shortage_items = []
     for d in sorted(by_drug.values(), key=lambda x: (-x["registered"], -x["pending"], x["std_drug_id"])):
@@ -1065,6 +1075,7 @@ def build_monthly_facts(scope: str, month: str = DEFAULT_MONTH) -> dict[str, Any
             "verify_breakdown": dict(by_verify),
         },
         "coverage": coverage,
+        "recent_active_coverage": recent_active_coverage,
         "shortage_items": shortage_items,
         "shortage_categories": shortage_categories,
         "monthly_shortage_trend": monthly_shortage_trend,

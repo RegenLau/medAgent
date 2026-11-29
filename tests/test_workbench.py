@@ -124,11 +124,40 @@ class PharmacyWorkbenchTests(unittest.TestCase):
         with TestClient(main.app) as client:
             self.assertEqual(client.get("/api/health").status_code, 200)
             boot = client.get("/api/bootstrap").json()
-            self.assertEqual(len(boot["orgs"]), 4)
+            self.assertEqual(len(boot["orgs"]), 6)
             self.assertEqual(len(boot["dsh_skills"]), 3)
             skill_ids = {s["id"] for s in boot["dsh_skills"]}
             self.assertNotIn("audit-evidence", skill_ids)
             self.assertNotIn("data-quality-check", skill_ids)
+
+            # 验证省级供需全景固定返回最新有记录的 5 家医院（共 6 家有记录，排第 6 的 tc_ms 不在前 5）
+            self.assertEqual(client.post("/api/session", json={"scope": "hubei"}).status_code, 200)
+            prov_ov = client.get("/api/overview?scope=hubei&month=2026-11").json()
+            self.assertEqual(prov_ov["hospital_count"], 6)
+            top5 = prov_ov["recent_active_coverage"]
+            self.assertEqual(len(top5), 5)
+            self.assertTrue(all(r["registered"] > 0 for r in top5))
+            self.assertEqual([r["latest_created_at"] for r in top5], sorted([r["latest_created_at"] for r in top5], reverse=True))
+            self.assertNotIn("tc_ms", [r["org_id"] for r in top5])
+
+            # 当第 6 家医院 tc_ms 新增一笔缺药登记时，实时跃居前 5 榜首，且列表仍固定 5 家
+            res_ms = client.post(
+                "/api/miniapp/shortages",
+                json={
+                    "std_org_id": "tc_ms",
+                    "std_drug_id": "YP-1014",
+                    "patient_alias": "黎**",
+                    "age_group": "老年",
+                    "source_channel": "处方码识别",
+                    "requested_qty": 1,
+                    "expected_date": "2026-11-30",
+                },
+            )
+            self.assertEqual(res_ms.status_code, 201)
+            top5_after = client.get("/api/overview?scope=hubei&month=2026-11").json()["recent_active_coverage"]
+            self.assertEqual(len(top5_after), 5)
+            self.assertEqual(top5_after[0]["org_id"], "tc_ms")
+            self.assertEqual(client.post("/api/demo/reset").status_code, 200)
 
             self.assertEqual(client.post("/api/session", json={"scope": "hf_lead"}).status_code, 200)
             before = client.get("/api/overview?scope=hf_lead&month=2026-11").json()["shortage_kpi"]["registered"]

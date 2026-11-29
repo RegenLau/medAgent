@@ -93,6 +93,44 @@ ORGS_SEED: list[dict[str, str]] = [
         "leader": "陈志强",
         "phone": "0715-4323108",
     },
+    {
+        "std_org_id": "hf_zm",
+        "dept_id": "422828003",
+        "ygt_id": "YGT_HF",
+        "ygt_name": "鹤峰县人民医院医共体",
+        "dept_name": "鹤峰县走马镇中心卫生院",
+        "hosp_level": "基层",
+        "hospital_id": "H42282800103",
+        "uscc": "12422828421890216M",
+        "lead_id": "422828001",
+        "is_ld_org": "0",
+        "area_code": "422828",
+        "area_name": "恩施州鹤峰县",
+        "lic_no": "422828B2003",
+        "qany_hospital_id": "QANY_HB_021",
+        "address": "湖北省恩施土家族苗族自治州鹤峰县走马镇白果大道25号",
+        "leader": "覃药师",
+        "phone": "0718-5291120",
+    },
+    {
+        "std_org_id": "tc_ms",
+        "dept_id": "421222003",
+        "ygt_id": "YGT_TC",
+        "ygt_name": "通城县人民医院医共体",
+        "dept_name": "通城县麦市镇卫生院",
+        "hosp_level": "基层",
+        "hospital_id": "H42122200102",
+        "uscc": "12421222421B90305W",
+        "lead_id": "421222001",
+        "is_ld_org": "0",
+        "area_code": "421222",
+        "area_name": "咸宁市通城县",
+        "lic_no": "421222B2003",
+        "qany_hospital_id": "QANY_HB_043",
+        "address": "湖北省咸宁市通城县麦市镇振兴路46号",
+        "leader": "黎主任",
+        "phone": "0715-4361120",
+    },
 ]
 
 # 每家医院对20个品规的库存、预警线、30天净消耗、效期、提前期设计：(qty, threshold, expend30, expire_date, lead_days)
@@ -185,6 +223,50 @@ INVENTORY_PLAN: dict[str, dict[str, tuple[float, float, float, str, int]]] = {
         "YP-1019": (210, 60, 130, "2027-07-05", 4),
         "YP-1020": (0, 0, 0, "2027-05-01", 5),
     },
+    "hf_zm": {
+        "YP-1001": (32, 22, 16, "2027-08-20", 5),
+        "YP-1002": (30, 20, 14, "2027-08-20", 5),
+        "YP-1003": (28, 18, 12, "2027-08-20", 5),
+        "YP-1004": (32, 22, 15, "2027-08-20", 5),
+        "YP-1005": (28, 18, 12, "2027-08-20", 5),
+        "YP-1006": (24, 14, 10, "2027-08-20", 5),
+        "YP-1007": (34, 24, 18, "2027-08-20", 5),
+        "YP-1008": (28, 18, 12, "2027-08-20", 5),
+        "YP-1009": (26, 16, 12, "2027-08-20", 5),
+        "YP-1010": (26, 16, 10, "2027-08-20", 5),
+        "YP-1011": (36, 26, 20, "2027-09-20", 5),
+        "YP-1012": (26, 16, 10, "2027-09-20", 5),
+        "YP-1013": (26, 16, 10, "2027-09-20", 5),
+        "YP-1014": (38, 28, 22, "2027-09-20", 5),
+        "YP-1015": (26, 16, 10, "2027-09-20", 5),
+        "YP-1016": (24, 14, 8, "2027-09-20", 5),
+        "YP-1017": (24, 14, 8, "2027-09-20", 5),
+        "YP-1018": (34, 24, 18, "2027-09-20", 5),
+        "YP-1019": (86, 76, 48, "2027-09-20", 4),
+        "YP-1020": (0, 0, 0, "2027-05-01", 5),
+    },
+    "tc_ms": {
+        "YP-1001": (30, 20, 15, "2027-08-25", 5),
+        "YP-1002": (28, 18, 13, "2027-08-25", 5),
+        "YP-1003": (26, 16, 11, "2027-08-25", 5),
+        "YP-1004": (30, 20, 14, "2027-08-25", 5),
+        "YP-1005": (26, 16, 11, "2027-08-25", 5),
+        "YP-1006": (22, 12, 9, "2027-08-25", 5),
+        "YP-1007": (32, 22, 16, "2027-08-25", 5),
+        "YP-1008": (26, 16, 11, "2027-08-25", 5),
+        "YP-1009": (24, 14, 10, "2027-08-25", 5),
+        "YP-1010": (24, 14, 9, "2027-08-25", 5),
+        "YP-1011": (34, 24, 18, "2027-09-25", 5),
+        "YP-1012": (24, 14, 9, "2027-09-25", 5),
+        "YP-1013": (24, 14, 9, "2027-09-25", 5),
+        "YP-1014": (36, 26, 20, "2027-09-25", 5),
+        "YP-1015": (24, 14, 9, "2027-09-25", 5),
+        "YP-1016": (22, 12, 8, "2027-09-25", 5),
+        "YP-1017": (22, 12, 8, "2027-09-25", 5),
+        "YP-1018": (32, 22, 16, "2027-09-25", 5),
+        "YP-1019": (82, 72, 44, "2027-09-25", 4),
+        "YP-1020": (0, 0, 0, "2027-05-01", 5),
+    },
 }
 
 PATIENT_SHORTAGES_SEED: list[tuple] = [
@@ -223,6 +305,8 @@ PATIENT_SHORTAGES_SEED: list[tuple] = [
     ("PR-1113", "QH20261117013", "tc_js", "YP-1011", "朱**", "老年", "扫69码", 2, "盒", "2026-11-20", "2026-11-17 08:35:00", "临时断货", "处理中", "0.5g普通片缺货，已核查本院缓释片不可直接1:1替换，正向通城县人民医院申请调拨", "SUR-005", "DSP-005", "", 1, ""),
     ("PR-1114", "QH20261121014", "tc_js", "YP-1018", "林**", "成人", "搜索选药", 1, "盒", "2026-11-24", "2026-11-21 15:08:00", "临时断货", "待核实", "", "", "", "", 0, ""),
     ("PR-1115", "QH20261126015", "tc_js", "YP-1010", "马**", "老年", "扫69码", 2, "支", "2026-11-29", "2026-11-26 10:50:00", "待核实", "待核实", "", "", "", "", 0, ""),
+    ("PR-1116", "QH20261118016", "hf_zm", "YP-1007", "覃**", "成人", "搜索选药", 2, "盒", "2026-11-21", "2026-11-18 11:20:00", "临时断货", "已满足", "走马镇卫生院次日配送补齐并发放", "", "", "", 1, "2026-11-19 16:00:00"),
+    ("PR-1117", "QH20261106017", "tc_ms", "YP-1014", "黎**", "老年", "处方码识别", 2, "盒", "2026-11-09", "2026-11-06 09:35:00", "临时断货", "已满足", "麦市镇卫生院周转入库已领药", "", "", "", 1, "2026-11-07 15:10:00"),
 ]
 
 SURPLUS_SEED: list[tuple] = [
@@ -548,10 +632,24 @@ def seed_all(*, force_reset: bool = False) -> dict[str, int]:
             )
 
         # 6. 审方中心 2.1 脱敏门急诊处方明细（2026-09-01 ~ 2026-11-28）
-        rng = random.Random(20261128)
         start_dt = date(2026, 9, 1)
         end_dt = date.fromisoformat(SNAPSHOT_DATE)
-        org_scale = {"hf_lead": 1.0, "hf_rm": 0.42, "tc_lead": 1.15, "tc_js": 0.46}
+        org_scale = {
+            "hf_lead": 1.0,
+            "hf_rm": 0.42,
+            "tc_lead": 1.15,
+            "tc_js": 0.46,
+            "hf_zm": 0.24,
+            "tc_ms": 0.22,
+        }
+        daily_totals = {
+            "hf_lead": 420,
+            "hf_rm": 145,
+            "tc_lead": 580,
+            "tc_js": 170,
+            "hf_zm": 95,
+            "tc_ms": 88,
+        }
 
         pres_rows: list[tuple] = []
         audit_rows: list[tuple] = []
@@ -561,143 +659,145 @@ def seed_all(*, force_reset: bool = False) -> dict[str, int]:
             ("tc_js", "YP-1018", "2026-11-16"),
             ("hf_rm", "YP-1008", "2026-11-20"),
         }
-        cur = start_dt
-        while cur <= end_dt:
-            d_str = cur.isoformat()
-            month = cur.month
-            for org in ORGS_SEED:
-                org_id = org["std_org_id"]
-                scale = org_scale[org_id]
-                day_total_pres = 0
-                day_bad_pres = 0
-                day_stop_pres = 0
-                day_fix_pres = 0
-                day_fix_ok = 0
 
-                for drug_id, dept, diag, diag_code, age_grp, base_qty, oct_m, nov_m in PRESCRIPTION_PROFILES:
-                    if drug_id == "YP-1020" and org_id.startswith("tc"):
-                        continue
-                    mult = 1.0 if month == 9 else (oct_m if month == 10 else nov_m)
-                    # 11月后两周儿科呼吸道/退热再抬升，体现近期加速趋势
-                    if month == 11 and cur.day >= 15 and drug_id in ("YP-1001", "YP-1003", "YP-1004", "YP-1008"):
-                        mult *= 1.32
-                    expected_lines = max(0, round(base_qty * scale * mult * rng.uniform(0.75, 1.25)))
-                    # 控制总数据体积适中但趋势极具代表性（每次约1-3张代表处方，单张disp_qty对应实际日用量）
-                    if expected_lines == 0:
-                        continue
-                    m = master_by_id[drug_id]
-                    n_pres = 1 if expected_lines <= 2 else 2
-                    per_qty = max(1, round(expected_lines / n_pres))
-                    for k in range(n_pres):
-                        pres_no = f"RX{cur.strftime('%Y%m%d')}{org_id[:2].upper()}{seq:05d}"
-                        pid_hash = _hash_patient(f"42000019900101{seq:04d}")
-                        raw_code = (
-                            "11111111111111111111111"
-                            if (org_id, drug_id, d_str) in dirty_code_targets and k == 0
-                            else m["medicare_code"]
-                        )
-                        warn_lvl = "合理"
-                        prob_type = ""
-                        phar_st = "系统自动通过"
-                        if drug_id == "YP-1009" and cur.day in (4, 11, 18, 24) and k == 0:
-                            warn_lvl = "不推荐"
-                            prob_type = "重复用药（与对乙酰氨基酚混悬液同含对乙酰氨基酚）"
-                            phar_st = "药师干预后医生修改"
-                        elif drug_id == "YP-1016" and cur.day in (6, 17, 25) and k == 0:
-                            warn_lvl = "禁用"
-                            prob_type = "药物相互作用（合用华法林出血风险）"
-                            phar_st = "系统拦截-医生作废重写"
-                        elif drug_id == "YP-1005" and cur.day in (9, 21) and month == 11 and k == 0:
-                            warn_lvl = "慎用"
-                            prob_type = "超适应症（支原体肺炎单用头孢克肟无效）"
-                            phar_st = "药师干预后医生修改"
-                        elif drug_id == "YP-1012" and cur.day in (14, 26) and k == 0:
-                            warn_lvl = "慎用"
-                            prob_type = "用法用量异常（缓释片嘱掰开半片服用）"
-                            phar_st = "药师干预后医生修改"
+        def _populate_org_group(group_orgs: list[dict[str, str]], group_rng: random.Random) -> None:
+            nonlocal seq
+            cur = start_dt
+            while cur <= end_dt:
+                d_str = cur.isoformat()
+                month = cur.month
+                for org in group_orgs:
+                    org_id = org["std_org_id"]
+                    scale = org_scale[org_id]
+                    day_total_pres = 0
+                    day_bad_pres = 0
+                    day_stop_pres = 0
+                    day_fix_pres = 0
+                    day_fix_ok = 0
 
-                        day_total_pres += 1
-                        if warn_lvl != "合理":
-                            day_bad_pres += 1
-                            if warn_lvl == "禁用":
-                                day_stop_pres += 1
-                            else:
-                                day_fix_pres += 1
-                                day_fix_ok += 1
-
-                        pres_rows.append(
-                            (
-                                f"PITEM-{seq:06d}",
-                                org_id,
-                                org["lic_no"],
-                                pres_no,
-                                d_str,
-                                "急诊" if dept == "急诊科" else "门诊",
-                                dept,
-                                pid_hash,
-                                "男" if seq % 2 == 0 else "女",
-                                age_grp,
-                                diag,
-                                diag_code,
-                                drug_id,
-                                raw_code,
-                                float(per_qty),
-                                m["pkg_unit"],
-                                "合理",
-                                warn_lvl,
-                                prob_type,
-                                phar_st,
-                                "0",
-                                "0",
+                    for drug_id, dept, diag, diag_code, age_grp, base_qty, oct_m, nov_m in PRESCRIPTION_PROFILES:
+                        if drug_id == "YP-1020" and org_id != "hf_lead":
+                            continue
+                        mult = 1.0 if month == 9 else (oct_m if month == 10 else nov_m)
+                        if month == 11 and cur.day >= 15 and drug_id in ("YP-1001", "YP-1003", "YP-1004", "YP-1008"):
+                            mult *= 1.32
+                        expected_lines = max(0, round(base_qty * scale * mult * group_rng.uniform(0.75, 1.25)))
+                        if expected_lines == 0:
+                            continue
+                        m = master_by_id[drug_id]
+                        n_pres = 1 if expected_lines <= 2 else 2
+                        per_qty = max(1, round(expected_lines / n_pres))
+                        for k in range(n_pres):
+                            pres_no = f"RX{cur.strftime('%Y%m%d')}{org_id[:2].upper()}{seq:05d}"
+                            pid_hash = _hash_patient(f"42000019900101{seq:04d}")
+                            raw_code = (
+                                "11111111111111111111111"
+                                if (org_id, drug_id, d_str) in dirty_code_targets and k == 0
+                                else m["medicare_code"]
                             )
-                        )
-                        seq += 1
+                            warn_lvl = "合理"
+                            prob_type = ""
+                            phar_st = "系统自动通过"
+                            if drug_id == "YP-1009" and cur.day in (4, 11, 18, 24) and k == 0:
+                                warn_lvl = "不推荐"
+                                prob_type = "重复用药（与对乙酰氨基酚混悬液同含对乙酰氨基酚）"
+                                phar_st = "药师干预后医生修改"
+                            elif drug_id == "YP-1016" and cur.day in (6, 17, 25) and k == 0:
+                                warn_lvl = "禁用"
+                                prob_type = "药物相互作用（合用华法林出血风险）"
+                                phar_st = "系统拦截-医生作废重写"
+                            elif drug_id == "YP-1005" and cur.day in (9, 21) and month == 11 and k == 0:
+                                warn_lvl = "慎用"
+                                prob_type = "超适应症（支原体肺炎单用头孢克肟无效）"
+                                phar_st = "药师干预后医生修改"
+                            elif drug_id == "YP-1012" and cur.day in (14, 26) and k == 0:
+                                warn_lvl = "慎用"
+                                prob_type = "用法用量异常（缓释片嘱掰开半片服用）"
+                                phar_st = "药师干预后医生修改"
 
-                # 7. 审方中心 2.2 按天汇总（反映全院真实门诊规模，同时故意在 2026-11-18 留 1 条上报率值偏差供质检发现）
-                base_daily_total = int(
-                    {"hf_lead": 420, "hf_rm": 145, "tc_lead": 580, "tc_js": 170}[org_id]
-                    * (1.0 if month == 9 else (1.12 if month == 10 else 1.24))
-                    * rng.uniform(0.92, 1.08)
-                )
-                sys_bad = max(day_bad_pres, round(base_daily_total * rng.uniform(0.085, 0.125)))
-                sys_stop = max(day_stop_pres, round(sys_bad * rng.uniform(0.06, 0.11)))
-                phar_audit = round(base_daily_total * rng.uniform(0.76, 0.86))
-                phar_fix = max(day_fix_pres, round(sys_bad * rng.uniform(0.28, 0.38)))
-                phar_fix_ok = max(day_fix_ok, round(phar_fix * rng.uniform(0.92, 0.98)))
-                void_cnt = round(sys_stop * 0.7)
-                left_cnt = rng.randint(0, 2)
-                ok_cnt = max(0, base_daily_total - void_cnt - left_cnt - (phar_fix - phar_fix_ok) - round(sys_bad * 0.08))
+                            day_total_pres += 1
+                            if warn_lvl != "合理":
+                                day_bad_pres += 1
+                                if warn_lvl == "禁用":
+                                    day_stop_pres += 1
+                                else:
+                                    day_fix_pres += 1
+                                    day_fix_ok += 1
 
-                bad_rate = f"{(sys_bad / base_daily_total * 100):.2f}%"
-                # 故意制造 1 条调用方自报率值与分子分母不符（体现审方 2.2 平台不校验勾稽的真实痛点！）
-                if org_id == "hf_rm" and d_str == "2026-11-18":
-                    bad_rate = "18.50%"
+                            pres_rows.append(
+                                (
+                                    f"PITEM-{seq:06d}",
+                                    org_id,
+                                    org["lic_no"],
+                                    pres_no,
+                                    d_str,
+                                    "急诊" if dept == "急诊科" else "门诊",
+                                    dept,
+                                    pid_hash,
+                                    "男" if seq % 2 == 0 else "女",
+                                    age_grp,
+                                    diag,
+                                    diag_code,
+                                    drug_id,
+                                    raw_code,
+                                    float(per_qty),
+                                    m["pkg_unit"],
+                                    "合理",
+                                    warn_lvl,
+                                    prob_type,
+                                    phar_st,
+                                    "0",
+                                    "0",
+                                )
+                            )
+                            seq += 1
 
-                denom_ok = max(1, base_daily_total - void_cnt - left_cnt)
-                audit_rows.append(
-                    (
-                        f"{org['lic_no']}-{d_str}",
-                        org_id,
-                        d_str,
-                        base_daily_total,
-                        sys_bad,
-                        bad_rate,
-                        sys_stop,
-                        f"{(sys_stop / base_daily_total * 100):.2f}%",
-                        phar_audit,
-                        f"{(phar_audit / base_daily_total * 100):.2f}%",
-                        phar_fix,
-                        f"{(phar_fix / max(1, phar_audit) * 100):.2f}%",
-                        phar_fix_ok,
-                        f"{(phar_fix_ok / max(1, phar_fix) * 100):.2f}%",
-                        void_cnt,
-                        left_cnt,
-                        ok_cnt,
-                        f"{(ok_cnt / denom_ok * 100):.2f}%",
+                    base_daily_total = int(
+                        daily_totals[org_id]
+                        * (1.0 if month == 9 else (1.12 if month == 10 else 1.24))
+                        * group_rng.uniform(0.92, 1.08)
                     )
-                )
+                    sys_bad = max(day_bad_pres, round(base_daily_total * group_rng.uniform(0.085, 0.125)))
+                    sys_stop = max(day_stop_pres, round(sys_bad * group_rng.uniform(0.06, 0.11)))
+                    phar_audit = round(base_daily_total * group_rng.uniform(0.76, 0.86))
+                    phar_fix = max(day_fix_pres, round(sys_bad * group_rng.uniform(0.28, 0.38)))
+                    phar_fix_ok = max(day_fix_ok, round(phar_fix * group_rng.uniform(0.92, 0.98)))
+                    void_cnt = round(sys_stop * 0.7)
+                    left_cnt = group_rng.randint(0, 2)
+                    ok_cnt = max(0, base_daily_total - void_cnt - left_cnt - (phar_fix - phar_fix_ok) - round(sys_bad * 0.08))
 
-            cur += timedelta(days=1)
+                    bad_rate = f"{(sys_bad / base_daily_total * 100):.2f}%"
+                    if org_id == "hf_rm" and d_str == "2026-11-18":
+                        bad_rate = "18.50%"
+
+                    denom_ok = max(1, base_daily_total - void_cnt - left_cnt)
+                    audit_rows.append(
+                        (
+                            f"{org['lic_no']}-{d_str}",
+                            org_id,
+                            d_str,
+                            base_daily_total,
+                            sys_bad,
+                            bad_rate,
+                            sys_stop,
+                            f"{(sys_stop / base_daily_total * 100):.2f}%",
+                            phar_audit,
+                            f"{(phar_audit / base_daily_total * 100):.2f}%",
+                            phar_fix,
+                            f"{(phar_fix / max(1, phar_audit) * 100):.2f}%",
+                            phar_fix_ok,
+                            f"{(phar_fix_ok / max(1, phar_fix) * 100):.2f}%",
+                            void_cnt,
+                            left_cnt,
+                            ok_cnt,
+                            f"{(ok_cnt / denom_ok * 100):.2f}%",
+                        )
+                    )
+                cur += timedelta(days=1)
+
+        # 保持前 4 家核心机构随机数流不变，新增基层卫生院使用独立随机种子补充消耗数据
+        _populate_org_group(ORGS_SEED[:4], random.Random(20261128))
+        _populate_org_group(ORGS_SEED[4:], random.Random(20261129))
 
         conn.executemany(
             """

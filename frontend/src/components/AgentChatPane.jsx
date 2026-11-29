@@ -161,7 +161,6 @@ export default function AgentChatPane({
   onToggleTurnHandoff,
   onRevealDone,
   onOpenMonograph,
-  onDrillHospital,
   onToast,
 }) {
   const [inputVal, setInputVal] = useState("");
@@ -602,7 +601,6 @@ export default function AgentChatPane({
                 chatResult={res}
                 toolEvents={turn.toolEvents || []}
                 onOpenMonograph={onOpenMonograph}
-                onDrillHospital={onDrillHospital}
                 onToast={onToast}
               />
             </div>

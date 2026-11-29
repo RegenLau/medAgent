@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import { Button, Card, Flex, Select, Space, Tag, Typography, theme } from "antd";
-import { ArrowRightOutlined, CopyOutlined, FileTextOutlined } from "@ant-design/icons";
+import { CopyOutlined, FileTextOutlined } from "@ant-design/icons";
 
 const { Text } = Typography;
 
@@ -18,7 +18,6 @@ export default function AgentHandoffCard({
   chatResult,
   toolEvents = [],
   onOpenMonograph,
-  onDrillHospital,
   onToast,
 }) {
   const [targetRole, setTargetRole] = useState("hf_lead");
@@ -156,21 +155,6 @@ export default function AgentHandoffCard({
               options={RECEIVER_OPTIONS}
             />
           </Space>
-
-          {targetRole !== "commission_review" && onDrillHospital && (
-            <Button
-              type="primary"
-              size="small"
-              icon={<ArrowRightOutlined />}
-              iconPlacement="end"
-              onClick={async () => {
-                await handleCopySummary();
-                onDrillHospital(targetRole);
-              }}
-            >
-              复制摘要并进入该院处置
-            </Button>
-          )}
         </Flex>
       </Flex>
     </Card>

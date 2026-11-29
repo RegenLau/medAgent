@@ -490,7 +490,6 @@ function WorkbenchShell({ isDark, onToggleTheme }) {
           isDark={isDark}
           onToggleTheme={onToggleTheme}
           onOpenMonograph={setDrawerDrugId}
-          onDrillHospital={(org) => navigate("hospital", org)}
           onToast={showToast}
           threads={visibleThreads}
           activeThread={activeThread}

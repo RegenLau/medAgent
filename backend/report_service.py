@@ -277,8 +277,9 @@ def generate_takeaway_samples(*, force: bool = True) -> list[str]:
     prov_facts = build_monthly_facts(PROVINCE_SCOPE, DEFAULT_MONTH)
     pk = prov_facts["shortage_kpi"]
     pi = prov_facts["inventory_summary"]
+    prov_org_names = "、".join(c["hospital"] for c in prov_facts.get("coverage", []))
     prov_draft = {
-        "overview": f"2026年11月1日至11月28日，本次纳入试点监测的{prov_facts['hospital_count']}家医疗机构（鹤峰中心医院、鹤峰县容美镇中心卫生院、通城县人民医院、通城县隽水镇社区卫生服务中心）共新增患者缺药登记{pk['registered']}笔，涉及{pk['varieties']}个标准品规；截至11月28日已满足{pk['resolved']}笔，满足率{pk['resolve_rate']}%，未满足{pk['pending']}笔。其中儿童用药需求{pk['pediatric_requests']}笔、老年用药需求{pk['elderly_requests']}笔，缺药压力集中于儿童退热与呼吸品种。",
+        "overview": f"2026年11月1日至11月28日，本次纳入试点监测的{prov_facts['hospital_count']}家医疗机构（{prov_org_names}）共新增患者缺药登记{pk['registered']}笔，涉及{pk['varieties']}个标准品规；截至11月28日已满足{pk['resolved']}笔，满足率{pk['resolve_rate']}%，未满足{pk['pending']}笔。其中儿童用药需求{pk['pediatric_requests']}笔、老年用药需求{pk['elderly_requests']}笔，缺药压力集中于儿童退热与呼吸品种。",
         "disease_population_analysis": "结合脱敏门急诊处方消耗数据，11月急性上呼吸道感染、肺炎支原体肺炎及支气管哮喘相关处方量较9月显著抬升，带动全身用抗感染药、解热镇痛与呼吸系统用药需求走高。统计按AI数智人药师单归属治疗大类汇总，不重复累加；处方诊断变化仅反映门急诊用药需求结构，不等同于区域疾病发病率。",
         "forecast_and_matching": f"融合近14天门急诊处方趋势与患者未满足缺药修正，试点机构共有断货高危品规{pi['high_risk_count']}条、库存预警{pi['medium_risk_count']}条、临期批次{pi['near_expiry_count']}条。容美镇中心卫生院布洛芬混悬液、鹤峰中心医院孟鲁司特钠咀嚼片及隽水镇社区卫生服务中心盐酸二甲双胍片处于断货高危，建议优先通过医共体内及跨医共体余缺撮合调剂；预混胰岛素调剂须全程核查2-8℃冷链温控记录，二甲双胍不同规格及缓释片须严守剂型与换算红线。",
         "followup_actions": "依托AI数智人药师37字段说明书与DDI库核查要点，各院启用缺药备选目录时须严防布洛芬混悬液备选（对乙酰氨基酚混悬液）与含对乙酰氨基酚复方感冒药重复用药，支原体肺炎不得以头孢克肟替代阿奇霉素，二甲双胍不同规格与缓释片须由医师重开处方。建议鹤峰与通城两地医共体牵头院本周内完成高危儿科药与胰岛素冷链调剂复核。",
@@ -305,7 +306,7 @@ def generate_takeaway_samples(*, force: bool = True) -> list[str]:
         "title": "2026年11月试点医共体儿科呼吸道与退热用药供需风险专题研判简报",
         "question": "分析 11 月试点医共体儿科呼吸道与退热用药的缺药、处方趋势及安全备选建议",
         "answer": (
-            "一、需求异动判断：2026年11月试点4家医院儿童用药门急诊处方量较9月倍增，儿科相关患者缺药登记达11笔（占全部15笔的绝大多数），集中在布洛芬混悬液、孟鲁司特钠咀嚼片（4mg儿童规格）与阿奇霉素干混悬剂。\n"
+            f"一、需求异动判断：2026年11月试点{prov_facts['hospital_count']}家医院儿童用药门急诊处方量较9月倍增，儿科相关患者缺药登记达{pk['pediatric_requests']}笔（占全部{pk['registered']}笔的核心比重），集中在布洛芬混悬液、孟鲁司特钠咀嚼片（4mg儿童规格）与阿奇霉素干混悬剂。\n"
             "二、断货与撮合研判：容美镇中心卫生院布洛芬混悬液与鹤峰中心医院孟鲁司特钠咀嚼片已零库存，鹤峰中心医院布洛芬混悬液预计可撑不足1天；通城县人民医院现存上述两品规近效期余量，建议优先启动跨院协调调剂。\n"
             "三、临床备选与安全红线：布洛芬混悬液紧张时，经医师评估可参考院内库存充足的对乙酰氨基酚口服混悬液，但须严防与小儿氨酚黄那敏颗粒构成对乙酰氨基酚重复用药（DDI禁用级）；阿奇霉素干混悬剂用于支原体肺炎时，不可由头孢克肟颗粒直接替代（说明书明确对支原体无效）。"
         ),
