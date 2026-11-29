@@ -36,9 +36,6 @@ export default function AgentHandoffCard({
   if (/冷链|胰岛素|2-8|2–8/.test(answerText)) {
     humanBoundaryItems.push("冷链品种跨院调剂前须人工核验 2–8℃ 全程温控运输条件与到院效期。");
   }
-  if (/假医保|23个1|质量|偏差|率/.test(answerText)) {
-    humanBoundaryItems.push("数据质量异常（假医保码与审方自报率偏差）须通知对应医院信息科核对整改。");
-  }
 
   const receiverLabel = RECEIVER_OPTIONS.find((x) => x.value === targetRole)?.label || targetRole;
 

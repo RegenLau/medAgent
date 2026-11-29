@@ -178,7 +178,7 @@ export default function AgentChatPane({
       {
         id: "monthly-redhead-report",
         name: "月度供需报告",
-        prompt: `编制 ${month} 月药品供需监测、14天断货预警、跨院余缺撮合与审方质量月度分析报告。`,
+        prompt: `编制 ${month} 月药品供需监测、14天断货预警与跨院余缺撮合月度分析报告。`,
       },
     ];
   }, [skills, month]);
@@ -228,10 +228,7 @@ export default function AgentChatPane({
     ];
   }, [scope, currentScopeLabel, month]);
 
-  const quickEntrySkills = useMemo(
-    () => allSkills.filter((sk) => sk.id !== "data-quality-check").slice(0, 5),
-    [allSkills]
-  );
+  const quickEntrySkills = useMemo(() => allSkills.slice(0, 4), [allSkills]);
 
   const turns = thread?.turns || [];
   const isAnyRevealing = useMemo(

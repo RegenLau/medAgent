@@ -181,18 +181,16 @@ def bootstrap(actor: str = Depends(current_actor)):
         "months": MONTHS,
         "default_month": DEFAULT_MONTH,
         "snapshot_date": SNAPSHOT_DATE,
-        "privacy_notice": "审方明细 idCardNo 已执行不可逆脱敏，仅留年龄段与性别",
+        "privacy_notice": "门急诊处方明细 idCardNo 已执行不可逆脱敏，仅留年龄段与性别用于供需分析",
         "llm": {
             "key_configured": llm["key_configured"],
             "model": llm["model"],
             "deployment_mode": llm["deployment_mode"],
         },
         "dsh_skills": [
-            {"id": "adhoc-topic-report", "name": "领导专题问数", "prompt": "分析 11 月试点医共体儿科呼吸道与退热用药的缺药、处方趋势，以及可跨院调剂的余量情况。"},
+            {"id": "adhoc-topic-report", "name": "领导专题问数", "prompt": "分析 11 月试点医共体儿科呼吸道与退热用药的缺药、处方消耗趋势，以及可跨院调剂的余量情况。"},
             {"id": "shortage-substitution", "name": "缺药替代安全核查", "prompt": "鹤峰中心医院布洛芬混悬液告急、隽水镇社区卫生服务中心二甲双胍0.5g零库存，请结合37字段说明书和DDI库给出带合规红线的临床备选参考。"},
             {"id": "restock-dispatch", "name": "备药与余缺调剂方案", "prompt": "起草一份未来14天高危品规备药与跨院余缺调剂建议单，重点标注预混胰岛素冷链核查与临期批次优先消化。"},
-            {"id": "audit-evidence", "name": "审方警示证据复核", "prompt": "复核 11 月审方中心高风险警示，逐条列出涉及药品、频次以及 AI 数智人药师 37 字段说明书原文条款。"},
-            {"id": "data-quality-check", "name": "出稿前数据质量体检", "prompt": "对 11 月云药房 6 表与审方 2 表执行全面数据质量体检，查出假医保码和审方自报率值偏差并给整改建议。"},
         ],
     }
 
@@ -344,7 +342,7 @@ def resolve_patient_shortage(req_id: str, body: ShortageUpdate, scope: str | Non
     return {"item": updated}
 
 
-# ---------------- Inventory Forecast, Matching, Audit & Overview APIs ----------------
+# ---------------- Inventory Forecast, Matching & Overview APIs ----------------
 
 
 @app.get("/api/overview")
@@ -382,32 +380,6 @@ def surplus_matching(scope: str | None = None, actor: str = Depends(current_acto
     target_scope = staff_scope(actor, scope)
     try:
         return analytics.get_surplus_matching(target_scope, as_of=analytics.month_bounds(month)[1])
-    except ValueError as exc:
-        raise HTTPException(422, str(exc)) from None
-
-
-@app.get("/api/audit")
-def prescription_audit(
-    scope: str | None = None,
-    month: str = DEFAULT_MONTH,
-    actor: str = Depends(current_actor),
-):
-    target_scope = staff_scope(actor, scope)
-    try:
-        return analytics.get_prescription_audit_summary(target_scope, month=month)
-    except ValueError as exc:
-        raise HTTPException(422, str(exc)) from None
-
-
-@app.get("/api/data-quality")
-def data_quality(
-    scope: str | None = None,
-    month: str = DEFAULT_MONTH,
-    actor: str = Depends(current_actor),
-):
-    target_scope = staff_scope(actor, scope)
-    try:
-        return analytics.run_data_quality_check(target_scope, month=month)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from None
 

@@ -83,7 +83,8 @@ export default function RedheadReportPanel({ scope, month, templateType, overvie
   const [yr, mo] = (month || "2026-11").split("-");
   const masthead = isProv ? "湖北省药品供需监测与智能分析简报" : `${overview?.scope_name || ""}药品供需监测简报`;
   const kpi = overview?.shortage_kpi;
-  const audit = overview?.audit_kpis;
+  const demand = overview?.prescription_demand;
+  const ms = overview?.matching_summary;
   const inv = overview?.inventory_summary;
   const draft = activeJob?.status === "ready" ? activeJob.draft : null;
   const isBusy = submitting || ["queued", "running"].includes(activeJob?.status);
@@ -179,11 +180,11 @@ export default function RedheadReportPanel({ scope, month, templateType, overvie
                 <p style={{ textIndent: "2em", marginBottom: 14 }}>
                   {draft?.overview ||
                     (kpi
-                      ? `${overview.period_start} 至 ${overview.as_of}，纳入监测的 ${overview.hospital_count} 家机构共新增患者缺药登记 ${kpi.registered} 笔（涉 ${kpi.varieties} 个品规），已满足 ${kpi.resolved} 笔（满足率 ${kpi.resolve_rate}%），待处理 ${kpi.pending} 笔；其中儿童用药 ${kpi.pediatric_requests} 笔、老年用药 ${kpi.elderly_requests} 笔。点击右侧按钮可调用定期月报技能起草完整五段正文并内嵌 300 DPI 图表。`
+                      ? `${overview.period_start} 至 ${overview.as_of}，纳入监测的 ${overview.hospital_count} 家机构共新增患者缺药登记 ${kpi.registered} 笔（涉 ${kpi.varieties} 个品规），已满足 ${kpi.resolved} 笔（满足率 ${kpi.resolve_rate}%），待处理 ${kpi.pending} 笔；其中儿童用药 ${kpi.pediatric_requests} 笔、老年用药 ${kpi.elderly_requests} 笔。点击右侧按钮可调用定期月报技能起草完整四段正文并内嵌 300 DPI 图表。`
                       : "正在读取快照数据...")}
                 </p>
 
-                {kpi && audit && inv && (
+                {kpi && inv && (
                   <div style={{ overflowX: "auto", marginBottom: 16 }}>
                     <table className="redhead-table tabular-nums">
                       <thead>
@@ -205,14 +206,16 @@ export default function RedheadReportPanel({ scope, month, templateType, overvie
                           <td style={{ fontWeight: 600 }}>库存与效期风险</td>
                           <td>断货高危 / 预警 / 临期批次</td>
                           <td style={{ textAlign: "right", fontWeight: 600 }}>
-                            {inv.high_risk_count} / {inv.medium_risk_count} / {inv.near_expiry_count} 条
+                            {inv.snapshot_available
+                              ? `${inv.high_risk_count} / ${inv.medium_risk_count} / ${inv.near_expiry_count} 条`
+                              : "本期缺少库存快照"}
                           </td>
                         </tr>
                         <tr>
-                          <td style={{ fontWeight: 600 }}>审方中心重算</td>
-                          <td>门急诊总处方 / 合格率 / 干预有效率</td>
+                          <td style={{ fontWeight: 600 }}>门急诊需求与撮合</td>
+                          <td>脱敏处方 / 发药包装 / 可撮合调剂</td>
                           <td style={{ textAlign: "right", fontWeight: 600 }}>
-                            {audit.total_cnt} 张 / {audit.ok_rate}% / {audit.phar_fix_ok_rate}%
+                            {demand?.total_pres_count ?? 0} 张 / {demand?.total_disp_qty ?? 0} / {ms?.match_count ?? 0} 组
                           </td>
                         </tr>
                       </tbody>
@@ -231,11 +234,7 @@ export default function RedheadReportPanel({ scope, month, templateType, overvie
                     </h3>
                     <p style={{ textIndent: "2em", marginBottom: 14 }}>{draft.forecast_and_matching}</p>
                     <h3 className="redhead-h1" style={{ fontSize: 16, fontWeight: 700, color: "#0f172a", marginBottom: 6 }}>
-                      四、审方高风险警示复核与说明书溯源
-                    </h3>
-                    <p style={{ textIndent: "2em", marginBottom: 14 }}>{draft.audit_and_safety}</p>
-                    <h3 className="redhead-h1" style={{ fontSize: 16, fontWeight: 700, color: "#0f172a", marginBottom: 6 }}>
-                      五、数据质量体检与下阶段跟进清单
+                      四、临床备选核查要点与下阶段跟进清单
                     </h3>
                     <p style={{ textIndent: "2em", marginBottom: 14 }}>{draft.followup_actions}</p>
                   </>
@@ -267,7 +266,7 @@ export default function RedheadReportPanel({ scope, month, templateType, overvie
           <Card title="定期红头月报编制" size="small">
             <Space orientation="vertical" size={12} style={{ width: "100%" }}>
               <Text type="secondary" style={{ fontSize: 12.5 }}>
-                调用 <Text code>/monthly-redhead-report</Text>：锁定快照 → 五段公文起草 → 数字白名单核验 → 套版生成带图表{" "}
+                调用 <Text code>/monthly-redhead-report</Text>：锁定快照 → 四段公文起草 → 数字白名单核验 → 套版生成带图表{" "}
                 <Text code>.docx</Text>。
               </Text>
 
@@ -314,7 +313,7 @@ export default function RedheadReportPanel({ scope, month, templateType, overvie
               summary={`待核发：${activeJob.title}.docx（覆盖 ${overview?.hospital_count || 1} 家机构，截至 ${overview?.as_of || "2026-11-28"}）`}
               checks={[
                 { label: "请逐项核对正文指标、机构、月份与对应事实快照", status: "warn" },
-                { label: "审方身份证号已脱敏，正文仅呈现群体汇总指标", status: "ok" },
+                { label: "处方明细身份证号已脱敏，正文仅呈现群体汇总指标", status: "ok" },
                 { label: "已附试点样本范围及「处方诊断不等同发病率」口径提示", status: "warn" },
               ]}
               confirmCheckboxText="我已核对公文数据口径与页眉期号，批准下载正式清稿"

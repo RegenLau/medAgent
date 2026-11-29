@@ -400,7 +400,8 @@ def _render_monthly_report(
 
     kpi = facts["shortage_kpi"]
     inv = facts["inventory_summary"]
-    audit = facts["audit_kpis"]
+    demand = facts.get("prescription_demand", {})
+    ms = facts.get("matching_summary", {})
 
     # 一、总体概况
     _add_h1(doc, "一、本期药品供需监测总体情况")
@@ -411,10 +412,11 @@ def _render_monthly_report(
         ["患者缺药闭环", "新增患者缺药登记 / 已满足", f"{kpi['registered']} 笔 / {kpi['resolved']} 笔（满足率 {kpi['resolve_rate']}%）", f"未满足 {kpi['pending']} 笔，涉及 {kpi['varieties']} 个品规"],
         ["重点人群需求", "儿童 / 老年患者缺药登记", f"儿童 {kpi['pediatric_requests']} 笔 / 老年 {kpi['elderly_requests']} 笔", "独立建账，与机构余缺报缺不重复累加"],
         ["院内库存风险", "断货高危 / 库存预警 / 临期批次", f"{inv['high_risk_count']} 条 / {inv['medium_risk_count']} 条 / {inv['near_expiry_count']} 条", f"其中零库存 {inv['zero_stock_count']} 条，冷链风险 {inv['cold_chain_alert_count']} 条"],
-        ["审方中心运行", "门急诊总处方 / 处方合格率", f"{audit['total_cnt']} 张 / {audit['ok_rate']}%", f"系统不合理率 {audit['sys_bad_rate']}%，药师干预有效率 {audit['phar_fix_ok_rate']}%（重算）"],
+        ["跨院撮合与需求", "可撮合调剂 / 门急诊处方消耗", f"可撮合 {ms.get('match_count', 0)} 组 / 处方 {demand.get('total_pres_count', 0)} 张", f"在途调拨 {ms.get('active_dispatch_count', 0)} 单，发药 {demand.get('total_disp_qty', 0)} 包装（脱敏）"],
     ]
     if not inv.get("snapshot_available", True):
         kpi_rows[3][2:] = ["缺少库存快照", "本期未计算库存风险和调剂建议"]
+        kpi_rows[4][2] = f"缺少库存快照 / 处方 {demand.get('total_pres_count', 0)} 张"
     _add_data_table(doc, kpi_rows, [3.0, 4.2, 4.4, 4.0], center_from=2)
 
     with TemporaryDirectory(prefix="dsh-charts-") as tmp:
@@ -429,7 +431,7 @@ def _render_monthly_report(
         _add_h1(doc, "二、按治疗领域与重点人群供需分析")
         _add_body(doc, draft.get("disease_population_analysis", ""))
 
-        diag_rows = [["门急诊实际诊断（审方2.1）", "ICD编码", "处方张数", "开具包装数"]]
+        diag_rows = [["门急诊实际诊断（处方明细）", "ICD编码", "处方张数", "开具包装数"]]
         for d in facts.get("top_diagnoses", [])[:6]:
             diag_rows.append([d["diag_name"], d.get("diag_code") or "—", d["pres_count"], int(d["disp_qty"])])
         _add_data_table(doc, diag_rows, [6.2, 3.0, 3.2, 3.2], center_from=1)
@@ -487,34 +489,9 @@ def _render_monthly_report(
                 f"{spec_alerts[0]['donor_org']}存在近效期 {spec_alerts[0]['drug']}（{spec_alerts[0]['inventory_num']}盒）。{spec_alerts[0]['warning']} 缓控释制剂与普通片不可未经医师评估互换。",
             )
 
-    # 四、审方高风险警示与说明书溯源
-    _add_h1(doc, "四、审方高风险警示复核与说明书溯源")
-    _add_body(doc, draft.get("audit_and_safety", ""))
-    warn_cases = facts.get("warning_evidence_cases", [])
-    if warn_cases:
-        w_rows = [["医院", "涉及药品", "等级/问题类型", "频次", "37字段说明书原文依据与修订版"]]
-        for w in warn_cases[:5]:
-            ev = (w.get("monograph_evidence") or "")[:64]
-            w_rows.append(
-                [
-                    w["dept_name"][:6],
-                    w["common_name"],
-                    f"{w['drug_warn_level']}｜{w['drug_prob_type'][:16]}",
-                    f"{w['hit_count']}次",
-                    f"{ev}…（修订 {w['amendDate']}）",
-                ]
-            )
-        _add_data_table(doc, w_rows, [2.1, 2.6, 3.6, 1.3, 6.0], center_from=3)
-
-    # 五、数据质量体检与下阶段跟进建议
-    _add_h1(doc, "五、数据质量体检与下阶段跟进清单")
+    # 四、临床备选核查要点与下阶段跟进清单
+    _add_h1(doc, "四、临床备选核查要点与下阶段跟进清单")
     _add_body(doc, draft.get("followup_actions", ""))
-
-    dq = facts.get("data_quality", {})
-    if dq.get("issues"):
-        _add_h2(doc, "（一）出稿前数据质量体检发现")
-        for idx, issue in enumerate(dq["issues"], 1):
-            _add_body(doc, f"{idx}. {issue['title']}。详情：{issue['detail']}。建议：{issue['suggestion']}", indent=False, size=10.5)
 
     # 附表页
     doc.add_page_break()
@@ -569,7 +546,7 @@ def _render_monthly_report(
     _add_body(
         doc,
         f"1. 数据来源：{facts.get('source_note', '')}。\n"
-        f"2. 隐私与本地合规：审方明细 idCardNo 已全部执行不可逆去标识化，仅保留年龄段与性别；表内指标由统计快照生成，分析正文须经药师复核。\n"
+        f"2. 隐私与本地合规：门急诊处方明细 idCardNo 已全部执行不可逆去标识化，仅保留年龄段与性别用于供需分析；表内指标由统计快照生成，分析正文须经药师复核。\n"
         f"3. 临床边界：预测备药量为近90日样本基线测算，临床备选与跨院调剂建议须经医疗机构医师及药师评估复核后执行。",
         indent=False,
         color=MUTED_RGB,
@@ -730,7 +707,7 @@ def _render_plain_report(
     _add_body(
         doc,
         ("记录的只读工具：" + "、".join(tools_used) + "。" if tools_used else "手工草稿，无工具执行回执。")
-        + "表内指标取自统计快照，分析正文待人工复核。审方明细身份证号已脱敏；临床备选与跨院调剂建议须经医疗机构医师与药师评估确认。",
+        + "表内指标取自统计快照，分析正文待人工复核。处方明细身份证号已脱敏；临床备选与跨院调剂建议须经医疗机构医师与药师评估确认。",
         indent=False,
         color=MUTED_RGB,
         size=10.0,

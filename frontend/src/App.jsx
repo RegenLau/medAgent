@@ -202,7 +202,7 @@ function WorkbenchShell({ isDark, onToggleTheme }) {
       );
     }
 
-    // 当调用「月度供需报告」技能（monthly-redhead-report）时，直接在当前智能体会话流内生成五段报告并挂载普通 Word 版 .docx
+    // 当调用「月度供需报告」技能（monthly-redhead-report）时，直接在当前智能体会话流内生成四段报告并挂载普通 Word 版 .docx
     if (skillId === "monthly-redhead-report") {
       try {
         updateTurnInThread(threadId, turnId, (tr) => ({
@@ -234,8 +234,7 @@ function WorkbenchShell({ isDark, onToggleTheme }) {
           `#### 一、本期药品供需监测总体情况\n${d.overview || ""}`,
           `#### 二、按治疗领域与重点人群供需分析\n${d.disease_population_analysis || ""}`,
           `#### 三、未来 14 天断货预警与跨院余缺撮合\n${d.forecast_and_matching || ""}`,
-          `#### 四、审方高风险警示复核与说明书溯源\n${d.audit_and_safety || ""}`,
-          `#### 五、数据质量体检与下阶段跟进清单\n${d.followup_actions || ""}`,
+          `#### 四、临床备选核查要点与下阶段跟进清单\n${d.followup_actions || ""}`,
         ].join("\n\n");
 
         const toolEvents = (det.tools_used || []).map((t) => ({

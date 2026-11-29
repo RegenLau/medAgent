@@ -77,10 +77,6 @@ export const api = {
       `/api/inventory?scope=${encodeURIComponent(scope)}&query=${encodeURIComponent(query)}&risk_filter=${encodeURIComponent(riskFilter)}&category=${encodeURIComponent(category)}`
     ),
   matching: (scope, month) => request(`/api/matching?scope=${encodeURIComponent(scope)}&month=${encodeURIComponent(month)}`),
-  audit: (scope, month) =>
-    request(`/api/audit?scope=${encodeURIComponent(scope)}&month=${encodeURIComponent(month)}`),
-  dataQuality: (scope, month) =>
-    request(`/api/data-quality?scope=${encodeURIComponent(scope)}&month=${encodeURIComponent(month)}`),
 
   reports: (scope) => request(`/api/reports?scope=${encodeURIComponent(scope)}`),
   createMonthlyReport: (payload) =>

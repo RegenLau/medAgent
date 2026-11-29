@@ -1,4 +1,4 @@
-"""确定性药事统计、14 天透明需求预测、跨院余缺撮合、临床备选核查与数据质量体检引擎。
+"""确定性药事统计、14 天透明需求预测、跨院余缺撮合与临床备选核查引擎。
 
 全部数字由本模块通过 SQL 与 Python 精确计算，绝不交由大模型编造。
 """
@@ -662,43 +662,31 @@ def get_surplus_matching(scope: str, as_of: str = SNAPSHOT_DATE) -> dict[str, An
     }
 
 
-def get_prescription_audit_summary(scope: str, month: str = DEFAULT_MONTH) -> dict[str, Any]:
-    """审方中心 2.1/2.2 汇总：省级与医共体指标一律按分子分母重算，并挂载 37 字段说明书原文证据。"""
+def get_prescription_demand_summary(scope: str, month: str = DEFAULT_MONTH) -> dict[str, Any]:
+    """门急诊脱敏处方消耗汇总（仅用于供需监测与人群/治疗领域需求分析，不开展审方业务）。"""
     scope_name, orgs = resolve_scope_orgs(scope)
     org_ids = [o["std_org_id"] for o in orgs]
     marks = ",".join("?" for _ in org_ids)
     start_d, cutoff = month_bounds(month)
 
     with get_conn() as conn:
-        # 1. 按分子分母重算审方 2.2 指标（绝不直接平均医院百分比！）
+        # 1. 本期门急诊处方消耗总计（去标识化明细汇总）
         agg = conn.execute(
             f"""
-            SELECT COALESCE(SUM(total_cnt), 0) AS total_cnt,
-                   COALESCE(SUM(sys_bad_cnt), 0) AS sys_bad_cnt,
-                   COALESCE(SUM(sys_stop_cnt), 0) AS sys_stop_cnt,
-                   COALESCE(SUM(phar_audit_cnt), 0) AS phar_audit_cnt,
-                   COALESCE(SUM(phar_fix_cnt), 0) AS phar_fix_cnt,
-                   COALESCE(SUM(phar_fix_ok_cnt), 0) AS phar_fix_ok_cnt,
-                   COALESCE(SUM(void_cnt), 0) AS void_cnt,
-                   COALESCE(SUM(left_cnt), 0) AS left_cnt,
-                   COALESCE(SUM(ok_cnt), 0) AS ok_cnt
-            FROM audit_intervention_summary
-            WHERE std_org_id IN ({marks}) AND stat_date BETWEEN ? AND ?
+            SELECT COUNT(DISTINCT pres_no) AS total_pres_count,
+                   COALESCE(ROUND(SUM(disp_qty), 0), 0) AS total_disp_qty,
+                   COALESCE(ROUND(SUM(CASE WHEN age_group = '儿童' THEN disp_qty ELSE 0 END), 0), 0) AS pediatric_disp_qty,
+                   COALESCE(ROUND(SUM(CASE WHEN age_group = '老年' THEN disp_qty ELSE 0 END), 0), 0) AS elderly_disp_qty
+            FROM outp_pres_detail_clean
+            WHERE std_org_id IN ({marks}) AND pres_date BETWEEN ? AND ?
             """,
             (*org_ids, start_d, cutoff),
         ).fetchone()
-        a = dict(agg)
-        total = max(1, a["total_cnt"])
-        denom_ok = max(1, a["total_cnt"] - a["void_cnt"] - a["left_cnt"])
-        audit_kpis = {
-            **a,
-            "sys_bad_rate": round(a["sys_bad_cnt"] / total * 100, 2),
-            "sys_stop_rate": round(a["sys_stop_cnt"] / total * 100, 2),
-            "phar_audit_rate": round(a["phar_audit_cnt"] / total * 100, 2),
-            "phar_fix_rate": round(a["phar_fix_cnt"] / max(1, a["phar_audit_cnt"]) * 100, 2),
-            "phar_fix_ok_rate": round(a["phar_fix_ok_cnt"] / max(1, a["phar_fix_cnt"]) * 100, 2),
-            "ok_rate": round(a["ok_cnt"] / denom_ok * 100, 2),
-            "recalc_note": "所有率值均由原始分子/分母汇总重算，不直接平均各医院上报百分比。",
+        demand_summary = {
+            "total_pres_count": int(agg["total_pres_count"] or 0),
+            "total_disp_qty": int(agg["total_disp_qty"] or 0),
+            "pediatric_disp_qty": int(agg["pediatric_disp_qty"] or 0),
+            "elderly_disp_qty": int(agg["elderly_disp_qty"] or 0),
         }
 
         # 2. 按真实诊断（diag_name）汇总门急诊处方量（严格标注为“诊断相关处方量”，不写地区发病率）
@@ -772,173 +760,17 @@ def get_prescription_audit_summary(scope: str, month: str = DEFAULT_MONTH) -> di
             )
         ]
 
-        # 6. 高风险审方警示案例 + 37 字段说明书原文证据溯源
-        warn_cases = [
-            dict(r)
-            for r in conn.execute(
-                f"""
-                SELECT p.std_drug_id, d.common_name, d.spec, o.dept_name,
-                       p.drug_warn_level, p.drug_prob_type, p.phar_status,
-                       COUNT(*) AS hit_count,
-                       MAX(p.pres_date) AS latest_date,
-                       m.warnings, m.contraindication, m.interaction, m.warningsChildren, m.amendDate
-                FROM outp_pres_detail_clean p
-                JOIN drug_master d ON d.std_drug_id = p.std_drug_id
-                JOIN drug_monographs m ON m.std_drug_id = p.std_drug_id
-                JOIN orgs o ON o.std_org_id = p.std_org_id
-                WHERE p.std_org_id IN ({marks})
-                  AND p.pres_date BETWEEN ? AND ?
-                  AND p.drug_warn_level != '合理'
-                GROUP BY p.std_drug_id, o.dept_name, p.drug_warn_level, p.drug_prob_type, p.phar_status
-                ORDER BY CASE p.drug_warn_level WHEN '禁用' THEN 0 WHEN '不推荐' THEN 1 WHEN '慎用' THEN 2 ELSE 3 END,
-                         hit_count DESC
-                LIMIT 12
-                """,
-                (*org_ids, start_d, cutoff),
-            )
-        ]
-
-    for c in warn_cases:
-        c["monograph_evidence"] = (
-            c.get("warnings")
-            or c.get("interaction")
-            or c.get("contraindication")
-            or c.get("warningsChildren")
-            or ""
-        )
-
     return {
         "scope": scope,
         "scope_name": scope_name,
         "month": month,
         "period": f"{start_d} 至 {cutoff}",
-        "privacy_status": "处方明细已执行去标识化（隐藏身份证号 idCardNo，仅留年龄段与性别）",
-        "audit_kpis": audit_kpis,
+        "privacy_status": "门急诊处方明细已执行去标识化（隐藏身份证号 idCardNo，仅留年龄段与性别）",
+        "prescription_demand": demand_summary,
         "top_diagnoses": top_diagnoses,
         "by_age_group": by_age,
         "by_category": by_category,
         "monthly_trend": monthly_trend,
-        "warning_evidence_cases": warn_cases,
-    }
-
-
-def run_data_quality_check(scope: str, month: str = DEFAULT_MONTH) -> dict[str, Any]:
-    """技能6：出稿前数据质量与口径体检（专抓两份接口文档里的真实脏数据）。"""
-    scope_name, orgs = resolve_scope_orgs(scope)
-    org_ids = [o["std_org_id"] for o in orgs]
-    marks = ",".join("?" for _ in org_ids)
-    start_d, cutoff = month_bounds(month)
-
-    issues: list[dict[str, Any]] = []
-    with get_conn() as conn:
-        # 检查1：审方 2.1 中的 23个1 占位假医保码
-        fake_codes = [
-            dict(r)
-            for r in conn.execute(
-                f"""
-                SELECT o.dept_name, d.common_name, p.pres_date, COUNT(*) AS cnt
-                FROM outp_pres_detail_clean p
-                JOIN orgs o ON o.std_org_id = p.std_org_id
-                JOIN drug_master d ON d.std_drug_id = p.std_drug_id
-                WHERE p.std_org_id IN ({marks}) AND p.pres_date BETWEEN ? AND ?
-                  AND p.raw_drug_code = '11111111111111111111111'
-                GROUP BY o.dept_name, d.common_name, p.pres_date
-                """,
-                (*org_ids, start_d, cutoff),
-            )
-        ]
-        if fake_codes:
-            total_fake = sum(x["cnt"] for x in fake_codes)
-            issues.append(
-                {
-                    "code": "DQ_FAKE_MEDICARE_CODE",
-                    "severity": "warning",
-                    "title": f"检出 {total_fake} 条审方「23个1」占位医保码（已自动用 AI 药师主数据回退匹配）",
-                    "detail": "；".join(f"{x['dept_name']} {x['common_name']}({x['pres_date']}, {x['cnt']}条)" for x in fake_codes),
-                    "suggestion": "请对应医院信息科核对国家医保药品编码对照表，避免仅按 drugCode 聚合漏算。",
-                }
-            )
-
-        # 检查2：审方 2.2 医院自报率值与分子分母重算偏差
-        mismatches = []
-        for r in conn.execute(
-            f"""
-            SELECT a.stat_date, o.dept_name, a.total_cnt, a.sys_bad_cnt, a.sys_bad_rate_reported
-            FROM audit_intervention_summary a
-            JOIN orgs o ON o.std_org_id = a.std_org_id
-            WHERE a.std_org_id IN ({marks}) AND a.stat_date BETWEEN ? AND ?
-            """,
-            (*org_ids, start_d, cutoff),
-        ):
-            calc = round(r["sys_bad_cnt"] / max(1, r["total_cnt"]) * 100, 2)
-            rep = float(str(r["sys_bad_rate_reported"]).replace("%", "") or 0)
-            if abs(calc - rep) > 0.25:
-                mismatches.append(
-                    f"{r['dept_name']} {r['stat_date']}（自报 {r['sys_bad_rate_reported']}，按分子/分母重算为 {calc:.2f}%）"
-                )
-        if mismatches:
-            issues.append(
-                {
-                    "code": "DQ_AUDIT_RATE_MISMATCH",
-                    "severity": "warning",
-                    "title": f"发现 {len(mismatches)} 条审方日报率值勾稽偏差（报告已统一按分子分母重算）",
-                    "detail": "；".join(mismatches),
-                    "suggestion": "审方接口 2.2 服务端不校验率值勾稽，省级与医共体汇总必须以重算值为准。",
-                }
-            )
-
-        # 检查3：患者登记与机构报缺防重复计量确认
-        linked_cnt = conn.execute(
-            f"""
-            SELECT COUNT(*) FROM patient_shortage_requests
-            WHERE std_org_id IN ({marks}) AND substr(created_at, 1, 10) BETWEEN ? AND ?
-              AND linked_surplus_id != ''
-            """,
-            (*org_ids, start_d, cutoff),
-        ).fetchone()[0]
-
-        # 检查4：覆盖完整性
-        inv_orgs = conn.execute(
-            f"SELECT COUNT(DISTINCT std_org_id) FROM {inventory_snapshot_sql(cutoff)} WHERE std_org_id IN ({marks})",
-            org_ids,
-        ).fetchone()[0]
-        missing_drugs = [r[0] for r in conn.execute(
-            """SELECT d.std_drug_id FROM drug_master d LEFT JOIN drug_monographs m USING(std_drug_id)
-               WHERE m.std_drug_id IS NULL ORDER BY d.std_drug_id"""
-        )]
-        total_drugs = conn.execute("SELECT COUNT(*) FROM drug_master").fetchone()[0]
-        mono_covered = total_drugs - len(missing_drugs)
-        incomplete = []
-        for row in conn.execute("SELECT m.* FROM drug_monographs m JOIN drug_master d USING(std_drug_id) ORDER BY m.std_drug_id"):
-            missing = missing_review_fields(dict(row))
-            if missing:
-                incomplete.append(f"{row['std_drug_id']}（{'、'.join(missing)}）")
-
-    mapping_pct = round(100 * mono_covered / total_drugs, 1) if total_drugs else None
-    passed_checks = [
-        f"患者缺药登记与云药房 2.4 机构报缺独立建账（本期已关联 {linked_cnt} 笔，避免重复相加）",
-        "审方明细 idCardNo 已全部执行不可逆去标识化，不进入大模型与报告正文",
-    ]
-    coverage_checks = [
-        ("DQ_INVENTORY_COVERAGE", inv_orgs, len(org_ids), "机构库存上报", f"截止 {cutoff}"),
-        ("DQ_MONOGRAPH_COVERAGE", mono_covered, total_drugs, "说明书映射", "、".join(missing_drugs)),
-        ("DQ_MONOGRAPH_FIELDS", mono_covered - len(incomplete), mono_covered, "已映射说明书的处置字段完整", "、".join(incomplete)),
-    ]
-    for code, count, total, label, detail in coverage_checks:
-        summary = f"{label} {count}/{total}" if total else f"{label}：无可评估数据"
-        if count == total and total:
-            passed_checks.append(summary)
-        else:
-            issues.append({"code": code, "severity": "warning", "title": summary,
-                           "detail": detail, "suggestion": "请核对缺失的数据。"})
-    return {
-        "scope": scope,
-        "scope_name": scope_name,
-        "month": month,
-        "mapping_pct": mapping_pct,
-        "issue_count": len(issues),
-        "issues": issues,
-        "passed_checks": passed_checks,
     }
 
 
@@ -1188,7 +1020,7 @@ def build_monthly_facts(scope: str, month: str = DEFAULT_MONTH) -> dict[str, Any
         key=lambda x: (-x["registered"], x["category_l1"]),
     )
 
-    # 串联：近3月缺药趋势、预测高危品规、余缺撮合、审方汇总、数据质量体检
+    # 串联：近3月缺药趋势、预测高危品规、余缺撮合、脱敏处方需求汇总
     monthly_shortage_trend = []
     for m in sorted(m for m in MONTHS if m <= month):
         m_rows = list_patient_shortages(scope, month=m)
@@ -1206,8 +1038,7 @@ def build_monthly_facts(scope: str, month: str = DEFAULT_MONTH) -> dict[str, Any
     forecast = get_inventory_and_forecast(scope, as_of=cutoff)
     high_risk_restock = [x for x in forecast["items"] if x["risk_level"] in ("high", "medium")][:8]
     matching = get_surplus_matching(scope, as_of=cutoff)
-    audit = get_prescription_audit_summary(scope, month=month)
-    dq = run_data_quality_check(scope, month=month)
+    demand = get_prescription_demand_summary(scope, month=month)
 
     total_reg = len(shortages)
     total_res = len(resolved_list)
@@ -1221,7 +1052,7 @@ def build_monthly_facts(scope: str, month: str = DEFAULT_MONTH) -> dict[str, Any
         "period_start": start_d,
         "as_of": cutoff,
         "hospital_count": len(orgs),
-        "source_note": "云药房 v1.8（6表）+ 审方中心 v1.5（2表，身份证已去标识化）+ AI数智人药师37字段说明书知识库（试点模拟数据）",
+        "source_note": "省平台云药房 v1.8（库存与余缺调度）+ 脱敏门急诊处方消耗数据 + AI数智人药师 37 字段说明书与 DDI 知识库（试点模拟数据）",
         "shortage_kpi": {
             "open_requests": sum(r["status"] in ("待核实", "处理中") for r in shortages),
             "registered": total_reg,
@@ -1238,6 +1069,11 @@ def build_monthly_facts(scope: str, month: str = DEFAULT_MONTH) -> dict[str, Any
         "shortage_categories": shortage_categories,
         "monthly_shortage_trend": monthly_shortage_trend,
         "inventory_summary": forecast["summary"],
+        "matching_summary": {
+            "match_count": len(matching["matches"]),
+            "cold_chain_match_count": sum(1 for m in matching["matches"] if m["storage_mode"] == "cold_chain"),
+            "active_dispatch_count": len(matching["active_dispatches"]),
+        },
         "high_risk_restock": [
             {
                 "dept_name": x["dept_name"],
@@ -1261,11 +1097,9 @@ def build_monthly_facts(scope: str, month: str = DEFAULT_MONTH) -> dict[str, Any
         ],
         "matching_suggestions": matching["matches"][:6],
         "spec_conversion_alerts": matching["spec_conversion_alerts"],
-        "audit_kpis": audit["audit_kpis"],
-        "top_diagnoses": audit["top_diagnoses"][:6],
-        "pres_by_age": audit["by_age_group"],
-        "pres_by_category": audit["by_category"][:6],
-        "monthly_pres_trend": audit["monthly_trend"],
-        "warning_evidence_cases": audit["warning_evidence_cases"][:5],
-        "data_quality": dq,
+        "prescription_demand": demand["prescription_demand"],
+        "top_diagnoses": demand["top_diagnoses"][:6],
+        "pres_by_age": demand["by_age_group"],
+        "pres_by_category": demand["by_category"][:6],
+        "monthly_pres_trend": demand["monthly_trend"],
     }

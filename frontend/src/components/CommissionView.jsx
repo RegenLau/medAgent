@@ -2,11 +2,8 @@ import React, { useEffect, useMemo, useState } from "react";
 import { Alert, Button, Card, Col, Flex, Row, Space, Statistic, Table, Tag, Typography, theme } from "antd";
 import {
   ArrowRightOutlined,
-  CheckCircleOutlined,
   DashboardOutlined,
-  FileTextOutlined,
   ReadOutlined,
-  SafetyCertificateOutlined,
   SwapOutlined,
 } from "@ant-design/icons";
 import { Bar, DualAxes } from "@ant-design/plots";
@@ -21,7 +18,6 @@ const NAV_TITLES = {
   chat: "药事智能体",
   overview: "省级与医共体供需全景",
   matching: "跨院余缺撮合调度",
-  audit: "审方复核与数据质量体检",
   catalog: "37 字段说明书资料库",
 };
 
@@ -300,8 +296,6 @@ export default function CommissionView({
 
   const kpi = overview?.shortage_kpi;
   const inv = overview?.inventory_summary;
-  const audit = overview?.audit_kpis;
-  const dq = overview?.data_quality;
 
   const navItems = [
     { key: "overview", label: "供需全景", icon: <DashboardOutlined /> },
@@ -310,13 +304,6 @@ export default function CommissionView({
       label: "跨院余缺撮合",
       icon: <SwapOutlined />,
       badge: matching?.matches?.length ?? 0,
-    },
-    {
-      key: "audit",
-      label: "审方与数据体检",
-      icon: <SafetyCertificateOutlined />,
-      badge: dq?.issue_count ?? 0,
-      urgent: (dq?.issue_count ?? 0) > 0,
     },
     { key: "catalog", label: "说明书资料库", icon: <ReadOutlined /> },
   ];
@@ -435,7 +422,7 @@ export default function CommissionView({
 
   const isChatView = activeNav === "chat";
   const isNewChatActive = isChatView && (!activeThread || activeThread.turns.length === 0);
-  const showMonthFilter = activeNav === "overview" || activeNav === "audit";
+  const showMonthFilter = activeNav === "overview";
 
   return (
     <AdminLayout
@@ -525,10 +512,15 @@ export default function CommissionView({
                 size="small"
                 onClick={() => setActiveNav("matching")}
               >
-                <Statistic title="14 天断货高危品规" value={inv?.high_risk_count ?? 0} formatter={inv?.snapshot_available ? undefined : () => "缺数"} suffix={inv?.snapshot_available ? "条" : undefined} />
+                <Statistic
+                  title="14 天断货高危品规"
+                  value={inv?.high_risk_count ?? 0}
+                  formatter={inv?.snapshot_available ? undefined : () => "缺数"}
+                  suffix={inv?.snapshot_available ? "条" : undefined}
+                />
                 <Flex justify="space-between" style={{ marginTop: 8, fontSize: 12, color: token.colorTextTertiary }}>
-                  <span>临期批次 {inv?.snapshot_available ? inv.near_expiry_count : "—"}</span>
-                  <span style={{ color: token.colorPrimary }}>可撮合 {matching?.matches?.length ?? 0} 组 →</span>
+                  <span>零库存 {inv?.snapshot_available ? inv.zero_stock_count : "—"} 条</span>
+                  <span>预警 {inv?.snapshot_available ? inv.medium_risk_count : "—"} 条</span>
                 </Flex>
               </Card>
             </Col>
@@ -537,12 +529,17 @@ export default function CommissionView({
               <Card
                 className="dsh-kpi-card is-clickable"
                 size="small"
-                onClick={() => setActiveNav("audit")}
+                onClick={() => setActiveNav("matching")}
               >
-                <Statistic title="审方中心重算合格率" value={audit?.ok_rate ?? 0} suffix="%" />
+                <Statistic
+                  title="近效期预警批次"
+                  value={inv?.near_expiry_count ?? 0}
+                  formatter={inv?.snapshot_available ? undefined : () => "缺数"}
+                  suffix={inv?.snapshot_available ? "批" : undefined}
+                />
                 <Flex justify="space-between" style={{ marginTop: 8, fontSize: 12, color: token.colorTextTertiary }}>
-                  <span>总处方 {audit?.total_cnt ?? 0} 张</span>
-                  <span>干预有效 {audit?.phar_fix_ok_rate ?? 0}%</span>
+                  <span>冷链风险 {inv?.snapshot_available ? inv.cold_chain_alert_count : "—"} 条</span>
+                  <span style={{ color: token.colorPrimary }}>临期优先周转 →</span>
                 </Flex>
               </Card>
             </Col>
@@ -551,12 +548,17 @@ export default function CommissionView({
               <Card
                 className="dsh-kpi-card is-clickable"
                 size="small"
-                onClick={() => setActiveNav("audit")}
+                onClick={() => setActiveNav("matching")}
               >
-                <Statistic title="8 表数据质量体检" value={dq?.issue_count ?? 0} suffix="项待核" />
+                <Statistic
+                  title="跨院可撮合调剂"
+                  value={matching?.matches?.length ?? 0}
+                  formatter={inv?.snapshot_available ? undefined : () => "缺数"}
+                  suffix={inv?.snapshot_available ? "组" : undefined}
+                />
                 <Flex justify="space-between" style={{ marginTop: 8, fontSize: 12, color: token.colorTextTertiary }}>
-                  <span>说明书映射 {dq?.mapping_pct != null ? `${dq.mapping_pct}%` : "待核"}</span>
-                  <span style={{ color: token.colorPrimary }}>查看详情 →</span>
+                  <span>在途调拨 {matching?.active_dispatches?.length ?? 0} 单</span>
+                  <span style={{ color: token.colorPrimary }}>查看调剂建议 →</span>
                 </Flex>
               </Card>
             </Col>
@@ -566,7 +568,7 @@ export default function CommissionView({
             <Col xs={24} lg={12}>
               <Card
                 title="近三月门急诊用药趋势与患者缺药联动"
-                extra={<Tag variant="filled">审方 2.1（T+1 脱敏）</Tag>}
+                extra={<Tag variant="filled">处方消耗（T+1 脱敏）</Tag>}
               >
                 {trendChartConfig && (
                   <DualAxes key={`trend-${isDark ? "dark" : "light"}`} {...trendChartConfig} />
@@ -727,97 +729,7 @@ export default function CommissionView({
         </Space>
       )}
 
-      {/* 视图 3：审方复核与数据质量体检 */}
-      {activeNav === "audit" && overview && (
-        <Row gutter={[16, 16]}>
-          <Col xs={24} xl={14}>
-            <Card title="审方高风险警示与 37 字段说明书证据复核">
-              <Space orientation="vertical" size={10} style={{ width: "100%" }}>
-                {overview.warning_evidence_cases.map((w, idx) => (
-                  <Card key={idx} size="small">
-                    <Flex align="center" justify="space-between" wrap="wrap" gap={8}>
-                      <Space size={8} wrap>
-                        <Tag color={w.drug_warn_level === "禁用" ? "error" : "default"} variant="filled">
-                          {w.drug_warn_level}
-                        </Tag>
-                        <Button
-                          type="link"
-                          style={{ padding: 0, height: "auto", fontWeight: 600 }}
-                          onClick={() => onOpenMonograph(w.std_drug_id)}
-                        >
-                          {w.common_name}
-                        </Button>
-                        <Text type="secondary" style={{ fontSize: 12 }}>
-                          {w.dept_name}
-                        </Text>
-                      </Space>
-                      <Tag variant="filled" className="tabular-nums">
-                        {w.hit_count} 次
-                      </Tag>
-                    </Flex>
-                    <div style={{ marginTop: 6, fontWeight: 500, fontSize: 13 }}>
-                      问题类型：{w.drug_prob_type}（{w.phar_status}）
-                    </div>
-                    <Text type="secondary" style={{ display: "block", marginTop: 4, fontSize: 12 }}>
-                      说明书依据：{w.monograph_evidence}（修订 {w.amendDate}）
-                    </Text>
-                  </Card>
-                ))}
-              </Space>
-            </Card>
-          </Col>
-
-          <Col xs={24} xl={10}>
-            <Card title="出稿前 8 表数据质量体检">
-              <Space orientation="vertical" size={12} style={{ width: "100%" }}>
-                {dq?.issues?.map((issue) => {
-                  const matchedOrg = orgs.find((o) => issue.detail?.includes(o.dept_name));
-                  return (
-                    <Alert
-                      key={issue.code}
-                      type="warning"
-                      showIcon
-                      title={issue.title}
-                      description={
-                        <Space orientation="vertical" size={6} style={{ width: "100%" }}>
-                          <span>{issue.detail}</span>
-                          <Text strong style={{ fontSize: 12 }}>
-                            整改建议：{issue.suggestion}
-                          </Text>
-                          {matchedOrg && (
-                            <Button
-                              size="small"
-                              onClick={() => onDrillHospital(matchedOrg.std_org_id)}
-                            >
-                              进入{matchedOrg.dept_name}核查 →
-                            </Button>
-                          )}
-                        </Space>
-                      }
-                    />
-                  );
-                })}
-
-                <Card size="small" style={{ background: token.colorFillAlter }}>
-                  <Text strong style={{ fontSize: 13 }}>
-                    已通过合规与口径校验
-                  </Text>
-                  <Space orientation="vertical" size={6} style={{ width: "100%", marginTop: 8 }}>
-                    {dq?.passed_checks?.map((p, i) => (
-                      <Flex key={i} align="flex-start" gap={6} style={{ fontSize: 12, color: token.colorTextSecondary }}>
-                        <CheckCircleOutlined style={{ marginTop: 3, color: token.colorSuccess, flexShrink: 0 }} />
-                        <span>{p}</span>
-                      </Flex>
-                    ))}
-                  </Space>
-                </Card>
-              </Space>
-            </Card>
-          </Col>
-        </Row>
-      )}
-
-      {/* 视图 4：37 字段说明书资料库 */}
+      {/* 视图 3：37 字段说明书资料库 */}
       {activeNav === "catalog" && <DrugCatalogPanel onOpenMonograph={onOpenMonograph} />}
     </AdminLayout>
   );

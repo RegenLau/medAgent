@@ -67,17 +67,23 @@ class PharmacyWorkbenchTests(unittest.TestCase):
         ins_checks = " ".join(sub_ins["same_drug_transfer_sources"][0]["monograph_checks"])
         self.assertIn("2-8℃", ins_checks)
 
-    def test_04_data_quality_catches_fake_codes_and_rate_mismatch(self) -> None:
-        dq = analytics.run_data_quality_check("hubei", "2026-11")
-        codes = {i["code"] for i in dq["issues"]}
-        self.assertIn("DQ_FAKE_MEDICARE_CODE", codes)
-        self.assertIn("DQ_AUDIT_RATE_MISMATCH", codes)
+    def test_04_prescription_demand_excludes_audit_features(self) -> None:
+        demand = analytics.get_prescription_demand_summary("hubei", "2026-11")
+        self.assertGreater(demand["prescription_demand"]["total_pres_count"], 0)
+        self.assertGreater(demand["prescription_demand"]["total_disp_qty"], 0)
+        self.assertGreater(len(demand["by_category"]), 0)
+        self.assertNotIn("audit_kpis", demand)
+        self.assertNotIn("warning_evidence_cases", demand)
+        with TestClient(main.app) as client:
+            client.post("/api/session", json={"scope": "hubei"})
+            self.assertEqual(client.get("/api/audit?scope=hubei").status_code, 404)
+            self.assertEqual(client.get("/api/data-quality?scope=hubei").status_code, 404)
 
     def test_05_number_whitelist_catches_hallucination(self) -> None:
         facts = analytics.build_monthly_facts("hubei", "2026-11")
         kpi = facts["shortage_kpi"]
         valid_text = [
-            f"本期试点4家医院共登记缺药{kpi['registered']}笔，待处理{kpi['pending']}笔，总处方{facts['audit_kpis']['total_cnt']}张。"
+            f"本期试点4家医院共登记缺药{kpi['registered']}笔，待处理{kpi['pending']}笔，总处方{facts['prescription_demand']['total_pres_count']}张。"
         ]
         ok, unknown = dsh_agent.verify_numbers_against_facts(valid_text, facts)
         self.assertTrue(ok, f"Unexpected rejected numbers: {unknown}")
@@ -93,8 +99,7 @@ class PharmacyWorkbenchTests(unittest.TestCase):
             "overview": "本期试点4家医疗机构运行总体平稳，儿童退热与呼吸道用药需求明显上升。",
             "disease_population_analysis": "门急诊实际诊断相关处方量与14+11治疗大类分布一致，未重复累加。",
             "forecast_and_matching": "预测引擎识别高危品规并形成医共体余缺撮合及冷链核查清单。",
-            "audit_and_safety": "审方中心指标按分子分母重算，高风险警示均关联37字段说明书原文。",
-            "followup_actions": "建议各院核实假医保码并落实未来14天备药复核。",
+            "followup_actions": "建议各院依据37字段说明书与DDI库核查替代红线，并落实未来14天备药复核。",
             "title": "专题研判测试专报",
             "question": "儿科用药风险专题测试",
             "answer": "经核查，布洛芬混悬液与孟鲁司特钠处于断货高危。",
@@ -112,13 +117,18 @@ class PharmacyWorkbenchTests(unittest.TestCase):
                 xml = z.read("word/document.xml").decode("utf-8")
             self.assertGreaterEqual(len(media), 2)
             self.assertIn("湖北省药品供需监测", xml)
+            self.assertNotIn("审方高风险警示复核", xml)
+            self.assertNotIn("数据质量体检", xml)
 
     def test_07_api_end_to_end_live_loop_and_reset(self) -> None:
         with TestClient(main.app) as client:
             self.assertEqual(client.get("/api/health").status_code, 200)
             boot = client.get("/api/bootstrap").json()
             self.assertEqual(len(boot["orgs"]), 4)
-            self.assertEqual(len(boot["dsh_skills"]), 5)
+            self.assertEqual(len(boot["dsh_skills"]), 3)
+            skill_ids = {s["id"] for s in boot["dsh_skills"]}
+            self.assertNotIn("audit-evidence", skill_ids)
+            self.assertNotIn("data-quality-check", skill_ids)
 
             self.assertEqual(client.post("/api/session", json={"scope": "hf_lead"}).status_code, 200)
             before = client.get("/api/overview?scope=hf_lead&month=2026-11").json()["shortage_kpi"]["registered"]
@@ -188,12 +198,12 @@ class PharmacyWorkbenchTests(unittest.TestCase):
         def fake_chat(scope, question, *, skill_hint="", month="2026-11", on_event=None):
             if on_event:
                 on_event({"type": "status", "message": "测试连接"})
-                on_event({"type": "tool_result", "tool": "check_data_quality", "label": "数据体检", "summary": "检出2项"})
+                on_event({"type": "tool_result", "tool": "query_inventory_forecast", "label": "测算库存效期与14天需求", "summary": "高危3条"})
             return {
                 "question": question,
                 "skill": skill_hint,
-                "answer": "布洛芬混悬液数据体检完成。",
-                "tools_used": ["check_data_quality"],
+                "answer": "布洛芬混悬液备药测算完成。",
+                "tools_used": ["query_inventory_forecast"],
                 "trace_steps": [],
                 "monograph_citations": [{"std_drug_id": "YP-1001", "common_name": "布洛芬混悬液", "amend_date": "2024-09-12"}],
                 "model": "deepseek-flash",
@@ -210,13 +220,13 @@ class PharmacyWorkbenchTests(unittest.TestCase):
                 with client.stream(
                     "POST",
                     "/api/agent/chat/stream",
-                    json={"scope": "hubei", "month": "2026-11", "skill_hint": "data-quality-check", "question": "数据体检"},
+                    json={"scope": "hubei", "month": "2026-11", "skill_hint": "restock-dispatch", "question": "备药测算"},
                 ) as resp:
                     self.assertEqual(resp.status_code, 200)
                     body = "".join(resp.iter_text())
         self.assertIn("event: tool_result\n", body)
         self.assertIn("event: done\n", body)
-        self.assertIn("布洛芬混悬液数据体检完成", body)
+        self.assertIn("布洛芬混悬液备药测算完成", body)
 
     def test_09_agent_exported_word_is_plain_report_without_redhead(self) -> None:
         with TestClient(main.app) as client:
@@ -319,18 +329,13 @@ class PharmacyWorkbenchTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             report_service.read_answer(turn_id, "hf_lead", "2026-11")
 
-    def test_14_quality_coverage_and_review_guard(self):
+    def test_14_monograph_review_guard_blocks_incomplete_records(self):
         self.addCleanup(seed_data.seed_all, force_reset=True)
         with db.get_conn() as conn:
             conn.execute("DELETE FROM drug_monographs WHERE std_drug_id='YP-1001'")
             conn.execute("UPDATE drug_monographs SET dosage='' WHERE std_drug_id='YP-1002'")
-        quality = analytics.run_data_quality_check("hubei")
-        self.assertEqual(quality["mapping_pct"], 95)
-        incomplete = next(i for i in quality["issues"] if i["code"] == "DQ_MONOGRAPH_FIELDS")
-        self.assertIn("18/19", incomplete["title"])
-        self.assertIn("YP-1002（dosage）", incomplete["detail"])
-        self.assertIn("DQ_MONOGRAPH_COVERAGE", [issue["code"] for issue in quality["issues"]])
-        self.assertFalse(any("19/20" in text for text in quality["passed_checks"]))
+        with self.assertRaisesRegex(ValueError, "dosage"):
+            analytics.get_shortage_substitution_check("YP-1002", "hf_lead")
         row = next(r for r in analytics.list_patient_shortages("hf_lead") if r["std_drug_id"] == "YP-1001")
         with self.assertRaisesRegex(ValueError, "说明书"):
             analytics.update_patient_shortage(row["id"], scope="hf_lead", verify_type="临时断货", status="已满足")

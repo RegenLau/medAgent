@@ -1,4 +1,4 @@
-"""药事智能体 DSH 专属只读 MCP 工具服务器（5 个核心药学工具 + 锁定月报快照工具）。
+"""药事智能体 DSH 专属只读 MCP 工具服务器（4 个核心药学工具 + 锁定月报快照工具）。
 
 所有工具强制绑定启动参数指定的权限范围 scope，严禁越权跨院查询，严禁写库。
 每次工具调用均写入 trace 文件，供前端实时展示调用轨迹与数字溯源。
@@ -23,13 +23,12 @@ from backend.analytics import (
     build_monthly_facts,
     get_inventory_and_forecast,
     get_monograph_detail,
-    get_prescription_audit_summary,
+    get_prescription_demand_summary,
     get_shortage_substitution_check,
     get_surplus_matching,
     month_bounds,
     list_drugs,
     list_patient_shortages,
-    run_data_quality_check,
 )
 from backend.config import DEFAULT_MONTH, MONTHS
 
@@ -45,9 +44,8 @@ TOOL_LABELS = {
     "get_locked_monthly_facts": "读取本期锁定月度事实快照",
     "query_supply_shortage": "查询患者缺药登记与处置台账",
     "query_inventory_forecast": "测算库存效期、14天需求与余缺撮合",
-    "query_prescription_audit": "核查脱敏门急诊处方与重算审方指标",
+    "query_prescription_demand": "汇总脱敏门急诊处方消耗与人群需求",
     "lookup_drug_monograph": "检索 AI 数智人药师 37 字段说明书与 DDI",
-    "check_data_quality": "执行 8 表数据质量与口径体检",
 }
 
 server = FastMCP("pharmacy")
@@ -86,7 +84,7 @@ def get_locked_monthly_facts() -> dict[str, Any]:
     _record_trace(
         "get_locked_monthly_facts",
         {"scope": SCOPE},
-        f"读取 {facts['scope_name']} {facts['month']} 月度快照（登记 {facts['shortage_kpi']['registered']} 笔，总处方 {facts['audit_kpis']['total_cnt']} 张）",
+        f"读取 {facts['scope_name']} {facts['month']} 月度快照（登记 {facts['shortage_kpi']['registered']} 笔，门急诊处方 {facts['prescription_demand']['total_pres_count']} 张）",
         facts,
     )
     return facts
@@ -153,17 +151,18 @@ def query_inventory_forecast(query: str = "", risk_filter: str = "") -> dict[str
 
 
 @server.tool()
-def query_prescription_audit(month: str = DEFAULT_MONTH) -> dict[str, Any]:
-    """查询去标识化的门急诊诊断处方趋势、按治疗领域与人群结构分布、分子分母重算审方 KPI 及高风险警示证据。"""
+def query_prescription_demand(month: str = DEFAULT_MONTH) -> dict[str, Any]:
+    """查询去标识化的门急诊处方消耗、关联诊断趋势、14西药/11中成药治疗领域及人群用药分布。"""
     m = month if month in MONTHS else DEFAULT_MONTH
-    audit = get_prescription_audit_summary(SCOPE, month=m)
+    demand = get_prescription_demand_summary(SCOPE, month=m)
+    pd = demand["prescription_demand"]
     _record_trace(
-        "query_prescription_audit",
+        "query_prescription_demand",
         {"month": m},
-        f"汇总 {audit['scope_name']} {m} 处方 {audit['audit_kpis']['total_cnt']} 张，重算合格率 {audit['audit_kpis']['ok_rate']}%，高风险警示 {len(audit['warning_evidence_cases'])} 组",
-        audit,
+        f"汇总 {demand['scope_name']} {m} 门急诊处方 {pd['total_pres_count']} 张（发药 {pd['total_disp_qty']} 包装，儿童 {pd['pediatric_disp_qty']}）",
+        demand,
     )
-    return audit
+    return demand
 
 
 @server.tool()
@@ -232,20 +231,6 @@ def lookup_drug_monograph(
         res,
     )
     return res
-
-
-@server.tool()
-def check_data_quality(month: str = DEFAULT_MONTH) -> dict[str, Any]:
-    """执行出稿前 8 表数据质量与口径体检（假医保码、审方日报率值勾稽偏差、映射覆盖与脱敏合规）。"""
-    m = month if month in MONTHS else DEFAULT_MONTH
-    dq = run_data_quality_check(SCOPE, month=m)
-    _record_trace(
-        "check_data_quality",
-        {"month": m},
-        f"数据体检完成：检出 {dq['issue_count']} 项待整改问题，通过 {len(dq['passed_checks'])} 项合规校验",
-        dq,
-    )
-    return dq
 
 
 if __name__ == "__main__":

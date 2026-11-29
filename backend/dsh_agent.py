@@ -1,7 +1,7 @@
 """统一的「药事智能体 DSH」核心运行器（DeepSeek Harness SDK + 只读沙箱 + 数字白名单核验）。
 
-所有定期红头月报编制与领导专题问数/替代核查/余缺调剂/审方复核/数据体检，
-全部统一经由本模块在受控 DSH 沙箱中调用 5 个只读 MCP 工具执行。
+所有定期月报编制与领导专题问数/缺药替代核查/智能备药与余缺调剂，
+全部统一经由本模块在受控 DSH 沙箱中调用只读药学 MCP 工具执行。
 """
 
 from __future__ import annotations
@@ -34,8 +34,6 @@ SKILL_LIST = (
     "adhoc-topic-report",
     "shortage-substitution",
     "restock-dispatch",
-    "audit-evidence",
-    "data-quality-check",
 )
 
 
@@ -44,12 +42,11 @@ class MonthlyDraft(BaseModel):
     overview: str = Field(min_length=20, max_length=600)
     disease_population_analysis: str = Field(min_length=20, max_length=600)
     forecast_and_matching: str = Field(min_length=20, max_length=600)
-    audit_and_safety: str = Field(min_length=20, max_length=600)
     followup_actions: str = Field(min_length=20, max_length=600)
 
 
 def build_sandbox_patch(scope: str, trace_file: Path, locked_facts_file: Path | None = None) -> list[dict[str, Any]]:
-    """构建只读药学沙箱补丁：禁用高危内置工具，仅挂载 5 个只读药学 MCP 工具。"""
+    """构建只读药学沙箱补丁：禁用高危内置工具，仅挂载只读药学 MCP 工具。"""
     args = [str(ROOT / "backend" / "mcp_server.py"), scope, str(trace_file)]
     if locked_facts_file is not None:
         args.append(str(locked_facts_file))
@@ -61,7 +58,7 @@ def build_sandbox_patch(scope: str, trace_file: Path, locked_facts_file: Path | 
             "config": {
                 "personaPrefix": (
                     "你是部署在湖北省卫健委大数据中心架构下的「药事智能体」，"
-                    "依托云药房6表、脱敏审方2表与 AI 数智人药师 37 字段说明书知识库提供专业药事分析。"
+                    "依托云药房库存与余缺数据、脱敏门急诊处方消耗数据及 AI 数智人药师 37 字段说明书与 DDI 知识库，提供专业药品供需监测、缺药备选核查与智能备药分析。"
                     "你必须先调用绑定的只读药学 MCP 工具获取真实数据后再作答，绝不编造数字，"
                     "严守医疗合规红线：处方诊断不等同于疾病发病率；替代建议仅供医师与药师评估参考。"
                 )
@@ -129,7 +126,7 @@ def conflicting_report_counts(text: str, facts: dict[str, Any]) -> list[str]:
         (r"(?:缺药登记)?已满足", "笔", kpi["resolved"]),
         (r"(?:患者)?未满足", "笔", kpi["pending"]),
         (r"(?:患者)?待处理", "笔", kpi["open_requests"]),
-        (r"(?:门急诊)?总处方", "张", facts["audit_kpis"]["total_cnt"]),
+        (r"(?:门急诊)?总处方", "张", facts["prescription_demand"]["total_pres_count"]),
     )
     conflicts = []
     for label, unit, expected in metrics:
@@ -187,7 +184,7 @@ def run_monthly_report_skill(
     month: str,
     facts: dict[str, Any],
 ) -> dict[str, Any]:
-    """触发药事智能体 DSH 的 /monthly-redhead-report 技能，生成经数字白名单核验的月报五段正文。"""
+    """触发药事智能体 DSH 的 /monthly-redhead-report 技能，生成经数字白名单核验的月报四段正文。"""
     cfg = get_llm_settings()
     if not cfg["key_configured"]:
         raise RuntimeError("未检测到 DEEPSEEK_API_KEY，请在本机 .env 中配置后重试。")
@@ -207,7 +204,7 @@ def run_monthly_report_skill(
 
         prompt = (
             f"/monthly-redhead-report 请先调用 mcp__pharmacy__get_locked_monthly_facts，"
-            f"基于 {facts['scope_name']} {month} 锁定事实快照起草 5 段公文月报正文，"
+            f"基于 {facts['scope_name']} {month} 锁定事实快照起草 4 段公文月报正文，"
             f"只输出严格符合 schema 的 JSON 对象，正文所有数字必须出自快照。"
         )
         with DeepSeekHarness(
@@ -238,7 +235,6 @@ def run_monthly_report_skill(
             draft.overview,
             draft.disease_population_analysis,
             draft.forecast_and_matching,
-            draft.audit_and_safety,
             draft.followup_actions,
         ]
         ok, unknown_nums = verify_numbers_against_facts(blocks, facts)
@@ -357,10 +353,8 @@ def run_workbuddy_chat(
         answer = (result.final_response or "").strip()
         traces = _read_trace(trace_file)
         required_tools = {
-            "data-quality-check": "check_data_quality",
             "shortage-substitution": "lookup_drug_monograph",
             "restock-dispatch": "query_inventory_forecast",
-            "audit-evidence": "query_prescription_audit",
         }
         actual_tools = {t["tool"] for t in traces}
         required = required_tools.get(skill_hint)
