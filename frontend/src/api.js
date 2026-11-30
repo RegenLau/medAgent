@@ -33,15 +33,51 @@ async function request(url, options = {}) {
   return data;
 }
 
-export async function downloadReport(url, title) {
-  const response = await fetch(url, { headers: { "x-dsh-session": sessionTicket } });
-  if (!response.ok) throw new Error("报告下载失败，请核对机构与报告生成状态。");
+export async function downloadReport(url, title, ext = ".docx") {
+  const response = await fetch(url, {
+    credentials: "same-origin",
+    headers: { "x-dsh-session": sessionTicket },
+  });
+  if (!response.ok) {
+    let msg = "报告下载失败，请核对机构与报告生成状态。";
+    try {
+      const data = await response.json();
+      if (data?.detail) msg = data.detail;
+    } catch {
+      // ignore
+    }
+    throw new Error(msg);
+  }
   const objectUrl = URL.createObjectURL(await response.blob());
   const link = document.createElement("a");
   link.href = objectUrl;
-  link.download = title + ".docx";
+  const suffix = ext && !title.toLowerCase().endsWith(ext.toLowerCase()) ? ext : "";
+  link.download = title + suffix;
   link.click();
   setTimeout(() => URL.revokeObjectURL(objectUrl), 30000);
+}
+
+export async function uploadAgentAttachment(file, scope = "") {
+  const form = new FormData();
+  form.append("file", file);
+  if (scope) form.append("scope", scope);
+  const res = await fetch("/api/agent/attachments", {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { "x-dsh-session": sessionTicket },
+    body: form,
+  });
+  const text = await res.text();
+  let data = null;
+  try {
+    data = text ? JSON.parse(text) : null;
+  } catch {
+    data = { detail: text };
+  }
+  if (!res.ok) {
+    throw new Error(data?.detail || data?.message || `附件上传失败（HTTP ${res.status}）`);
+  }
+  return data?.item;
 }
 
 export const api = {
@@ -103,6 +139,8 @@ export const api = {
   adminClearRuntimeSecret: () =>
     request("/api/admin/runtime/secret", { method: "DELETE" }),
   adminTestRuntime: () => request("/api/admin/runtime/test", { method: "POST" }),
+  adminOfficeStatus: () => request("/api/admin/office/status"),
+  adminInstallOffice: () => request("/api/admin/office/install", { method: "POST" }),
   adminAuditLogs: ({ category = "", result = "", query = "", limit = 120 } = {}) =>
     request(
       `/api/admin/audit-logs?category=${encodeURIComponent(category)}&result=${encodeURIComponent(result)}&query=${encodeURIComponent(query)}&limit=${encodeURIComponent(limit)}`
@@ -191,9 +229,26 @@ export const api = {
     request("/api/reports", { method: "POST", body: JSON.stringify(payload) }),
   reportDetail: (jobId, scope, ticket = sessionTicket) =>
     request(`/api/reports/${encodeURIComponent(jobId)}?scope=${encodeURIComponent(scope)}`, { headers: { "x-dsh-session": ticket } }),
+  reportPreview: (jobId, scope) =>
+    request(`/api/reports/${encodeURIComponent(jobId)}/preview?scope=${encodeURIComponent(scope)}`),
   exportTopicBrief: (payload) =>
     request("/api/reports/topic-brief", { method: "POST", body: JSON.stringify(payload) }),
   samples: () => request("/api/samples"),
+  samplePreview: (filename) => request(`/api/samples/${encodeURIComponent(filename)}/preview`),
+
+  agentThreads: ({ scope = "", month = "", portal = "" } = {}) => {
+    const params = new URLSearchParams();
+    if (scope) params.set("scope", scope);
+    if (month) params.set("month", month);
+    if (portal) params.set("portal", portal);
+    return request(`/api/agent/threads?${params.toString()}`);
+  },
+  syncAgentThreadTurn: (payload) =>
+    request("/api/agent/threads/sync", { method: "POST", body: JSON.stringify(payload) }),
+  deleteAgentThread: (threadId, scope = "") =>
+    request(`/api/agent/threads/${encodeURIComponent(threadId)}?scope=${encodeURIComponent(scope)}`, {
+      method: "DELETE",
+    }),
 };
 
 /** 通过 fetch 读取 POST SSE 事件流（实时展示药事智能体 DSH 工具调用过程）。 */

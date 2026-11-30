@@ -291,6 +291,36 @@ CREATE TABLE IF NOT EXISTS agent_sessions (
     last_facts_json TEXT NOT NULL DEFAULT '{{}}'
 );
 
+-- 13B. 药事智能体持久化多轮会话线程表（关联 DeepSeek Harness JSONL 会话）
+CREATE TABLE IF NOT EXISTS agent_threads (
+    id TEXT PRIMARY KEY,
+    scope TEXT NOT NULL,
+    portal TEXT NOT NULL DEFAULT 'commission',
+    month TEXT NOT NULL,
+    title TEXT NOT NULL,
+    sdk_session_id TEXT NOT NULL,
+    sdk_session_ready INTEGER NOT NULL DEFAULT 0,
+    reasoning_effort TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    turns_json TEXT NOT NULL DEFAULT '[]'
+);
+
+-- 13C. 工作台上传图片与文档附件索引表（按机构范围隔离）
+CREATE TABLE IF NOT EXISTS agent_attachments (
+    id TEXT PRIMARY KEY,
+    scope TEXT NOT NULL,
+    kind TEXT NOT NULL,                -- image / document
+    filename TEXT NOT NULL,
+    mime_type TEXT NOT NULL,
+    size_bytes INTEGER NOT NULL,
+    storage_path TEXT NOT NULL,
+    extracted_text TEXT NOT NULL DEFAULT '',
+    preview_images_json TEXT NOT NULL DEFAULT '[]',
+    office_note TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL
+);
+
 -- 14. 运营后台：角色与权限矩阵表
 CREATE TABLE IF NOT EXISTS ops_roles (
     role_id TEXT PRIMARY KEY,
@@ -367,6 +397,8 @@ CREATE INDEX IF NOT EXISTS idx_audit_org_date ON audit_intervention_summary(std_
 CREATE INDEX IF NOT EXISTS idx_ops_acc_scope ON ops_accounts(scope_id, status);
 CREATE INDEX IF NOT EXISTS idx_ops_audit_created ON ops_audit_logs(created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_ops_audit_cat ON ops_audit_logs(category, result);
+CREATE INDEX IF NOT EXISTS idx_agent_threads_scope ON agent_threads(scope, portal, month, updated_at DESC);
+CREATE INDEX IF NOT EXISTS idx_agent_att_scope ON agent_attachments(scope, created_at DESC);
 """
 
 

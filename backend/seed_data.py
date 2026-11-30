@@ -376,6 +376,8 @@ def seed_all(*, force_reset: bool = False) -> dict[str, int]:
 
         if force_reset:
             for tbl in (
+                "agent_attachments",
+                "agent_threads",
                 "agent_sessions",
                 "reports",
                 "audit_intervention_summary",
@@ -391,6 +393,9 @@ def seed_all(*, force_reset: bool = False) -> dict[str, int]:
                 "orgs",
             ):
                 conn.execute(f"DELETE FROM {tbl}")
+            from .office_service import clear_uploads_and_sessions_storage
+
+            clear_uploads_and_sessions_storage()
 
         # 1. 机构映射与云药房 2.1
         for org in new_orgs:

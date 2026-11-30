@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { Alert, Button, Card, Col, Flex, Row, Space, Spin, Tag, Typography, theme } from "antd";
-import { DownloadOutlined, FileTextOutlined } from "@ant-design/icons";
+import { Alert, Button, Card, Col, Flex, Image, Modal, Row, Space, Spin, Tag, Typography, theme } from "antd";
+import { DownloadOutlined, EyeOutlined, FilePdfOutlined, FileTextOutlined } from "@ant-design/icons";
 import { FileCard } from "@ant-design/x";
 import { api, downloadReport } from "../api";
 import ApprovalCard from "./governance/ApprovalCard";
@@ -19,6 +19,7 @@ export default function RedheadReportPanel({ scope, month, templateType, overvie
   const [activeJob, setActiveJob] = useState(null);
   const [submitting, setSubmitting] = useState(false);
   const [signoffStamps, setSignoffStamps] = useState({});
+  const [previewModal, setPreviewModal] = useState({ open: false, loading: false, title: "", pages: [], pageCount: 0, error: "" });
   const { token } = theme.useToken();
 
   const loadList = async () => {
@@ -101,7 +102,24 @@ export default function RedheadReportPanel({ scope, month, templateType, overvie
     return hospSamples.length > 0 ? hospSamples : samples;
   }, [samples, isProv]);
 
-  const download = (url, title) => downloadReport(url, title).catch((e) => onToast?.(e.message, "error"));
+  const download = (url, title, ext = ".docx") => downloadReport(url, title, ext).catch((e) => onToast?.(e.message, "error"));
+
+  const openRealPreview = async (title, fetcher) => {
+    setPreviewModal({ open: true, loading: true, title, pages: [], pageCount: 0, error: "" });
+    try {
+      const data = await fetcher();
+      setPreviewModal({
+        open: true,
+        loading: false,
+        title: data.title || title,
+        pages: data.pages || [],
+        pageCount: data.page_count || (data.pages || []).length,
+        error: "",
+      });
+    } catch (err) {
+      setPreviewModal({ open: true, loading: false, title, pages: [], pageCount: 0, error: err.message || "页面渲染失败" });
+    }
+  };
 
   const handleApproveSignoff = () => {
     if (!activeJob) return;
@@ -129,11 +147,38 @@ export default function RedheadReportPanel({ scope, month, templateType, overvie
           extra={
             activeJob?.status === "ready" ? (
               currentStamp ? (
-                <Button size="small" type="primary" icon={<DownloadOutlined />} onClick={() => download(downloadUrl, activeJob.title)}>
-                  下载 .docx 清稿
-                </Button>
+                <Space size={6}>
+                  <Button
+                    size="small"
+                    icon={<EyeOutlined />}
+                    onClick={() => openRealPreview(activeJob.title, () => api.reportPreview(activeJob.id, scope))}
+                  >
+                    真实排版预览
+                  </Button>
+                  <Button
+                    size="small"
+                    icon={<FilePdfOutlined />}
+                    onClick={() =>
+                      download(`/api/reports/${activeJob.id}/pdf?scope=${encodeURIComponent(scope)}`, activeJob.title, ".pdf")
+                    }
+                  >
+                    下载 PDF
+                  </Button>
+                  <Button size="small" type="primary" icon={<DownloadOutlined />} onClick={() => download(downloadUrl, activeJob.title, ".docx")}>
+                    下载 .docx 清稿
+                  </Button>
+                </Space>
               ) : (
-                <Tag variant="filled">待右侧人工清稿确认</Tag>
+                <Space size={6}>
+                  <Button
+                    size="small"
+                    icon={<EyeOutlined />}
+                    onClick={() => openRealPreview(activeJob.title, () => api.reportPreview(activeJob.id, scope))}
+                  >
+                    真实排版预览
+                  </Button>
+                  <Tag variant="filled">待右侧人工清稿确认</Tag>
+                </Space>
               )
             ) : null
           }
@@ -390,6 +435,37 @@ export default function RedheadReportPanel({ scope, month, templateType, overvie
           </Card>
         </Space>
       </Col>
+
+      <Modal
+        open={previewModal.open}
+        title={`${previewModal.title}（本地 Office 引擎渲染${previewModal.pageCount ? ` · 共 ${previewModal.pageCount} 页` : ""}）`}
+        width={860}
+        footer={<Button onClick={() => setPreviewModal((prev) => ({ ...prev, open: false }))}>关闭</Button>}
+        onCancel={() => setPreviewModal((prev) => ({ ...prev, open: false }))}
+        destroyOnHidden
+      >
+        {previewModal.loading ? (
+          <Flex vertical align="center" justify="center" gap={12} style={{ padding: "56px 0" }}>
+            <Spin size="large" />
+            <Text type="secondary">正在调用本地 Office 引擎渲染公文页面...</Text>
+          </Flex>
+        ) : previewModal.error ? (
+          <Alert type="warning" showIcon title="无法预览文档页面" description={previewModal.error} />
+        ) : (
+          <div className="wb-office-preview-pages">
+            <Image.PreviewGroup>
+              {previewModal.pages.map((p) => (
+                <div key={p.index} className="wb-office-page-card">
+                  <Image src={p.url} alt={`第 ${p.page} 页`} width="100%" style={{ display: "block" }} />
+                  <div className="wb-office-page-label">
+                    第 {p.page} / {previewModal.pageCount} 页
+                  </div>
+                </div>
+              ))}
+            </Image.PreviewGroup>
+          </div>
+        )}
+      </Modal>
     </Row>
   );
 }

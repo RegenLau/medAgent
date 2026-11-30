@@ -86,6 +86,11 @@ export default function CommissionView({
   onSubmitChat,
   onCancelChat,
   onExportTurnBrief,
+  onExportTurnPdf,
+  onPreviewTurnDoc,
+  officeReady = false,
+  defaultReasoningEffort = "",
+  reasoningEffortOptions = [],
   onToggleTurnHandoff,
   onRevealDone,
 }) {
@@ -1091,11 +1096,16 @@ export default function CommissionView({
           months={months}
           onChangeMonth={onChangeMonth}
           modelName={boot?.llm?.model || "deepseek-flash"}
+          defaultReasoningEffort={defaultReasoningEffort}
+          reasoningEffortOptions={reasoningEffortOptions}
+          officeReady={officeReady}
           keyConfigured={keyConfigured}
           isDark={isDark}
           onSubmitQuestion={onSubmitChat}
           onCancelRun={onCancelChat}
           onExportTurnBrief={onExportTurnBrief}
+          onExportTurnPdf={onExportTurnPdf}
+          onPreviewTurnDoc={onPreviewTurnDoc}
           onToggleTurnHandoff={onToggleTurnHandoff}
           onRevealDone={onRevealDone}
           onOpenMonograph={onOpenMonograph}

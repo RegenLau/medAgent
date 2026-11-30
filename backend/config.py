@@ -12,6 +12,10 @@ ROOT = Path(__file__).resolve().parents[1]
 DATA_DIR = Path(os.environ.get("PHARMACY_DATA_DIR", ROOT / ".local")).resolve()
 DB_PATH = DATA_DIR / "pharmacy_dsh.sqlite3"
 REPORTS_DIR = DATA_DIR / "reports"
+DSH_SESSIONS_DIR = DATA_DIR / "dsh_sessions"
+UPLOADS_DIR = DATA_DIR / "uploads"
+OFFICE_CACHE_DIR = DATA_DIR / "office_cache"
+DSH_RESOURCES_DIR = DATA_DIR / "dsh_resources"
 LLM_SECRETS_PATH = DATA_DIR / "llm_secrets.json"
 PACKAGED_SAMPLES_DIR = ROOT / "样例"
 SAMPLES_DIR = Path(os.environ.get("PHARMACY_SAMPLES_DIR", DATA_DIR / "samples")).resolve()
@@ -28,6 +32,17 @@ REDHEAD_TITLE = "湖北省药品供需监测与智能分析简报"
 
 DEFAULT_MODEL = "deepseek-flash"
 DEFAULT_BASE_URL = "https://api.deepseek.com/anthropic"
+DEFAULT_REASONING_EFFORT = ""
+
+# 经本地 deepseek-harness-sdk 0.2.2rc2 初始化实测：DeepSeek 官方模型支持 off / low / high / max（省略则使用模型默认）
+REASONING_EFFORT_OPTIONS: tuple[dict[str, str], ...] = (
+    {"value": "", "label": "模型默认"},
+    {"value": "off", "label": "关闭思考"},
+    {"value": "low", "label": "轻度思考"},
+    {"value": "high", "label": "深度思考"},
+    {"value": "max", "label": "极致思考"},
+)
+VALID_REASONING_EFFORTS: frozenset[str] = frozenset(opt["value"] for opt in REASONING_EFFORT_OPTIONS)
 
 # AI 数智人药师后台 /medicines/quick-config 实测全量 37 个说明书配置字段（按官方序号 1-37）
 MONOGRAPH_37_FIELDS: tuple[tuple[str, str, str], ...] = (

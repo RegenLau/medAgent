@@ -1,13 +1,21 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Alert, Button, Dropdown, Flex, Space, Typography, theme } from "antd";
+import { Alert, Button, Dropdown, Flex, Image, Modal, Space, Spin, Tag, Tooltip, Typography, theme } from "antd";
 import {
   ArrowDownOutlined,
   ArrowUpOutlined,
+  BulbOutlined,
   CalendarOutlined,
   CloseOutlined,
   DownloadOutlined,
+  EyeOutlined,
+  FileExcelOutlined,
+  FilePdfOutlined,
   FileTextOutlined,
+  FileWordOutlined,
   FolderOpenOutlined,
+  LoadingOutlined,
+  PaperClipOutlined,
+  PictureOutlined,
   SafetyCertificateOutlined,
   UserSwitchOutlined,
 } from "@ant-design/icons";
@@ -24,7 +32,36 @@ import {
   Welcome,
 } from "@ant-design/x";
 import XMarkdown from "@ant-design/x-markdown";
+import { downloadReport, uploadAgentAttachment } from "../api";
 import AgentHandoffCard from "./governance/AgentHandoffCard";
+
+const MAX_PENDING_ATTACHMENTS = 6;
+
+const DEFAULT_EFFORT_OPTIONS = [
+  { value: "", label: "模型默认" },
+  { value: "off", label: "关闭思考" },
+  { value: "low", label: "轻度思考" },
+  { value: "high", label: "深度思考" },
+  { value: "max", label: "极致思考" },
+];
+
+function formatFileSize(bytes = 0) {
+  if (!bytes || bytes < 1024) return `${bytes || 0} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function renderDocIcon(filename = "") {
+  const lower = filename.toLowerCase();
+  if (lower.endsWith(".pdf")) return <FilePdfOutlined />;
+  if (lower.endsWith(".xls") || lower.endsWith(".xlsx") || lower.endsWith(".ods") || lower.endsWith(".csv")) {
+    return <FileExcelOutlined />;
+  }
+  if (lower.endsWith(".doc") || lower.endsWith(".docx") || lower.endsWith(".rtf")) {
+    return <FileWordOutlined />;
+  }
+  return <FileTextOutlined />;
+}
 
 const { Text } = Typography;
 
@@ -401,12 +438,17 @@ export default function AgentChatPane({
   months = [],
   onChangeMonth,
   modelName = "deepseek-flash",
+  defaultReasoningEffort = "",
+  reasoningEffortOptions = [],
+  officeReady = false,
   keyConfigured = true,
   isDark = false,
   contextPlaceholder = "",
   onSubmitQuestion,
   onCancelRun,
   onExportTurnBrief,
+  onExportTurnPdf,
+  onPreviewTurnDoc,
   onToggleTurnHandoff,
   onRevealDone,
   onOpenMonograph,
@@ -416,15 +458,117 @@ export default function AgentChatPane({
   const [selectedSkillIds, setSelectedSkillIds] = useState([]);
   const [selectedSceneId, setSelectedSceneId] = useState("");
   const [showCitations, setShowCitations] = useState(true);
+  const [pendingAttachments, setPendingAttachments] = useState([]);
+  const [reasoningEffortOverride, setReasoningEffortOverride] = useState(null);
+  const [isDragOver, setIsDragOver] = useState(false);
   const [exportingTurnId, setExportingTurnId] = useState(null);
+  const [exportingPdfTurnId, setExportingPdfTurnId] = useState(null);
+  const [previewState, setPreviewState] = useState({
+    open: false,
+    loading: false,
+    title: "",
+    pages: [],
+    pageCount: 0,
+    docxUrl: "",
+    pdfUrl: "",
+    error: "",
+  });
   const [latestAiMinHeight, setLatestAiMinHeight] = useState(0);
   const [showScrollBottom, setShowScrollBottom] = useState(false);
   const senderRef = useRef(null);
+  const imageInputRef = useRef(null);
+  const fileInputRef = useRef(null);
   const bubbleListRef = useRef(null);
   const scrollStageRef = useRef(null);
   const lastScrolledTurnRef = useRef("");
   const prevThreadIdRef = useRef(thread?.id || "");
   const { token } = theme.useToken();
+
+  // 切换机构范围时清空跨院未发送附件，避免越权校验报错
+  useEffect(() => {
+    setPendingAttachments([]);
+  }, [scope]);
+
+  const effortOptions = useMemo(
+    () => (reasoningEffortOptions?.length > 0 ? reasoningEffortOptions : DEFAULT_EFFORT_OPTIONS),
+    [reasoningEffortOptions]
+  );
+
+  const effectiveEffort = reasoningEffortOverride !== null ? reasoningEffortOverride : defaultReasoningEffort || "";
+  const effectiveEffortLabel = useMemo(() => {
+    const found = effortOptions.find((o) => o.value === effectiveEffort);
+    return found ? found.label : "模型默认";
+  }, [effortOptions, effectiveEffort]);
+
+  const uploadingAny = useMemo(() => pendingAttachments.some((a) => a.uploading), [pendingAttachments]);
+  const readyAttachments = useMemo(
+    () => pendingAttachments.filter((a) => !a.uploading && a.id),
+    [pendingAttachments]
+  );
+
+  const canUseAgent = !actor || (actor.permissions || []).includes("use_agent");
+
+  const handleUploadFiles = useCallback(
+    async (fileList) => {
+      const files = Array.from(fileList || []).filter(Boolean);
+      if (files.length === 0) return;
+      if (!canUseAgent) {
+        onToast?.("当前角色未开放药事智能体权限，无法上传附件。", "warning");
+        return;
+      }
+      const remaining = MAX_PENDING_ATTACHMENTS - pendingAttachments.length;
+      if (remaining <= 0) {
+        onToast?.(`单次最多上传 ${MAX_PENDING_ATTACHMENTS} 个图片或附件。`, "warning");
+        return;
+      }
+      const batch = files.slice(0, remaining);
+      if (files.length > remaining) {
+        onToast?.(`单次最多附带 ${MAX_PENDING_ATTACHMENTS} 个文件，已截取前 ${remaining} 个。`, "info");
+      }
+
+      for (const file of batch) {
+        const tempKey = `tmp-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+        const isImg = (file.type || "").startsWith("image/");
+        const localUrl = isImg ? URL.createObjectURL(file) : "";
+        setPendingAttachments((prev) => [
+          ...prev,
+          {
+            tempKey,
+            id: "",
+            kind: isImg ? "image" : "document",
+            filename: file.name,
+            size_bytes: file.size,
+            localUrl,
+            uploading: true,
+          },
+        ]);
+        try {
+          const uploaded = await uploadAgentAttachment(file, scope);
+          setPendingAttachments((prev) =>
+            prev.map((item) =>
+              item.tempKey === tempKey ? { ...uploaded, tempKey, localUrl, uploading: false } : item
+            )
+          );
+          if (uploaded?.office_note) {
+            onToast?.(`${uploaded.filename}：${uploaded.office_note}`, "success");
+          }
+        } catch (err) {
+          if (localUrl) URL.revokeObjectURL(localUrl);
+          setPendingAttachments((prev) => prev.filter((item) => item.tempKey !== tempKey));
+          onToast?.(err.message || `上传 ${file.name} 失败`, "error");
+        }
+      }
+    },
+    [pendingAttachments.length, scope, onToast, canUseAgent]
+  );
+
+  const removePendingAttachment = (targetKey) => {
+    setPendingAttachments((prev) => {
+      const found = prev.find((a) => (a.tempKey || a.id) === targetKey);
+      if (found?.localUrl) URL.revokeObjectURL(found.localUrl);
+      return prev.filter((a) => (a.tempKey || a.id) !== targetKey);
+    });
+  };
 
   const allSkills = useMemo(() => {
     if (strictSkills) return skills;
@@ -447,8 +591,6 @@ export default function AgentChatPane({
       return next.length === prev.length ? prev : next;
     });
   }, [allSkills]);
-
-  const canUseAgent = !actor || (actor.permissions || []).includes("use_agent");
 
   const selectedSkills = useMemo(
     () => selectedSkillIds.map((id) => allSkills.find((s) => s.id === id)).filter(Boolean),
@@ -812,7 +954,7 @@ export default function AgentChatPane({
 
   const canSendMonthlyOnly =
     selectedSkillIds.length === 1 && selectedSkillIds[0] === "monthly-redhead-report";
-  const canSubmit = Boolean(inputVal.trim()) || canSendMonthlyOnly;
+  const canSubmit = !uploadingAny && (Boolean(inputVal.trim()) || readyAttachments.length > 0 || canSendMonthlyOnly);
 
   const composerPlaceholder = useMemo(() => {
     if (selectedSkills.length === 1) {
@@ -822,18 +964,22 @@ export default function AgentChatPane({
     if (selectedSkills.length > 1) {
       return `已组合 ${selectedSkills.length} 项技能，输入你的综合分析要求（如涉及的医院、品规或关注重点）`;
     }
+    if (readyAttachments.length > 0) {
+      return "已附带图片或文档，可直接发送分析，或补充你想核查的具体问题...";
+    }
     return (
       contextPlaceholder ||
-      "今天帮你做些什么？输入 @ 切换机构范围，输入 / 调用药事与报告技能"
+      "今天帮你做些什么？支持上传图片与 Word/Excel/PDF 附件，输入 @ 切机构，输入 / 选技能"
     );
-  }, [selectedSkills, contextPlaceholder]);
+  }, [selectedSkills, readyAttachments.length, contextPlaceholder]);
 
   const triggerSend = (rawText, overrideSkillIds) => {
+    if (uploadingAny) return;
     let clean = (rawText ?? inputVal).trim();
-    if (!clean && !overrideSkillIds && canSendMonthlyOnly) {
+    if (!clean && !overrideSkillIds && canSendMonthlyOnly && readyAttachments.length === 0) {
       clean = `编制 ${currentScopeLabel} ${month} 月药品供需监测、14天断货预警与跨院余缺撮合月度分析报告。`;
     }
-    if (!clean) return;
+    if (!clean && readyAttachments.length === 0) return;
     const explicitOverride = Array.isArray(overrideSkillIds)
       ? overrideSkillIds.filter(Boolean)
       : overrideSkillIds
@@ -846,6 +992,7 @@ export default function AgentChatPane({
       "adhoc-topic-report";
     const inferredMonthly =
       selectedSkillIds.length === 0 &&
+      readyAttachments.length === 0 &&
       /月度.*报告|月报/.test(clean) &&
       allSkills.some((s) => s.id === "monthly-redhead-report")
         ? ["monthly-redhead-report"]
@@ -858,9 +1005,17 @@ export default function AgentChatPane({
           : inferredMonthly.length > 0
             ? inferredMonthly
             : [defaultChatSkill];
+    const sendAttachments = readyAttachments.map(({ localUrl, tempKey, uploading, ...rest }) => rest);
+    for (const item of pendingAttachments) {
+      if (item.localUrl) URL.revokeObjectURL(item.localUrl);
+    }
     setInputVal("");
     setSelectedSkillIds([]);
-    onSubmitQuestion?.(clean, useSkills);
+    setPendingAttachments([]);
+    onSubmitQuestion?.(clean, useSkills, {
+      reasoningEffort: reasoningEffortOverride,
+      attachments: sendAttachments,
+    });
   };
 
   const handleExport = async (turn) => {
@@ -870,6 +1025,53 @@ export default function AgentChatPane({
       await onExportTurnBrief(turn);
     } finally {
       setExportingTurnId(null);
+    }
+  };
+
+  const handleExportPdf = async (turn) => {
+    if (!turn?.result || !onExportTurnPdf) return;
+    setExportingPdfTurnId(turn.id);
+    try {
+      await onExportTurnPdf(turn);
+    } finally {
+      setExportingPdfTurnId(null);
+    }
+  };
+
+  const handleOpenPreview = async (turn) => {
+    if (!turn?.result || !onPreviewTurnDoc) return;
+    setPreviewState({
+      open: true,
+      loading: true,
+      title: turn.exportedDoc?.title || "文档页面预览",
+      pages: [],
+      pageCount: 0,
+      docxUrl: "",
+      pdfUrl: "",
+      error: "",
+    });
+    try {
+      const data = await onPreviewTurnDoc(turn);
+      if (!data) {
+        setPreviewState((prev) => ({ ...prev, loading: false, error: "未能获取报告预览数据。" }));
+        return;
+      }
+      setPreviewState({
+        open: true,
+        loading: false,
+        title: data.title || "文档页面预览",
+        pages: data.pages || [],
+        pageCount: data.page_count || (data.pages || []).length,
+        docxUrl: data.docxUrl || "",
+        pdfUrl: data.pdfUrl || "",
+        error: "",
+      });
+    } catch (err) {
+      setPreviewState((prev) => ({
+        ...prev,
+        loading: false,
+        error: err.message || "本地 Office 页面渲染失败。",
+      }));
     }
   };
 
@@ -893,33 +1095,139 @@ export default function AgentChatPane({
     [allSkills]
   );
 
-  const skillHeaderNode =
-    selectedSkills.length > 0 ? (
-      <div
-        className="wb-sender-skill-bar"
-        onClick={(e) => {
-          if (e.target === e.currentTarget) senderRef.current?.focus?.();
-        }}
-      >
-        {selectedSkills.map((sk) => (
-          <span key={sk.id} className="wb-input-skill-tag" data-skill-id={sk.id}>
-            <SkillIcon size={13} />
-            <span>{sk.name}</span>
-            <button
-              type="button"
-              className="wb-input-skill-remove"
-              aria-label={`移除技能 ${sk.name}`}
-              onClick={() => removeSkill(sk.id)}
-            >
-              <CloseOutlined style={{ fontSize: 10 }} />
-            </button>
-          </span>
-        ))}
+  const composerHeaderNode =
+    selectedSkills.length > 0 || pendingAttachments.length > 0 ? (
+      <div>
+        {selectedSkills.length > 0 && (
+          <div
+            className="wb-sender-skill-bar"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) senderRef.current?.focus?.();
+            }}
+          >
+            {selectedSkills.map((sk) => (
+              <span key={sk.id} className="wb-input-skill-tag" data-skill-id={sk.id}>
+                <SkillIcon size={13} />
+                <span>{sk.name}</span>
+                <button
+                  type="button"
+                  className="wb-input-skill-remove"
+                  aria-label={`移除技能 ${sk.name}`}
+                  onClick={() => removeSkill(sk.id)}
+                >
+                  <CloseOutlined style={{ fontSize: 10 }} />
+                </button>
+              </span>
+            ))}
+          </div>
+        )}
+        {pendingAttachments.length > 0 && (
+          <div className="wb-sender-attachment-bar">
+            {pendingAttachments.map((att) => {
+              const chipKey = att.tempKey || att.id;
+              return (
+                <div key={chipKey} className="wb-att-chip" data-attachment-kind={att.kind}>
+                  {att.kind === "image" && (att.localUrl || att.url) ? (
+                    <img src={att.localUrl || att.url} alt={att.filename} className="wb-att-thumb" />
+                  ) : (
+                    <span className="wb-att-icon-badge">
+                      {att.uploading ? <LoadingOutlined spin /> : renderDocIcon(att.filename)}
+                    </span>
+                  )}
+                  <div className="wb-att-meta">
+                    <div className="wb-att-name" title={att.filename}>
+                      {att.filename}
+                    </div>
+                    <div className="wb-att-sub">
+                      {att.uploading
+                        ? "正在上传并解析..."
+                        : att.office_note || `${formatFileSize(att.size_bytes)}${att.extracted_chars ? ` · ${att.extracted_chars} 字` : ""}`}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    className="wb-input-skill-remove"
+                    aria-label={`移除附件 ${att.filename}`}
+                    onClick={() => removePendingAttachment(chipKey)}
+                  >
+                    <CloseOutlined style={{ fontSize: 10 }} />
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        )}
       </div>
     ) : null;
 
+  const imageCount = pendingAttachments.filter((a) => a.kind === "image").length;
+  const docCount = pendingAttachments.filter((a) => a.kind !== "image").length;
+
+  const effortMenuItems = useMemo(
+    () =>
+      effortOptions.map((opt) => ({
+        key: opt.value || "__default__",
+        label: (
+          <Flex align="center" justify="space-between" gap={12}>
+            <span>{opt.label}</span>
+            {opt.value && (
+              <Text type="secondary" style={{ fontSize: 11.5 }}>
+                {opt.value}
+              </Text>
+            )}
+          </Flex>
+        ),
+        onClick: () => {
+          setReasoningEffortOverride(opt.value === (defaultReasoningEffort || "") ? null : opt.value);
+        },
+      })),
+    [effortOptions, defaultReasoningEffort]
+  );
+
   const renderComposer = (compact = false) => (
-    <div className={`wb-composer-tray ${selectedSkills.length > 0 ? "has-skill-tags" : ""}`}>
+    <div
+      className={`wb-composer-tray ${selectedSkills.length > 0 || pendingAttachments.length > 0 ? "has-skill-tags" : ""} ${isDragOver ? "is-drag-over" : ""}`}
+      onDragOver={(e) => {
+        if (e.dataTransfer?.types?.includes("Files")) {
+          e.preventDefault();
+          setIsDragOver(true);
+        }
+      }}
+      onDragLeave={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget)) setIsDragOver(false);
+      }}
+      onDrop={(e) => {
+        e.preventDefault();
+        setIsDragOver(false);
+        if (e.dataTransfer?.files?.length) {
+          handleUploadFiles(e.dataTransfer.files);
+        }
+      }}
+    >
+      <input
+        ref={imageInputRef}
+        type="file"
+        accept="image/png,image/jpeg,image/webp,image/gif"
+        multiple
+        style={{ display: "none" }}
+        aria-label="选择上传图片"
+        onChange={(e) => {
+          handleUploadFiles(e.target.files);
+          e.target.value = "";
+        }}
+      />
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept=".docx,.doc,.xlsx,.xls,.ods,.pptx,.ppt,.pdf,.csv,.txt,.md,.json,.rtf"
+        multiple
+        style={{ display: "none" }}
+        aria-label="选择上传文档附件"
+        onChange={(e) => {
+          handleUploadFiles(e.target.files);
+          e.target.value = "";
+        }}
+      />
       {!canUseAgent && (
         <Alert
           type="warning"
@@ -945,7 +1253,10 @@ export default function AgentChatPane({
           <Sender
             ref={senderRef}
             value={inputVal}
-            header={skillHeaderNode}
+            header={composerHeaderNode}
+            onPasteFile={(_, files) => {
+              if (files?.length) handleUploadFiles(files);
+            }}
             onChange={(nextVal) => {
               if (nextVal.endsWith("/")) {
                 onTrigger("/");
@@ -972,7 +1283,7 @@ export default function AgentChatPane({
               const { SendButton } = components;
               return (
                 <Flex justify="space-between" align="center" gap={8} wrap="wrap">
-                  <Space size={8} wrap>
+                  <Space size={6} wrap>
                     <Dropdown
                       menu={{
                         multiple: true,
@@ -991,6 +1302,37 @@ export default function AgentChatPane({
                         <span>技能</span>
                       </button>
                     </Dropdown>
+                    <Tooltip title="上传图片（支持 PNG/JPG/WEBP 或直接粘贴截图）" mouseEnterDelay={0.4}>
+                      <button
+                        type="button"
+                        className={`wb-composer-skill-btn ${imageCount > 0 ? "is-active" : ""}`}
+                        aria-label="上传图片"
+                        disabled={!canUseAgent || uploadingAny}
+                        onClick={() => imageInputRef.current?.click()}
+                      >
+                        <PictureOutlined style={{ fontSize: 13.5 }} />
+                        <span>{imageCount > 0 ? `图片 (${imageCount})` : "图片"}</span>
+                      </button>
+                    </Tooltip>
+                    <Tooltip
+                      title={
+                        officeReady
+                          ? "上传附件（Word/Excel/PDF/PPT/CSV/TXT，本地 Office 引擎已就绪）"
+                          : "上传附件（支持 Word/Excel/CSV/TXT；PDF 与旧版 Office 需先在运营后台初始化本地 Office 引擎）"
+                      }
+                      mouseEnterDelay={0.4}
+                    >
+                      <button
+                        type="button"
+                        className={`wb-composer-skill-btn ${docCount > 0 ? "is-active" : ""}`}
+                        aria-label="上传附件"
+                        disabled={!canUseAgent || uploadingAny}
+                        onClick={() => fileInputRef.current?.click()}
+                      >
+                        <PaperClipOutlined style={{ fontSize: 13.5 }} />
+                        <span>{docCount > 0 ? `附件 (${docCount})` : "附件"}</span>
+                      </button>
+                    </Tooltip>
                     <button
                       type="button"
                       aria-pressed={showCitations}
@@ -1001,7 +1343,25 @@ export default function AgentChatPane({
                       <span>说明书溯源</span>
                     </button>
                   </Space>
-                  <Space size={10} align="center">
+                  <Space size={8} align="center">
+                    <Dropdown
+                      menu={{
+                        selectedKeys: [effectiveEffort || "__default__"],
+                        items: effortMenuItems,
+                      }}
+                      trigger={["click"]}
+                      placement="topRight"
+                    >
+                      <button
+                        type="button"
+                        className={`wb-effort-btn ${effectiveEffort ? "is-custom" : ""}`}
+                        aria-label="调整模型思考深度"
+                        title="调整 DeepSeek reasoning_effort 思考深度"
+                      >
+                        <BulbOutlined style={{ fontSize: 12.5 }} />
+                        <span>{effectiveEffortLabel}</span>
+                      </button>
+                    </Dropdown>
                     <Text type="secondary" style={{ fontSize: 12 }}>
                       {modelName}
                     </Text>
@@ -1068,7 +1428,11 @@ export default function AgentChatPane({
         <Space size={6} style={{ fontSize: 11.5, color: token.colorTextTertiary }}>
           <SafetyCertificateOutlined style={{ color: keyConfigured ? token.colorSuccess : token.colorWarning }} />
           <span>
-            {keyConfigured ? "只读药学沙箱 · 身份证已脱敏" : "未配置模型密钥（可在运营后台或 .env 填写）"}
+            {keyConfigured
+              ? thread?.sdk_session_ready
+                ? "会话已持久化 · 只读药学沙箱"
+                : "只读药学沙箱 · 身份证已脱敏"
+              : "未配置模型密钥（可在运营后台或 .env 填写）"}
           </span>
         </Space>
       </div>
@@ -1179,11 +1543,52 @@ export default function AgentChatPane({
   for (let i = 0; i < turns.length; i += 1) {
     const turn = turns[i];
     const isLastTurn = i === turns.length - 1;
+    const turnAttachments = turn.attachments || turn.result?.attachments || [];
+    const imgAtts = turnAttachments.filter((a) => a.kind === "image");
+    const docAtts = turnAttachments.filter((a) => a.kind !== "image");
     bubbleItems.push({
       key: `${turn.id}-user`,
       role: "user",
       className: isLastTurn ? "wb-turn-user-latest" : undefined,
-      content: turn.question,
+      content:
+        turnAttachments.length > 0 ? (
+          <div>
+            {imgAtts.length > 0 && (
+              <div className="wb-user-attachments">
+                <Image.PreviewGroup>
+                  {imgAtts.map((img) => (
+                    <Image
+                      key={img.id || img.filename}
+                      src={img.url}
+                      alt={img.filename}
+                      width={76}
+                      height={76}
+                      style={{ objectFit: "cover", borderRadius: 8 }}
+                    />
+                  ))}
+                </Image.PreviewGroup>
+              </div>
+            )}
+            {docAtts.length > 0 && (
+              <div className="wb-user-attachments">
+                {docAtts.map((doc) => (
+                  <span key={doc.id || doc.filename} className="wb-user-att-tag">
+                    {renderDocIcon(doc.filename)}
+                    <span>{doc.filename}</span>
+                    {doc.office_note && (
+                      <Text type="secondary" style={{ fontSize: 11 }}>
+                        · {doc.office_note}
+                      </Text>
+                    )}
+                  </span>
+                ))}
+              </div>
+            )}
+            <div>{turn.question}</div>
+          </div>
+        ) : (
+          turn.question
+        ),
     });
 
     const thoughtItems = (turn.toolEvents || []).map((ev, idx) => ({
@@ -1198,8 +1603,10 @@ export default function AgentChatPane({
 
     const res = turn.result;
     const rawContent = (res?.answer || turn.streamText || "").trimStart();
-    const hasTools = thoughtItems.length > 0 || turn.running;
+    const thinkingText = (turn.thinkingText || res?.thinking_text || "").trim();
+    const hasTools = thoughtItems.length > 0 || Boolean(thinkingText) || turn.running;
     const readyForExtras = Boolean(res) && Boolean(turn.revealDone);
+    const effortUsed = res?.reasoning_effort || turn.reasoningEffort || "";
 
     bubbleItems.push({
       key: `${turn.id}-ai`,
@@ -1212,7 +1619,7 @@ export default function AgentChatPane({
       loading: false,
       content: (
         <Space orientation="vertical" size={12} style={{ width: "100%" }}>
-          {/* 1. 输出与工具调用过程默认收起，点击按需展开 */}
+          {/* 1. 思考与工具调用过程默认收起，点击按需展开 */}
           {hasTools && (
             <Think
               loading={turn.running}
@@ -1221,16 +1628,19 @@ export default function AgentChatPane({
               title={
                 turn.running
                   ? turn.statusMsg || "正在调用只读药学工具..."
-                  : `已调用 ${thoughtItems.length} 次只读药学工具（点击展开过程）`
+                  : thoughtItems.length > 0
+                    ? `已调用 ${thoughtItems.length} 次只读药学工具${thinkingText ? " · 含深度思考" : ""}（点击展开过程）`
+                    : "已展示模型思考过程（点击展开）"
               }
             >
+              {thinkingText && <div className="wb-thinking-box">{thinkingText}</div>}
               {thoughtItems.length > 0 ? (
                 <ThoughtChain items={thoughtItems} line="solid" />
-              ) : (
+              ) : !thinkingText ? (
                 <Text type="secondary" style={{ fontSize: 12 }}>
                   {turn.statusMsg || "正在解析问题并锁定统计范围..."}
                 </Text>
-              )}
+              ) : null}
             </Think>
           )}
 
@@ -1268,7 +1678,7 @@ export default function AgentChatPane({
           )}
 
           {readyForExtras && turn.exportedDoc && (
-            <div className="wb-fade-in">
+            <Flex align="center" gap={8} wrap="wrap" className="wb-fade-in">
               <FileCard
                 icon="word"
                 name={`${turn.exportedDoc.title}.docx`}
@@ -1276,7 +1686,22 @@ export default function AgentChatPane({
                 style={{ maxWidth: 420, cursor: "pointer" }}
                 onClick={() => onExportTurnBrief?.(turn)}
               />
-            </div>
+              {onPreviewTurnDoc && (
+                <Button size="small" icon={<EyeOutlined />} onClick={() => handleOpenPreview(turn)}>
+                  真实页面预览
+                </Button>
+              )}
+              {onExportTurnPdf && (
+                <Button
+                  size="small"
+                  icon={<FilePdfOutlined />}
+                  loading={exportingPdfTurnId === turn.id}
+                  onClick={() => handleExportPdf(turn)}
+                >
+                  下载 PDF
+                </Button>
+              )}
+            </Flex>
           )}
 
           {readyForExtras && turn.showHandoff && res && (
@@ -1296,6 +1721,16 @@ export default function AgentChatPane({
           <Text strong style={{ fontSize: 13 }}>
             药事智能体
           </Text>
+          {effortUsed && (
+            <Tag style={{ margin: 0, fontSize: 11, lineHeight: "18px" }}>
+              思考: {effortUsed}
+            </Tag>
+          )}
+          {res?.sdk_session_resumed && (
+            <Tag color="blue" style={{ margin: 0, fontSize: 11, lineHeight: "18px" }}>
+              续聊会话
+            </Tag>
+          )}
         </Space>
       ),
       footer: readyForExtras ? (
@@ -1310,9 +1745,29 @@ export default function AgentChatPane({
               {
                 key: "docx",
                 icon: <DownloadOutlined />,
-                label: exportingTurnId === turn.id ? "正在生成 Word..." : "下载 Word 报告",
+                label: exportingTurnId === turn.id ? "正在生成 Word..." : "下载 Word",
                 onItemClick: () => handleExport(turn),
               },
+              ...(onExportTurnPdf
+                ? [
+                    {
+                      key: "pdf",
+                      icon: <FilePdfOutlined />,
+                      label: exportingPdfTurnId === turn.id ? "转换 PDF 中..." : "下载 PDF",
+                      onItemClick: () => handleExportPdf(turn),
+                    },
+                  ]
+                : []),
+              ...(onPreviewTurnDoc
+                ? [
+                    {
+                      key: "preview",
+                      icon: <EyeOutlined />,
+                      label: "页面预览",
+                      onItemClick: () => handleOpenPreview(turn),
+                    },
+                  ]
+                : []),
               {
                 key: "handoff",
                 icon: <UserSwitchOutlined />,
@@ -1386,6 +1841,82 @@ export default function AgentChatPane({
       >
         <div style={{ maxWidth: 820, margin: "0 auto" }}>{renderComposer(true)}</div>
       </div>
+
+      <Modal
+        open={previewState.open}
+        title={
+          <Flex align="center" justify="space-between" gap={12} style={{ paddingRight: 28 }}>
+            <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+              {previewState.title}（本地 Office 引擎渲染{previewState.pageCount ? ` · 共 ${previewState.pageCount} 页` : ""}）
+            </span>
+          </Flex>
+        }
+        width={860}
+        footer={
+          <Flex justify="space-between" align="center" wrap="wrap" gap={8}>
+            <Text type="secondary" style={{ fontSize: 12 }}>
+              由本地 LibreOffice Kit 离线渲染，不上传第三方服务
+            </Text>
+            <Space size={8}>
+              {previewState.docxUrl && (
+                <Button
+                  icon={<DownloadOutlined />}
+                  onClick={() =>
+                    downloadReport(previewState.docxUrl, previewState.title, ".docx").catch((e) =>
+                      onToast?.(e.message, "error")
+                    )
+                  }
+                >
+                  下载 Word
+                </Button>
+              )}
+              {previewState.pdfUrl && (
+                <Button
+                  type="primary"
+                  icon={<FilePdfOutlined />}
+                  onClick={() =>
+                    downloadReport(previewState.pdfUrl, previewState.title, ".pdf").catch((e) =>
+                      onToast?.(e.message, "error")
+                    )
+                  }
+                >
+                  下载 PDF
+                </Button>
+              )}
+              <Button onClick={() => setPreviewState((prev) => ({ ...prev, open: false }))}>关闭</Button>
+            </Space>
+          </Flex>
+        }
+        onCancel={() => setPreviewState((prev) => ({ ...prev, open: false }))}
+        destroyOnHidden
+      >
+        {previewState.loading ? (
+          <Flex vertical align="center" justify="center" gap={12} style={{ padding: "56px 0" }}>
+            <Spin size="large" />
+            <Text type="secondary">正在调用本地 Office 引擎渲染文档页面...</Text>
+          </Flex>
+        ) : previewState.error ? (
+          <Alert type="warning" showIcon title="无法预览文档页面" description={previewState.error} />
+        ) : (
+          <div className="wb-office-preview-pages">
+            <Image.PreviewGroup>
+              {previewState.pages.map((p) => (
+                <div key={p.index} className="wb-office-page-card">
+                  <Image
+                    src={p.url}
+                    alt={`第 ${p.page} 页`}
+                    width="100%"
+                    style={{ display: "block" }}
+                  />
+                  <div className="wb-office-page-label">
+                    第 {p.page} / {previewState.pageCount} 页
+                  </div>
+                </div>
+              ))}
+            </Image.PreviewGroup>
+          </div>
+        )}
+      </Modal>
     </div>
   );
 }

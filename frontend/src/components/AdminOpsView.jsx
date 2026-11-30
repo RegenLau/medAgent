@@ -141,6 +141,7 @@ export default function AdminOpsView({
   const [runtimeForm] = Form.useForm();
   const [runtimeSaving, setRuntimeSaving] = useState(false);
   const [testingConn, setTestingConn] = useState(false);
+  const [officeInstalling, setOfficeInstalling] = useState(false);
   const [connReport, setConnReport] = useState(null);
   const [secretInput, setSecretInput] = useState("");
   const [secretSaving, setSecretSaving] = useState(false);
@@ -227,6 +228,7 @@ export default function AdminOpsView({
         runtimeForm.setFieldsValue({
           base_url: rtRes.base_url,
           model: rtRes.model,
+          reasoning_effort: rtRes.reasoning_effort || "",
           request_timeout_seconds: rtRes.request_timeout_seconds,
           number_whitelist_enabled: rtRes.number_whitelist_enabled,
         });
@@ -562,6 +564,20 @@ export default function AdminOpsView({
       onToast?.(e.message, "error");
     } finally {
       setTestingConn(false);
+    }
+  };
+
+  const handleInstallOffice = async () => {
+    setOfficeInstalling(true);
+    try {
+      const res = await api.adminInstallOffice();
+      onToast?.(res?.ready ? "本地 Office 离线引擎已就绪。" : res?.message || "本地 Office 引擎初始化完成。", res?.ready ? "success" : "warning");
+      onDataChanged?.();
+      await loadAll();
+    } catch (e) {
+      onToast?.(e.message, "error");
+    } finally {
+      setOfficeInstalling(false);
     }
   };
 
@@ -1508,7 +1524,7 @@ export default function AdminOpsView({
                     <Input placeholder="https://api.deepseek.com/anthropic" />
                   </Form.Item>
                   <Row gutter={12}>
-                    <Col xs={24} sm={14}>
+                    <Col xs={24} sm={10}>
                       <Form.Item
                         label="模型名称"
                         name="model"
@@ -1517,9 +1533,24 @@ export default function AdminOpsView({
                         <Input placeholder="deepseek-flash" />
                       </Form.Item>
                     </Col>
-                    <Col xs={24} sm={10}>
+                    <Col xs={24} sm={8}>
+                      <Form.Item label="默认思考深度" tooltip="对应 DeepSeek SDK 的 reasoning_effort 参数" name="reasoning_effort">
+                        <Select
+                          options={
+                            rt?.reasoning_effort_options || [
+                              { value: "", label: "模型默认" },
+                              { value: "off", label: "关闭思考" },
+                              { value: "low", label: "轻度思考" },
+                              { value: "high", label: "深度思考" },
+                              { value: "max", label: "极致思考" },
+                            ]
+                          }
+                        />
+                      </Form.Item>
+                    </Col>
+                    <Col xs={24} sm={6}>
                       <Form.Item
-                        label="单次调用超时（秒）"
+                        label="单次超时（秒）"
                         name="request_timeout_seconds"
                         rules={[{ required: true }]}
                       >
@@ -1575,7 +1606,12 @@ export default function AdminOpsView({
 
           <Col xs={24} lg={10}>
             <Card size="small" title="安全合规基线">
-              <Descriptions column={1} size="small" bordered>
+              <Descriptions
+                column={1}
+                size="small"
+                bordered
+                styles={{ label: { width: 112, whiteSpace: "nowrap" } }}
+              >
                 <Descriptions.Item label="API Key 凭据">
                   <Space size={6} wrap>
                     <Tag color={rt?.key_configured ? "success" : "warning"}>
@@ -1597,6 +1633,26 @@ export default function AdminOpsView({
                 </Descriptions.Item>
                 <Descriptions.Item label="沙箱写库隔离">
                   <Tag icon={<LockOutlined />} color="success">强制只读 MCP</Tag>
+                </Descriptions.Item>
+                <Descriptions.Item label="会话持久化">
+                  <Tag color="blue">已开启 · SDK resume_session</Tag>
+                </Descriptions.Item>
+                <Descriptions.Item label="图片与附件输入">
+                  <Tag color="blue">已开启 · 支持图片 / Word / Excel / PDF</Tag>
+                </Descriptions.Item>
+                <Descriptions.Item label="本地 Office 引擎">
+                  <Flex align="center" justify="space-between" gap={8} wrap="wrap">
+                    <Tag color={rt?.office?.ready ? "success" : "warning"} style={{ margin: 0 }}>
+                      {rt?.office?.ready ? "已就绪 · PDF / 预览 / 公式重算" : "未初始化"}
+                    </Tag>
+                    <Button
+                      size="small"
+                      loading={officeInstalling}
+                      onClick={handleInstallOffice}
+                    >
+                      {rt?.office?.ready ? "重新校验" : "初始化引擎"}
+                    </Button>
+                  </Flex>
                 </Descriptions.Item>
                 <Descriptions.Item label="最近变更">
                   {rt?.updated_by || "系统预置"} · {formatTime(rt?.updated_at)}

@@ -14,15 +14,19 @@ from urllib.parse import urlsplit
 from uuid import uuid4
 
 from .config import (
+    DEFAULT_REASONING_EFFORT,
     PROVINCE_NAME,
     PROVINCE_SCOPE,
+    REASONING_EFFORT_OPTIONS,
     ROOT,
     SKILLS_DIR,
+    VALID_REASONING_EFFORTS,
     clear_local_llm_secret,
     get_llm_settings,
     write_local_llm_secret,
 )
 from .db import get_conn
+from . import office_service
 
 SKILL_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{1,38}$")
 USERNAME_RE = re.compile(r"^[a-zA-Z0-9_.-]{3,32}$")
@@ -562,6 +566,7 @@ def seed_ops_data(conn, *, force_reset: bool = False) -> None:
         defaults = {
             "llm_base_url": "",
             "llm_model": "",
+            "reasoning_effort": DEFAULT_REASONING_EFFORT,
             "request_timeout_seconds": "90",
             "number_whitelist_enabled": "true",
         }
@@ -570,6 +575,11 @@ def seed_ops_data(conn, *, force_reset: bool = False) -> None:
                 "INSERT INTO ops_runtime_config(key, value, updated_at, updated_by) VALUES (?,?,?,?)",
                 (k, v, now, "系统预置"),
             )
+    else:
+        conn.execute(
+            "INSERT OR IGNORE INTO ops_runtime_config(key, value, updated_at, updated_by) VALUES (?,?,?,?)",
+            ("reasoning_effort", DEFAULT_REASONING_EFFORT, now, "系统预置"),
+        )
 
     if conn.execute("SELECT COUNT(*) FROM ops_audit_logs").fetchone()[0] == 0:
         for log in INITIAL_AUDIT_LOGS:
@@ -1373,6 +1383,9 @@ def get_effective_llm_settings() -> dict[str, Any]:
 
     eff_base_url = (overrides.get("llm_base_url") or "").strip() or str(base["base_url"])
     eff_model = (overrides.get("llm_model") or "").strip() or str(base["model"])
+    eff_effort = (overrides.get("reasoning_effort") or "").strip().lower()
+    if eff_effort not in VALID_REASONING_EFFORTS:
+        eff_effort = DEFAULT_REASONING_EFFORT
     try:
         timeout_sec = max(15, min(300, int(overrides.get("request_timeout_seconds") or "90")))
     except ValueError:
@@ -1398,6 +1411,8 @@ def get_effective_llm_settings() -> dict[str, Any]:
         "env_fallback_source_label": API_KEY_SOURCE_LABELS.get(fallback_source, fallback_source),
         "model": eff_model,
         "base_url": eff_base_url,
+        "reasoning_effort": eff_effort,
+        "reasoning_effort_options": list(REASONING_EFFORT_OPTIONS),
         "env_model": str(base["model"]),
         "env_base_url": str(base["base_url"]),
         "deployment_mode": "省内私有本地算力" if is_local else "DeepSeek API（支持一键切换省内本地算力）",
@@ -1422,6 +1437,8 @@ def get_runtime_config_public() -> dict[str, Any]:
     return {
         "base_url": eff["base_url"],
         "model": eff["model"],
+        "reasoning_effort": eff["reasoning_effort"],
+        "reasoning_effort_options": eff["reasoning_effort_options"],
         "env_base_url": eff["env_base_url"],
         "env_model": eff["env_model"],
         "key_configured": eff["key_configured"],
@@ -1441,6 +1458,9 @@ def get_runtime_config_public() -> dict[str, Any]:
         "number_whitelist_enabled": eff["number_whitelist_enabled"],
         "desensitize_locked": True,
         "sandbox_readonly_locked": True,
+        "session_persistence_enabled": True,
+        "image_input_enabled": True,
+        "office": office_service.get_office_status(),
         "updated_at": updated_at,
         "updated_by": updated_by,
         "presets": list(RUNTIME_PRESETS),
@@ -1506,6 +1526,7 @@ def update_runtime_config(
     model: str,
     request_timeout_seconds: int,
     number_whitelist_enabled: bool,
+    reasoning_effort: str | None = None,
     actor_ctx: dict[str, Any],
 ) -> dict[str, Any]:
     clean_url = base_url.strip()
@@ -1527,6 +1548,13 @@ def update_runtime_config(
         "request_timeout_seconds": str(int(request_timeout_seconds)),
         "number_whitelist_enabled": "true" if number_whitelist_enabled else "false",
     }
+    clean_effort: str | None = None
+    if reasoning_effort is not None:
+        clean_effort = reasoning_effort.strip().lower()
+        if clean_effort not in VALID_REASONING_EFFORTS:
+            raise ValueError("思考深度仅支持：默认（留空）、off、low、high、max。")
+        pairs["reasoning_effort"] = clean_effort
+
     with get_conn() as conn:
         for k, v in pairs.items():
             conn.execute(
@@ -1548,6 +1576,7 @@ def update_runtime_config(
         result="success",
         detail={
             "base_url": clean_url or "(沿用 .env 默认)",
+            "reasoning_effort": clean_effort if clean_effort is not None else "(未变更)",
             "request_timeout_seconds": int(request_timeout_seconds),
             "number_whitelist_enabled": bool(number_whitelist_enabled),
         },
@@ -1613,6 +1642,15 @@ def test_runtime_connectivity(actor_ctx: dict[str, Any]) -> dict[str, Any]:
             "item": f"推理端点连通性（{eff['deployment_mode']}）",
             "ok": tcp_ok,
             "detail": tcp_detail,
+        }
+    )
+
+    office_st = office_service.get_office_status()
+    checks.append(
+        {
+            "item": "本地 Office 离线引擎",
+            "ok": bool(office_st["ready"]),
+            "detail": office_st["message"],
         }
     )
 

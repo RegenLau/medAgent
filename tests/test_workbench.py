@@ -1597,6 +1597,383 @@ class PharmacyWorkbenchTests(unittest.TestCase):
             self.assertEqual(len(client.get("/api/samples").json()["items"]), 1)
             self.assertEqual(client.get(baseline["items"][0]["download_url"]).status_code,404)
 
+    def test_43_session_persistence_resume_and_thread_lifecycle(self):
+        import json
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        self.addCleanup(seed_data.seed_all, force_reset=True)
+        cfg = dict(
+            ops_service.get_effective_llm_settings(),
+            key_configured=True,
+            api_key="local-fixture",
+            base_url="http://127.0.0.1",
+        )
+        calls: list[dict] = []
+
+        def make_fake_harness(**kwargs):
+            class _FakeSession:
+                def __init__(self, sid: str, mode: str):
+                    self.sid = sid
+                    self.mode = mode
+
+                def run(self, inp, on_notification=None):
+                    calls.append({"mode": self.mode, "sid": self.sid, "input": inp, "kwargs": kwargs})
+                    return SimpleNamespace(finish_reason="completed", final_response=f"{self.mode} 回复：{self.sid}")
+
+            class _FakeHarness:
+                def __enter__(self):
+                    return self
+
+                def __exit__(self, *a):
+                    return None
+
+                def start_session(self, sid=None):
+                    return _FakeSession(sid or "auto", "start")
+
+                def resume_session(self, sid):
+                    return _FakeSession(sid, "resume")
+
+            return _FakeHarness()
+
+        fake_traces = [{"tool": "query_supply_shortage", "label": "查询缺药登记台账", "summary": "共 10 笔", "args": {}}]
+        with patch.object(dsh_agent, "get_effective_llm_settings", return_value=cfg), \
+             patch.object(dsh_agent, "DeepSeekHarness", side_effect=make_fake_harness), \
+             patch.object(dsh_agent, "_read_trace", return_value=fake_traces):
+            with TestClient(main.app) as client:
+                sess = client.post("/api/session", json={"scope": "hubei"}).json()
+                hdr = {"x-dsh-session": sess["ticket"]}
+
+                # 第 1 轮：新建持久化会话（调用 start_session）
+                with client.stream(
+                    "POST",
+                    "/api/agent/chat/stream",
+                    headers=hdr,
+                    json={
+                        "thread_id": "th-persist-001",
+                        "portal": "commission",
+                        "scope": "hubei",
+                        "month": "2026-11",
+                        "skill_hint": "adhoc-topic-report",
+                        "question": "先查本月儿科缺药情况",
+                    },
+                ) as r1:
+                    self.assertEqual(r1.status_code, 200)
+                    body1 = "".join(r1.iter_text())
+                self.assertIn("event: done\n", body1)
+                self.assertEqual(calls[0]["mode"], "start")
+                self.assertEqual(calls[0]["sid"], "dsh-th-persist-001")
+
+                # 查询持久化列表：包含该会话且标记 sdk_session_ready=True
+                listed = client.get("/api/agent/threads?scope=hubei&month=2026-11&portal=commission", headers=hdr).json()
+                self.assertEqual(len(listed["items"]), 1)
+                self.assertTrue(listed["items"][0]["sdk_session_ready"])
+                self.assertEqual(len(listed["items"][0]["turns"]), 1)
+
+                # 第 2 轮：同一 thread_id 追问 -> 走 SDK resume_session，不再拼接「上轮回答」
+                with client.stream(
+                    "POST",
+                    "/api/agent/chat/stream",
+                    headers=hdr,
+                    json={
+                        "thread_id": "th-persist-001",
+                        "portal": "commission",
+                        "scope": "hubei",
+                        "month": "2026-11",
+                        "skill_hint": "adhoc-topic-report",
+                        "question": "那鹤峰中心医院最急的是哪个品规？",
+                    },
+                ) as r2:
+                    self.assertEqual(r2.status_code, 200)
+                    body2 = "".join(r2.iter_text())
+                self.assertIn("event: done\n", body2)
+                self.assertEqual(calls[1]["mode"], "resume")
+                self.assertEqual(calls[1]["sid"], "dsh-th-persist-001")
+                self.assertNotIn("上轮回答：", str(calls[1]["input"]))
+                self.assertEqual(calls[0]["kwargs"]["dsh_home"], calls[1]["kwargs"]["dsh_home"])
+
+                # 删除会话同时清理持久化目录
+                sess_dir = report_service.thread_session_dir("th-persist-001")
+                self.assertTrue(sess_dir.is_dir())
+                del_resp = client.delete("/api/agent/threads/th-persist-001?scope=hubei", headers=hdr)
+                self.assertEqual(del_resp.status_code, 200)
+                self.assertTrue(del_resp.json()["ok"])
+                self.assertFalse(sess_dir.exists())
+                self.assertEqual(
+                    client.get("/api/agent/threads?scope=hubei&month=2026-11&portal=commission", headers=hdr).json()["items"],
+                    [],
+                )
+
+    def test_44_multimodal_image_and_document_attachments_with_scope_isolation(self):
+        import io
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from docx import Document
+        from PIL import Image
+
+        self.addCleanup(seed_data.seed_all, force_reset=True)
+        cfg = dict(
+            ops_service.get_effective_llm_settings(),
+            key_configured=True,
+            api_key="local-fixture",
+            base_url="http://127.0.0.1",
+        )
+
+        # 生成真实 PNG 与 DOCX 测试样例
+        img_buf = io.BytesIO()
+        Image.new("RGB", (64, 64), color=(77, 107, 254)).save(img_buf, format="PNG")
+        png_bytes = img_buf.getvalue()
+
+        doc = Document()
+        doc.add_paragraph("鹤峰中心医院 11 月儿科退热药库存盘点说明：布洛芬混悬液急需补货 80 瓶。")
+        docx_buf = io.BytesIO()
+        doc.save(docx_buf)
+        docx_bytes = docx_buf.getvalue()
+
+        captured: list[object] = []
+
+        def make_fake_harness(**kwargs):
+            class _Sess:
+                def run(self, inp, on_notification=None):
+                    captured.append(inp)
+                    return SimpleNamespace(finish_reason="completed", final_response="已读取图片与附件内容。")
+
+            class _H:
+                def __enter__(self):
+                    return self
+
+                def __exit__(self, *a):
+                    return None
+
+                def start_session(self, sid=None):
+                    return _Sess()
+
+            return _H()
+
+        with TestClient(main.app) as client:
+            prov_hdr = {"x-dsh-session": client.post("/api/session", json={"scope": "hubei"}).json()["ticket"]}
+            hosp_hdr = {"x-dsh-session": client.post("/api/session", json={"scope": "hf_lead"}).json()["ticket"]}
+
+            # 拒绝非法格式与损坏图片
+            self.assertEqual(
+                client.post(
+                    "/api/agent/attachments",
+                    headers=prov_hdr,
+                    files={"file": ("evil.exe", b"MZ123", "application/octet-stream")},
+                    data={"scope": "hubei"},
+                ).status_code,
+                422,
+            )
+            self.assertEqual(
+                client.post(
+                    "/api/agent/attachments",
+                    headers=prov_hdr,
+                    files={"file": ("broken.png", b"not-a-png", "image/png")},
+                    data={"scope": "hubei"},
+                ).status_code,
+                422,
+            )
+
+            # 正常上传图片 + Word 附件
+            up_img = client.post(
+                "/api/agent/attachments",
+                headers=prov_hdr,
+                files={"file": ("drugbox.png", png_bytes, "image/png")},
+                data={"scope": "hubei"},
+            )
+            self.assertEqual(up_img.status_code, 201)
+            img_item = up_img.json()["item"]
+            self.assertEqual(img_item["kind"], "image")
+
+            up_doc = client.post(
+                "/api/agent/attachments",
+                headers=prov_hdr,
+                files={"file": ("stock.docx", docx_bytes, "application/vnd.openxmlformats-officedocument.wordprocessingml.document")},
+                data={"scope": "hubei"},
+            )
+            self.assertEqual(up_doc.status_code, 201)
+            doc_item = up_doc.json()["item"]
+            self.assertEqual(doc_item["kind"], "document")
+            self.assertGreater(doc_item["extracted_chars"], 10)
+
+            # 跨院读取或引用其他范围附件须被拒绝
+            self.assertEqual(client.get(f"/api/agent/attachments/{img_item['id']}?scope=hubei", headers=hosp_hdr).status_code, 403)
+            self.assertEqual(client.get(f"/api/agent/attachments/{img_item['id']}?scope=hf_lead", headers=hosp_hdr).status_code, 404)
+            self.assertEqual(
+                client.post(
+                    "/api/agent/chat/stream",
+                    headers=hosp_hdr,
+                    json={"scope": "hf_lead", "month": "2026-11", "attachment_ids": [img_item["id"]], "question": "看图"},
+                ).status_code,
+                422,
+            )
+
+            # 携带图片与附件提问：即使无文本也允许发送，且向 SDK 传递多模态 blocks + 文档正文
+            with patch.object(dsh_agent, "get_effective_llm_settings", return_value=cfg), \
+                 patch.object(dsh_agent, "DeepSeekHarness", side_effect=make_fake_harness), \
+                 patch.object(dsh_agent, "_read_trace", return_value=[]):
+                with client.stream(
+                    "POST",
+                    "/api/agent/chat/stream",
+                    headers=prov_hdr,
+                    json={
+                        "scope": "hubei",
+                        "month": "2026-11",
+                        "skill_hint": "adhoc-topic-report",
+                        "attachment_ids": [img_item["id"], doc_item["id"]],
+                        "question": "",
+                    },
+                ) as resp:
+                    self.assertEqual(resp.status_code, 200)
+                    body = "".join(resp.iter_text())
+            self.assertIn("event: done\n", body)
+            self.assertEqual(len(captured), 1)
+            blocks = captured[0]
+            self.assertIsInstance(blocks, list)
+            self.assertEqual(blocks[0]["type"], "text")
+            self.assertIn("布洛芬混悬液急需补货 80 瓶", blocks[0]["text"])
+            self.assertEqual(blocks[1]["type"], "image")
+            self.assertEqual(blocks[1]["mimeType"], "image/png")
+
+    def test_45_reasoning_effort_runtime_config_and_override(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        self.addCleanup(seed_data.seed_all, force_reset=True)
+        with TestClient(main.app) as client:
+            hdr = {"x-dsh-session": client.post("/api/session", json={"scope": "hubei"}).json()["ticket"]}
+
+            # 拒绝 DeepSeek 官方模型不支持的 medium 档位
+            bad = client.patch(
+                "/api/admin/runtime",
+                headers=hdr,
+                json={
+                    "base_url": "https://api.deepseek.com/anthropic",
+                    "model": "deepseek-flash",
+                    "reasoning_effort": "medium",
+                    "request_timeout_seconds": 90,
+                    "number_whitelist_enabled": True,
+                },
+            )
+            self.assertEqual(bad.status_code, 422)
+
+            # 合法档位 high 落库并在 bootstrap 暴露
+            ok = client.patch(
+                "/api/admin/runtime",
+                headers=hdr,
+                json={
+                    "base_url": "https://api.deepseek.com/anthropic",
+                    "model": "deepseek-flash",
+                    "reasoning_effort": "high",
+                    "request_timeout_seconds": 90,
+                    "number_whitelist_enabled": True,
+                },
+            )
+            self.assertEqual(ok.status_code, 200)
+            self.assertEqual(ok.json()["reasoning_effort"], "high")
+            boot = client.get("/api/bootstrap", headers=hdr).json()
+            self.assertEqual(boot["llm"]["reasoning_effort"], "high")
+
+            # 单次提问覆盖 reasoning_effort="max" 并推送 thinking 事件
+            seen_efforts: list[str | None] = []
+            cfg = dict(ops_service.get_effective_llm_settings(), key_configured=True, api_key="local-fixture")
+
+            def make_fake_harness(**kwargs):
+                seen_efforts.append(kwargs.get("reasoning_effort"))
+
+                class _Sess:
+                    def run(self, inp, on_notification=None):
+                        if on_notification:
+                            on_notification(
+                                SimpleNamespace(
+                                    method="session.event",
+                                    payload={
+                                        "event": {
+                                            "type": "assistant/message",
+                                            "data": {"message": {"content": [{"type": "thinking", "thinking": "先核查库存天数"}]}},
+                                        }
+                                    },
+                                )
+                            )
+                        return SimpleNamespace(finish_reason="completed", final_response="已完成深度研判。")
+
+                class _H:
+                    def __enter__(self):
+                        return self
+
+                    def __exit__(self, *a):
+                        return None
+
+                    def start_session(self, sid=None):
+                        return _Sess()
+
+                return _H()
+
+            fake_traces = [{"tool": "query_inventory_forecast", "label": "测算库存", "summary": "高危3条", "args": {}}]
+            with patch.object(dsh_agent, "get_effective_llm_settings", return_value=cfg), \
+                 patch.object(dsh_agent, "DeepSeekHarness", side_effect=make_fake_harness), \
+                 patch.object(dsh_agent, "_read_trace", return_value=fake_traces):
+                with client.stream(
+                    "POST",
+                    "/api/agent/chat/stream",
+                    headers=hdr,
+                    json={
+                        "scope": "hubei",
+                        "month": "2026-11",
+                        "skill_hint": "adhoc-topic-report",
+                        "reasoning_effort": "max",
+                        "question": "深度研判儿科库存风险",
+                    },
+                ) as resp:
+                    self.assertEqual(resp.status_code, 200)
+                    body = "".join(resp.iter_text())
+            self.assertEqual(seen_efforts, ["max"])
+            self.assertIn("event: thinking\n", body)
+            self.assertIn("先核查库存天数", body)
+
+    def test_46_local_office_engine_pdf_and_preview_endpoints(self):
+        from unittest.mock import patch
+        from backend import office_service
+
+        self.addCleanup(seed_data.seed_all, force_reset=True)
+        with TestClient(main.app) as client:
+            hdr = {"x-dsh-session": client.post("/api/session", json={"scope": "hubei"}).json()["ticket"]}
+            exp = client.post(
+                "/api/reports/topic-brief",
+                headers=hdr,
+                json={
+                    "scope": "hubei",
+                    "month": "2026-11",
+                    "title": "本地Office引擎验证报告",
+                    "question": "检验本地 Word 转 PDF 与页面预览",
+                    "answer": "### 一、核验结论\n测试本地 Office 引擎渲染。",
+                },
+            )
+            self.assertEqual(exp.status_code, 201)
+            job_id = exp.json()["id"]
+
+            # 1. 未初始化时返回清晰 503 提示
+            with patch.object(office_service, "get_office_status", return_value={"ready": False, "message": "未初始化"}):
+                self.assertEqual(client.get(f"/api/reports/{job_id}/pdf?scope=hubei", headers=hdr).status_code, 503)
+                self.assertEqual(client.get(f"/api/reports/{job_id}/preview?scope=hubei", headers=hdr).status_code, 503)
+
+            # 2. 若本机已完成 Office 离线引擎初始化，执行真实 convert -> PDF 与 render_images -> PNG 端到端核验
+            st = office_service.get_office_status()
+            if st["ready"]:
+                pdf_resp = client.get(f"/api/reports/{job_id}/pdf?scope=hubei", headers=hdr)
+                self.assertEqual(pdf_resp.status_code, 200)
+                self.assertTrue(pdf_resp.content.startswith(b"%PDF-"))
+
+                prev_resp = client.get(f"/api/reports/{job_id}/preview?scope=hubei", headers=hdr)
+                self.assertEqual(prev_resp.status_code, 200)
+                prev_data = prev_resp.json()
+                self.assertGreaterEqual(prev_data["page_count"], 1)
+                self.assertGreaterEqual(len(prev_data["pages"]), 1)
+
+                img_resp = client.get(prev_data["pages"][0]["url"], headers=hdr)
+                self.assertEqual(img_resp.status_code, 200)
+                self.assertTrue(img_resp.content.startswith(b"\x89PNG"))
+
 
 if __name__ == "__main__":
     unittest.main()

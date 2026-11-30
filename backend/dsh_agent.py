@@ -11,17 +11,39 @@ import re
 import shutil
 import sys
 import threading
+from contextlib import nullcontext
 from decimal import Decimal
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any, Callable
+from uuid import uuid4
 
 from deepseek_harness import DeepSeekHarness
 from pydantic import BaseModel, ConfigDict, Field
 
 from .analytics import build_monthly_facts, list_drugs
-from .config import DATA_DIR, DEFAULT_MONTH, ROOT, SKILLS_DIR
+from .config import DATA_DIR, DEFAULT_MONTH, ROOT, SKILLS_DIR, VALID_REASONING_EFFORTS
 from .ops_service import MCP_TOOL_CATALOG, get_effective_llm_settings, get_skill, list_skills
+
+_SESSION_LOCKS_GUARD = threading.Lock()
+_SESSION_LOCKS: dict[str, threading.Lock] = {}
+MAX_LLM_IMAGES_PER_TURN = 6
+
+
+def _get_session_lock(session_id: str) -> threading.Lock:
+    with _SESSION_LOCKS_GUARD:
+        lock = _SESSION_LOCKS.get(session_id)
+        if lock is None:
+            lock = threading.Lock()
+            _SESSION_LOCKS[session_id] = lock
+        return lock
+
+
+def _normalize_reasoning_effort(value: str | None) -> str:
+    clean = (value or "").strip().lower()
+    if clean not in VALID_REASONING_EFFORTS:
+        raise ValueError("思考深度仅支持：默认（留空）、off、low、high、max。")
+    return clean
 
 DISABLED_BUILTIN_PLUGINS = (
     "tool-plugin-manager tool-working-directory tool-bash tool-pwsh tool-jobs tool-fs "
@@ -59,7 +81,13 @@ def resolve_chat_skills(
     return [enabled_ids[0]] if enabled_ids else ["adhoc-topic-report"]
 
 
-def build_chat_prompt(active_skills: list[str], month: str, question: str) -> str:
+def build_chat_prompt(
+    active_skills: list[str],
+    month: str,
+    question: str,
+    *,
+    attachments: list[dict[str, Any]] | None = None,
+) -> str:
     """将单技能或多技能组合为安全的沙箱指令；混用月报技能时要求输出 Markdown 而非纯 JSON。"""
     chat_skills = [s for s in active_skills if s != "monthly-redhead-report"]
     include_monthly = "monthly-redhead-report" in active_skills
@@ -79,12 +107,61 @@ def build_chat_prompt(active_skills: list[str], month: str, question: str) -> st
     if len(active_skills) > 1:
         extra_notes.append("请综合运用上述所有指定技能的核查维度，完整调用对应的只读药学 MCP 工具后再作答。")
 
+    att_sections: list[str] = []
+    if attachments:
+        extra_notes.append(
+            "用户随本轮消息上传了图片或文档附件（见下方解析内容或随附图像块）。"
+            "请结合附件内容作答；若问题涉及院内/省内实时库存、缺药台账、处方数据或药品说明书核查，仍须先调用对应只读药学 MCP 工具核实。"
+        )
+        for idx, att in enumerate(attachments, start=1):
+            fname = att.get("filename", f"附件{idx}")
+            kind = att.get("kind", "document")
+            note = att.get("office_note") or ""
+            text = (att.get("extracted_text") or "").strip()
+            img_cnt = len(att.get("image_blocks") or [])
+            header = f"[附件 {idx}：{fname}｜类型：{'图片' if kind == 'image' else '文档'}"
+            if note:
+                header += f"｜{note}"
+            if img_cnt:
+                header += f"｜随附 {img_cnt} 张图像输入"
+            header += "]"
+            if text:
+                att_sections.append(f"{header}\n{text}")
+            else:
+                att_sections.append(header)
+
     extra_text = "".join(extra_notes)
-    return (
+    base = (
         f"{prefix}当前统计默认月份为 {month}（样本覆盖 2026-09 至 2026-11 截至 2026-11-28）。"
         f"{extra_text}"
         f"请先调用合适的只读药学 MCP 工具获取真实数据，再回答用户问题：\n{question}"
     )
+    if att_sections:
+        base += "\n\n【用户上传参考材料】\n" + "\n\n".join(att_sections)
+    return base
+
+
+def build_chat_content_blocks(
+    full_prompt: str,
+    attachments: list[dict[str, Any]] | None = None,
+) -> str | list[dict[str, Any]]:
+    """当存在图片或由本地 Office 引擎渲染的页面图像时，构建 SDK 原生多模态内容块数组。"""
+    image_blocks: list[dict[str, Any]] = []
+    for att in attachments or []:
+        for block in att.get("image_blocks") or []:
+            if len(image_blocks) >= MAX_LLM_IMAGES_PER_TURN:
+                break
+            if block.get("type") == "image" and block.get("data") and block.get("mimeType"):
+                image_blocks.append(
+                    {
+                        "type": "image",
+                        "data": str(block["data"]),
+                        "mimeType": str(block["mimeType"]),
+                    }
+                )
+    if not image_blocks:
+        return full_prompt
+    return [{"type": "text", "text": full_prompt}, *image_blocks]
 
 
 class MonthlyDraft(BaseModel):
@@ -141,11 +218,19 @@ def build_sandbox_patch(
 
 
 def _prepare_workspace(job_dir: Path, skill_names: tuple[str, ...]) -> Path:
-    """将运营后台已启用技能（优先数据库实时正文，兜底 .dsh/skills/）写入沙箱临时目录。"""
+    """将运营后台已启用技能（优先数据库实时正文，兜底 .dsh/skills/）同步写入沙箱工作目录。"""
     workspace = job_dir / "workspace"
+    skills_root = workspace / ".dsh" / "skills"
+    skills_root.mkdir(parents=True, exist_ok=True)
+    # 持久化工作区续聊时，先清除已停用或已删除的旧技能目录
+    allowed_set = set(skill_names)
+    for existing in skills_root.iterdir():
+        if existing.is_dir() and existing.name not in allowed_set:
+            shutil.rmtree(existing, ignore_errors=True)
+
     db_skills = {s["skill_id"]: s for s in list_skills(only_enabled=True)}
     for name in skill_names:
-        dst = workspace / ".dsh" / "skills" / name / "SKILL.md"
+        dst = skills_root / name / "SKILL.md"
         if name in db_skills and db_skills[name].get("instruction_md"):
             dst.parent.mkdir(parents=True, exist_ok=True)
             dst.write_text(db_skills[name]["instruction_md"], encoding="utf-8")
@@ -280,19 +365,23 @@ def run_monthly_report_skill(
         )
         if focus:
             prompt += "\n用户指定的分析重点：" + json.dumps(focus, ensure_ascii=False) + "。请围绕该方向解读快照。缺少依据时说明，核验规则保持有效。"
-        with DeepSeekHarness(
-            profile="sdk",
-            provider="deepseek-official",
-            model=str(cfg["model"]),
-            api_key=str(cfg["api_key"]),
-            base_url=str(cfg["base_url"]),
-            max_tokens=8192,
-            dsh_home=str(job_dir / "home"),
-            cwd=str(workspace),
-            env={"AGENTS_HOME": str(job_dir / "agents")},
-            patches=(str(patch_file),),
-            request_timeout_seconds=int(cfg["request_timeout_seconds"]),
-        ) as harness:
+        eff_effort = _normalize_reasoning_effort(str(cfg.get("reasoning_effort") or ""))
+        harness_kwargs: dict[str, Any] = {
+            "profile": "sdk",
+            "provider": "deepseek-official",
+            "model": str(cfg["model"]),
+            "api_key": str(cfg["api_key"]),
+            "base_url": str(cfg["base_url"]),
+            "max_tokens": 8192,
+            "dsh_home": str(job_dir / "home"),
+            "cwd": str(workspace),
+            "env": {"AGENTS_HOME": str(job_dir / "agents")},
+            "patches": (str(patch_file),),
+            "request_timeout_seconds": int(cfg["request_timeout_seconds"]),
+        }
+        if eff_effort:
+            harness_kwargs["reasoning_effort"] = eff_effort
+        with DeepSeekHarness(**harness_kwargs) as harness:
             result = harness.run(prompt)
 
         if result.finish_reason != "completed":
@@ -330,6 +419,7 @@ def _extract_stream_event(
     tool_label_map: dict[str, str],
     seen_trace_count: int,
     emitted_text_started: bool,
+    allow_without_trace: bool = False,
 ) -> dict[str, Any] | None:
     """将 DSH session.event 映射为前端 SSE 事件；跳过含 tool_use 的中间过渡语句防闪跳。"""
     ev_type = event.get("type")
@@ -343,7 +433,7 @@ def _extract_stream_event(
                 "label": tool_label_map.get(short_name, short_name),
             }
         return None
-    if ev_type != "assistant/message" or not seen_trace_count:
+    if ev_type != "assistant/message" or (not seen_trace_count and not allow_without_trace):
         return None
     message = event.get("data", {}).get("message", {})
     blocks = message.get("content", [])
@@ -364,6 +454,23 @@ def _extract_stream_event(
     return {"type": "token", "text": chunk} if chunk else None
 
 
+def _extract_thinking_chunks(event: dict[str, Any]) -> list[str]:
+    """提取 assistant/message 中的思考过程块（开启 reasoning_effort 时由模型返回）。"""
+    if event.get("type") != "assistant/message":
+        return []
+    message = event.get("data", {}).get("message", {})
+    blocks = message.get("content", [])
+    if not isinstance(blocks, list):
+        return []
+    out: list[str] = []
+    for b in blocks:
+        if isinstance(b, dict) and b.get("type") == "thinking":
+            t = str(b.get("thinking") or b.get("text") or "").strip()
+            if t:
+                out.append(t)
+    return out
+
+
 def run_workbuddy_chat(
     scope: str,
     question: str,
@@ -372,11 +479,21 @@ def run_workbuddy_chat(
     skill_hints: list[str] | tuple[str, ...] | None = None,
     month: str = DEFAULT_MONTH,
     on_event: Callable[[dict[str, Any]], None] | None = None,
+    session_id: str | None = None,
+    resume_session: bool = False,
+    session_dir: Path | None = None,
+    reasoning_effort: str | None = None,
+    attachments: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """运行「药事智能体 DSH」对话问数与专题分析，支持单技能或多技能组合及实时推送工具调用轨迹。"""
+    """运行「药事智能体 DSH」对话问数与专题分析，支持持久化会话恢复、多模态图片/附件、思考深度及实时推送轨迹。"""
     cfg = get_effective_llm_settings()
     if not cfg["key_configured"]:
         raise RuntimeError("未检测到模型密钥，请在运营后台「模型与密钥配置」填写或在本机 .env 中配置 DEEPSEEK_API_KEY 后重试。")
+
+    if reasoning_effort is not None:
+        effective_effort = _normalize_reasoning_effort(reasoning_effort)
+    else:
+        effective_effort = _normalize_reasoning_effort(str(cfg.get("reasoning_effort") or ""))
 
     requested_ids = list(skill_hints) if skill_hints else ([skill_hint] if skill_hint else [])
     for sid in requested_ids:
@@ -397,129 +514,174 @@ def run_workbuddy_chat(
     workspace_skills = tuple(enabled_map.keys()) if enabled_map else SKILL_LIST
 
     facts = build_monthly_facts(scope, month)
+    att_list = list(attachments or [])
 
     def emit(ev: dict[str, Any]) -> None:
         if on_event:
             on_event(ev)
 
     DATA_DIR.mkdir(parents=True, exist_ok=True, mode=0o700)
-    with TemporaryDirectory(prefix="dsh-chat-", dir=DATA_DIR) as temp:
-        job_dir = Path(temp)
-        workspace = _prepare_workspace(job_dir, workspace_skills)
-        trace_file = job_dir / "trace.jsonl"
-        patch_file = job_dir / "sandbox.patch.json"
-        facts_file = job_dir / "locked_facts.json"
-        facts_file.write_text(json.dumps(facts, ensure_ascii=False), encoding="utf-8")
-        patch_file.write_text(
-            json.dumps(build_sandbox_patch(scope, trace_file, facts_file, allowed_tools or None), ensure_ascii=False),
-            encoding="utf-8",
-        )
+    use_persistent = bool(session_id and session_dir is not None)
+    lock_ctx = _get_session_lock(session_id) if (use_persistent and session_id) else nullcontext()
 
-        seen_trace_count = 0
-        trace_lock = threading.Lock()
-        stop_watch = threading.Event()
+    with lock_ctx:
+        if use_persistent and session_dir is not None:
+            session_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+            dir_ctx = nullcontext(str(session_dir))
+        else:
+            dir_ctx = TemporaryDirectory(prefix="dsh-chat-", dir=DATA_DIR)
 
-        def flush_new_traces() -> None:
-            nonlocal seen_trace_count
-            with trace_lock:
-                traces = _read_trace(trace_file)
-                while seen_trace_count < len(traces):
-                    t = traces[seen_trace_count]
-                    emit(
-                        {
-                            "type": "tool_result",
-                            "tool": t["tool"],
-                            "label": t["label"],
-                            "summary": t["summary"],
-                            "args": t["args"],
-                        }
-                    )
-                    seen_trace_count += 1
+        with dir_ctx as work_root:
+            job_dir = Path(work_root)
+            workspace = _prepare_workspace(job_dir, workspace_skills)
+            traces_dir = job_dir / "traces"
+            traces_dir.mkdir(parents=True, exist_ok=True)
+            trace_file = traces_dir / f"trace-{uuid4().hex[:12]}.jsonl"
+            patch_file = job_dir / "sandbox.patch.json"
+            facts_file = job_dir / "locked_facts.json"
+            facts_file.write_text(json.dumps(facts, ensure_ascii=False), encoding="utf-8")
+            patch_file.write_text(
+                json.dumps(build_sandbox_patch(scope, trace_file, facts_file, allowed_tools or None), ensure_ascii=False),
+                encoding="utf-8",
+            )
 
-        def watch_trace() -> None:
-            while not stop_watch.wait(0.35):
+            seen_trace_count = 0
+            trace_lock = threading.Lock()
+            stop_watch = threading.Event()
+            thinking_parts: list[str] = []
+
+            def flush_new_traces() -> None:
+                nonlocal seen_trace_count
+                with trace_lock:
+                    traces = _read_trace(trace_file)
+                    while seen_trace_count < len(traces):
+                        t = traces[seen_trace_count]
+                        emit(
+                            {
+                                "type": "tool_result",
+                                "tool": t["tool"],
+                                "label": t["label"],
+                                "summary": t["summary"],
+                                "args": t["args"],
+                            }
+                        )
+                        seen_trace_count += 1
+
+            def watch_trace() -> None:
+                while not stop_watch.wait(0.35):
+                    flush_new_traces()
+
+            tool_label_map = {t["id"]: t["label"] for t in MCP_TOOL_CATALOG}
+            emitted_text_started = False
+
+            def handle_notification(note) -> None:
+                nonlocal emitted_text_started
+                flush_new_traces()
+                if note.method != "session.event":
+                    return
+                event = note.payload.get("event", {})
+                for chunk in _extract_thinking_chunks(event):
+                    if chunk not in thinking_parts:
+                        thinking_parts.append(chunk)
+                        emit({"type": "thinking", "text": chunk})
+                mapped = _extract_stream_event(
+                    event,
+                    tool_label_map=tool_label_map,
+                    seen_trace_count=seen_trace_count,
+                    emitted_text_started=emitted_text_started,
+                    allow_without_trace=bool(att_list),
+                )
+                if mapped:
+                    if mapped["type"] == "token":
+                        emitted_text_started = True
+                    emit(mapped)
+
+            full_prompt = build_chat_prompt(active_skills, month, question, attachments=att_list or None)
+            payload_input = build_chat_content_blocks(full_prompt, att_list or None)
+
+            emit({"type": "status", "message": "药事智能体正在解析问题并规划只读药学工具..."})
+            watcher = threading.Thread(target=watch_trace, daemon=True)
+            watcher.start()
+            resumed_ok = False
+            try:
+                harness_kwargs: dict[str, Any] = {
+                    "profile": "sdk",
+                    "provider": "deepseek-official",
+                    "model": str(cfg["model"]),
+                    "api_key": str(cfg["api_key"]),
+                    "base_url": str(cfg["base_url"]),
+                    "max_tokens": 8192,
+                    "dsh_home": str(job_dir / "home"),
+                    "cwd": str(workspace),
+                    "env": {"AGENTS_HOME": str(job_dir / "agents")},
+                    "patches": (str(patch_file),),
+                    "request_timeout_seconds": int(cfg["request_timeout_seconds"]),
+                }
+                if effective_effort:
+                    harness_kwargs["reasoning_effort"] = effective_effort
+
+                with DeepSeekHarness(**harness_kwargs) as harness:
+                    if use_persistent and session_id:
+                        if resume_session:
+                            try:
+                                session = harness.resume_session(session_id)
+                                resumed_ok = True
+                                emit({"type": "status", "message": "已恢复持久化会话上下文，正在分析..."})
+                            except Exception:
+                                session = harness.start_session(session_id)
+                                resumed_ok = False
+                        else:
+                            session = harness.start_session(session_id)
+                        result = session.run(payload_input, on_notification=handle_notification)
+                    else:
+                        result = harness.run(payload_input, on_notification=handle_notification)
+            finally:
+                stop_watch.set()
+                watcher.join(timeout=1.0)
                 flush_new_traces()
 
-        tool_label_map = {t["id"]: t["label"] for t in MCP_TOOL_CATALOG}
-        emitted_text_started = False
+            if result.finish_reason != "completed":
+                raise RuntimeError(f"药事智能体未完成回答：{result.final_response or result.finish_reason}")
 
-        def handle_notification(note) -> None:
-            nonlocal emitted_text_started
-            flush_new_traces()
-            if note.method != "session.event":
-                return
-            event = note.payload.get("event", {})
-            mapped = _extract_stream_event(
-                event,
-                tool_label_map=tool_label_map,
-                seen_trace_count=seen_trace_count,
-                emitted_text_started=emitted_text_started,
-            )
-            if mapped:
-                if mapped["type"] == "token":
-                    emitted_text_started = True
-                emit(mapped)
+            answer = (result.final_response or "").strip()
+            traces = _read_trace(trace_file)
+            actual_tools = {t["tool"] for t in traces}
+            missing_tools = []
+            for sid in active_skills:
+                req_tool = (enabled_map.get(sid) or {}).get("required_tool") or ""
+                if req_tool and req_tool not in actual_tools:
+                    missing_tools.append(req_tool)
+            # 无附件纯问数场景强制至少调用 1 个只读 MCP 工具；随附图片或文档时允许基于附件内容直接作答，但仍遵守技能必选工具约束
+            if (not att_list and not actual_tools) or missing_tools:
+                raise ValueError("缺少该项分析所需的数据查询回执，请重新核查。")
+            cited_ids = {
+                t["args"].get("std_drug_id") for t in traces if t["tool"] == "lookup_drug_monograph"
+            }
+            citations = [d for d in extract_referenced_drugs(answer) if d["std_drug_id"] in cited_ids]
 
-        full_prompt = build_chat_prompt(active_skills, month, question)
-
-        emit({"type": "status", "message": "药事智能体正在解析问题并规划只读药学工具..."})
-        watcher = threading.Thread(target=watch_trace, daemon=True)
-        watcher.start()
-        try:
-            with DeepSeekHarness(
-                profile="sdk",
-                provider="deepseek-official",
-                model=str(cfg["model"]),
-                api_key=str(cfg["api_key"]),
-                base_url=str(cfg["base_url"]),
-                max_tokens=8192,
-                dsh_home=str(job_dir / "home"),
-                cwd=str(workspace),
-                env={"AGENTS_HOME": str(job_dir / "agents")},
-                patches=(str(patch_file),),
-                request_timeout_seconds=int(cfg["request_timeout_seconds"]),
-            ) as harness:
-                result = harness.run(full_prompt, on_notification=handle_notification)
-        finally:
-            stop_watch.set()
-            watcher.join(timeout=1.0)
-            flush_new_traces()
-        if result.finish_reason != "completed":
-            raise RuntimeError(f"药事智能体未完成回答：{result.final_response or result.finish_reason}")
-
-        answer = (result.final_response or "").strip()
-        traces = _read_trace(trace_file)
-        actual_tools = {t["tool"] for t in traces}
-        missing_tools = []
-        for sid in active_skills:
-            req_tool = (enabled_map.get(sid) or {}).get("required_tool") or ""
-            if req_tool and req_tool not in actual_tools:
-                missing_tools.append(req_tool)
-        if not actual_tools or missing_tools:
-            raise ValueError("缺少该项分析所需的数据查询回执，请重新核查。")
-        cited_ids = {
-            t["args"].get("std_drug_id") for t in traces if t["tool"] == "lookup_drug_monograph"
-        }
-        citations = [d for d in extract_referenced_drugs(answer) if d["std_drug_id"] in cited_ids]
-
-        return {
-            "question": question,
-            "skill": active_skills[0],
-            "skills": active_skills,
-            "answer": answer,
-            "tools_used": [t["tool"] for t in traces],
-            "trace_steps": [
-                {"tool": t["tool"], "label": t["label"], "summary": t["summary"], "args": t["args"]}
-                for t in traces
-            ],
-            "monograph_citations": citations,
-            "model": str(cfg["model"]),
-            "scope": scope,
-            "scope_name": facts["scope_name"],
-            "month": month,
-            "can_export_brief": True,
-            "_facts": facts,
-        }
+            return {
+                "question": question,
+                "skill": active_skills[0],
+                "skills": active_skills,
+                "answer": answer,
+                "thinking_text": "\n\n".join(thinking_parts).strip(),
+                "tools_used": [t["tool"] for t in traces],
+                "trace_steps": [
+                    {"tool": t["tool"], "label": t["label"], "summary": t["summary"], "args": t["args"]}
+                    for t in traces
+                ],
+                "monograph_citations": citations,
+                "attachments": [a["public"] for a in att_list if "public" in a],
+                "model": str(cfg["model"]),
+                "reasoning_effort": effective_effort,
+                "sdk_session_id": session_id or "",
+                "sdk_session_resumed": resumed_ok,
+                "scope": scope,
+                "scope_name": facts["scope_name"],
+                "month": month,
+                "can_export_brief": True,
+                "_facts": facts,
+            }
 
 
 def friendly_agent_error(exc: Exception) -> str:
@@ -531,6 +693,10 @@ def friendly_agent_error(exc: Exception) -> str:
         return "DeepSeek 账户余额不足，任务未完成。"
     if "429" in msg or "rate_limit" in low:
         return "模型接口当前限流，请稍等几秒后重试。"
-    if isinstance(exc, ValueError) and ("快照" in msg or "未核验数字" in msg or "未调用" in msg or "停用" in msg):
+    if "reasoning effort" in low or "reasoning_effort" in low:
+        return "当前模型不支持所选思考深度，请切换为「模型默认」或其他档位后重试。"
+    if any(k in low for k in ("image_url", "vision", "multimodal", "does not support image", "unsupported image")):
+        return "当前配置的模型不支持直接读取图片，请在运营后台切换支持视觉输入的模型，或改用文本/Word/Excel 附件。"
+    if isinstance(exc, ValueError) and ("快照" in msg or "未核验数字" in msg or "未调用" in msg or "停用" in msg or "思考深度" in msg or "附件" in msg):
         return msg
     return f"药事智能体执行未完成：{msg[:160]}"

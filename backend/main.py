@@ -6,6 +6,7 @@ import asyncio
 import fcntl
 import hashlib
 import hmac
+import inspect
 import json
 import queue
 import re
@@ -13,18 +14,19 @@ import secrets
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import urlsplit
 from uuid import UUID
 
-from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, Response, UploadFile
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, SecretStr
 from sse_starlette.sse import EventSourceResponse
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from . import analytics, ops_service, report_service
+from . import analytics, office_service, ops_service, report_service
 from .config import (
     DATA_DIR,
     DEFAULT_MONTH,
@@ -34,6 +36,7 @@ from .config import (
     REDHEAD_TITLE,
     SNAPSHOT_DATE,
     STATIC_DIR,
+    VALID_REASONING_EFFORTS,
 )
 from .dsh_agent import friendly_agent_error, run_workbuddy_chat
 from .seed_data import seed_all
@@ -224,6 +227,7 @@ class AdminSkillUpdate(BaseModel):
 class AdminRuntimeUpdate(BaseModel):
     base_url: str = Field(default="", max_length=200)
     model: str = Field(default="", max_length=80)
+    reasoning_effort: str | None = Field(default=None, max_length=20)
     request_timeout_seconds: int = Field(default=90, ge=15, le=300)
     number_whitelist_enabled: bool = True
 
@@ -277,12 +281,25 @@ class MonthlyReportCreate(BaseModel):
 
 
 class AgentChatRequest(BaseModel):
+    thread_id: str = Field(default="", max_length=64)
+    portal: str = Field(default="", max_length=20)
     previous_turn_id: str = ""
     scope: str | None = None
     month: str = DEFAULT_MONTH
     skill_hint: str = "adhoc-topic-report"
     skill_hints: list[str] = Field(default_factory=list)
-    question: str = Field(min_length=2, max_length=600)
+    reasoning_effort: str | None = Field(default=None, max_length=20)
+    attachment_ids: list[str] = Field(default_factory=list)
+    question: str = Field(default="", max_length=2000)
+
+
+class AgentThreadTurnSync(BaseModel):
+    thread_id: str = Field(min_length=2, max_length=64)
+    scope: str | None = None
+    portal: str = Field(default="commission", max_length=20)
+    month: str = DEFAULT_MONTH
+    title: str = Field(default="", max_length=120)
+    turn: dict[str, Any]
 
 
 class TopicExportRequest(BaseModel):
@@ -342,9 +359,12 @@ def bootstrap(actor_ctx: dict[str, Any] = Depends(current_actor_ctx)):
             "api_key_source_label": llm["api_key_source_label"],
             "model": llm["model"],
             "base_url": llm["base_url"],
+            "reasoning_effort": llm["reasoning_effort"],
+            "reasoning_effort_options": llm["reasoning_effort_options"],
             "deployment_mode": llm["deployment_mode"],
             "number_whitelist_enabled": llm["number_whitelist_enabled"],
         },
+        "office": office_service.get_office_status(),
         "dsh_skills": [
             {
                 "id": s["skill_id"],
@@ -778,12 +798,144 @@ def surplus_matching(scope: str | None = None, actor: str = Depends(overview_act
         raise HTTPException(422, str(exc)) from None
 
 
-# ---------------- 药事智能体 DSH SSE Streaming Chat & Redhead Reports ----------------
+# ---------------- 药事智能体 DSH SSE Streaming Chat, Attachments, Threads & Office Reports ----------------
+
+
+@app.post("/api/agent/attachments", status_code=201)
+async def upload_agent_attachment(
+    file: UploadFile = File(...),
+    scope: str | None = Form(default=None),
+    actor_ctx: dict[str, Any] = Depends(current_actor_ctx),
+):
+    """上传图片或文档附件（按权限范围隔离），图片做格式核验，文档结合本地 Office 引擎解析。"""
+    target_scope = staff_scope(overview_actor(actor_ctx), scope)
+    require_permission(
+        actor_ctx,
+        "use_agent",
+        category="agent",
+        action="上传智能体图片或附件",
+        target=file.filename or "attachment",
+    )
+    raw = await file.read()
+    try:
+        item = office_service.save_and_process_attachment(
+            scope=target_scope,
+            filename=file.filename or "attachment",
+            content_type=file.content_type or "",
+            raw_bytes=raw,
+        )
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
+    ops_service.record_audit_log(
+        actor_ctx=actor_ctx,
+        category="agent",
+        action="上传智能体附件",
+        target=f"{item['filename']} ({item['kind']})",
+        result="success",
+        detail={
+            "scope": target_scope,
+            "attachment_id": item["id"],
+            "size_bytes": item["size_bytes"],
+            "office_note": item["office_note"],
+        },
+    )
+    return {"item": item}
+
+
+@app.get("/api/agent/attachments/{attachment_id}")
+def download_agent_attachment(
+    attachment_id: str,
+    scope: str | None = None,
+    actor: str = Depends(overview_actor),
+):
+    target_scope = staff_scope(actor, scope)
+    rec = office_service.get_attachment_record(attachment_id, target_scope)
+    if not rec or not Path(rec["storage_path"]).is_file():
+        raise HTTPException(404, "未找到该附件。")
+    return FileResponse(
+        Path(rec["storage_path"]),
+        filename=rec["filename"],
+        media_type=rec["mime_type"],
+    )
+
+
+@app.get("/api/agent/attachments/{attachment_id}/preview/{page}")
+def preview_agent_attachment_page(
+    attachment_id: str,
+    page: int,
+    scope: str | None = None,
+    actor: str = Depends(overview_actor),
+):
+    target_scope = staff_scope(actor, scope)
+    rec = office_service.get_attachment_record(attachment_id, target_scope)
+    if not rec:
+        raise HTTPException(404, "未找到该附件。")
+    matched = next((p for p in rec.get("preview_images") or [] if int(p.get("page", 0)) == page), None)
+    if not matched or not Path(matched["path"]).is_file():
+        raise HTTPException(404, "未找到该附件预览页。")
+    return FileResponse(Path(matched["path"]), media_type="image/png")
+
+
+@app.get("/api/agent/threads")
+def list_agent_threads(
+    scope: str | None = None,
+    month: str = "",
+    portal: str = "",
+    actor: str = Depends(overview_actor),
+):
+    target_scope = staff_scope(actor, scope)
+    return {"items": report_service.list_threads(target_scope, month=month, portal=portal)}
+
+
+@app.post("/api/agent/threads/sync")
+def sync_agent_thread_turn(
+    body: AgentThreadTurnSync,
+    actor_ctx: dict[str, Any] = Depends(current_actor_ctx),
+):
+    target_scope = staff_scope(overview_actor(actor_ctx), body.scope)
+    require_permission(
+        actor_ctx,
+        "use_agent",
+        category="agent",
+        action="保存对话线程记录",
+        target=body.thread_id,
+    )
+    if body.month not in MONTHS:
+        raise HTTPException(422, "不支持的统计月份。")
+    saved = report_service.save_thread_turn(
+        thread_id=body.thread_id,
+        scope=target_scope,
+        portal=body.portal or _portal_for_scope(target_scope) or "commission",
+        month=body.month,
+        title=body.title or str(body.turn.get("question") or "月度报告任务"),
+        turn_record=body.turn,
+        sdk_session_id=f"dsh-{body.thread_id}",
+        sdk_session_ready=False,
+    )
+    return {"item": saved}
+
+
+@app.delete("/api/agent/threads/{thread_id}")
+def delete_agent_thread(
+    thread_id: str,
+    scope: str | None = None,
+    actor_ctx: dict[str, Any] = Depends(current_actor_ctx),
+):
+    target_scope = staff_scope(overview_actor(actor_ctx), scope)
+    require_permission(
+        actor_ctx,
+        "use_agent",
+        category="agent",
+        action="删除持久化会话",
+        target=thread_id,
+    )
+    deleted = report_service.delete_thread(thread_id, target_scope)
+    return {"ok": deleted}
 
 
 @app.post("/api/agent/chat/stream")
 async def agent_chat_stream(body: AgentChatRequest, actor_ctx: dict[str, Any] = Depends(current_actor_ctx)):
-    """药事智能体 DSH 流式问数接口（SSE 实时推送工具调用过程、核查摘要与最终结论）。"""
+    """药事智能体 DSH 流式问数接口（支持持久化会话 resume_session、多模态图片/附件与思考深度）。"""
     target_scope = staff_scope(overview_actor(actor_ctx), body.scope)
     require_permission(
         actor_ctx,
@@ -795,8 +947,20 @@ async def agent_chat_stream(body: AgentChatRequest, actor_ctx: dict[str, Any] = 
     if body.month not in MONTHS:
         raise HTTPException(422, "不支持的统计月份。")
 
+    clean_question = (body.question or "").strip()
+    if len(clean_question) < 2 and not body.attachment_ids:
+        raise HTTPException(422, "请输入至少 2 个字的问题，或上传图片/文档附件。")
+    if not clean_question and body.attachment_ids:
+        clean_question = "请结合上传的图片或附件内容进行分析，并按药学合规要求给出核查要点与建议。"
+
+    eff_effort: str | None = None
+    if body.reasoning_effort is not None:
+        eff_effort = body.reasoning_effort.strip().lower()
+        if eff_effort not in VALID_REASONING_EFFORTS:
+            raise HTTPException(422, "思考深度仅支持：默认（留空）、off、low、high、max。")
+
     requested_skills = body.skill_hints if body.skill_hints else ([body.skill_hint] if body.skill_hint else [])
-    target_portal = _portal_for_scope(target_scope)
+    target_portal = body.portal.strip() or _portal_for_scope(target_scope) or "commission"
     for sid in requested_skills:
         sk = ops_service.get_skill(sid)
         if sk is not None:
@@ -821,34 +985,110 @@ async def agent_chat_stream(body: AgentChatRequest, actor_ctx: dict[str, Any] = 
                 )
                 raise HTTPException(403, f"技能「{sk['name']}」未向当前工作台端开放，请在运营后台调整授权。")
 
+    resolved_attachments: list[dict[str, Any]] = []
+    if body.attachment_ids:
+        try:
+            resolved_attachments = office_service.resolve_attachments_for_turn(body.attachment_ids, target_scope)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from None
+
+    thread_id = (body.thread_id or "").strip() or f"th-{secrets.token_hex(8)}"
+    existing_thread = report_service.get_thread(thread_id, target_scope)
+    if existing_thread and existing_thread["month"] != body.month:
+        raise HTTPException(422, "原会话与当前统计月份不一致，请新建任务。")
+    sdk_session_id = existing_thread["sdk_session_id"] if existing_thread else f"dsh-{thread_id}"
+    should_resume_sdk = bool(existing_thread and existing_thread["sdk_session_ready"])
+    session_dir = report_service.thread_session_dir(thread_id)
+
     previous = None
-    if body.previous_turn_id:
+    if not should_resume_sdk and body.previous_turn_id:
         try:
             previous, _ = report_service.read_answer(body.previous_turn_id, target_scope, body.month)
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from None
-    prompt = body.question
+    prompt = clean_question
     if previous:
         prompt = (f"上轮问题：{previous['question']}\n上轮回答：{previous['answer'][:4000]}\n"
-                  f"本轮问题：{body.question}")
+                  f"本轮问题：{clean_question}")
 
     run_id = secrets.token_hex(16)
     ev_q: queue.Queue[dict[str, Any] | None] = queue.Queue()
+    collected_tool_events: list[dict[str, Any]] = []
+
+    def emit_and_record(ev: dict[str, Any]) -> None:
+        if ev.get("type") == "tool_result":
+            collected_tool_events.append(ev)
+        ev_q.put(ev)
 
     def worker():
         try:
-            chat_kwargs = {"skill_hints": body.skill_hints} if body.skill_hints else {}
+            inspect_target = getattr(run_workbuddy_chat, "side_effect", None)
+            if not callable(inspect_target):
+                inspect_target = run_workbuddy_chat
+            sig = inspect.signature(inspect_target)
+            accepted_params = sig.parameters
+            has_var_kw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in accepted_params.values())
+            chat_kwargs: dict[str, Any] = {}
+            if body.skill_hints and (has_var_kw or "skill_hints" in accepted_params):
+                chat_kwargs["skill_hints"] = body.skill_hints
+            if has_var_kw or "session_id" in accepted_params:
+                chat_kwargs["session_id"] = sdk_session_id
+            if has_var_kw or "resume_session" in accepted_params:
+                chat_kwargs["resume_session"] = should_resume_sdk
+            if has_var_kw or "session_dir" in accepted_params:
+                chat_kwargs["session_dir"] = session_dir
+            if eff_effort is not None and (has_var_kw or "reasoning_effort" in accepted_params):
+                chat_kwargs["reasoning_effort"] = eff_effort
+            if resolved_attachments and (has_var_kw or "attachments" in accepted_params):
+                chat_kwargs["attachments"] = resolved_attachments
+
             res = run_workbuddy_chat(
                 target_scope,
                 prompt,
                 skill_hint=body.skill_hint,
                 month=body.month,
-                on_event=lambda e: ev_q.put(e),
+                on_event=emit_and_record,
                 **chat_kwargs,
             )
-            res["question"] = body.question
+            res["question"] = clean_question
+            res["thread_id"] = thread_id
+            if "attachments" not in res:
+                res["attachments"] = [a["public"] for a in resolved_attachments]
+            if "reasoning_effort" not in res:
+                res["reasoning_effort"] = eff_effort or ""
             facts = res.pop("_facts")
             res["turn_id"] = report_service.archive_answer(res, facts)
+
+            turn_record = {
+                "id": f"turn-{res['turn_id'][:12]}",
+                "question": clean_question,
+                "skillId": res.get("skill") or body.skill_hint,
+                "skillIds": res.get("skills") or requested_skills or [body.skill_hint],
+                "attachments": res.get("attachments") or [],
+                "reasoningEffort": res.get("reasoning_effort") or "",
+                "thinkingText": res.get("thinking_text") or "",
+                "running": False,
+                "statusMsg": "分析完成，正文待复核",
+                "streamText": res.get("answer") or "",
+                "revealDone": True,
+                "toolEvents": collected_tool_events or res.get("trace_steps") or [],
+                "result": res,
+                "error": "",
+                "exportedDoc": None,
+                "showHandoff": False,
+            }
+            report_service.save_thread_turn(
+                thread_id=thread_id,
+                scope=target_scope,
+                portal=target_portal,
+                month=body.month,
+                title=clean_question,
+                turn_record=turn_record,
+                sdk_session_id=sdk_session_id,
+                sdk_session_ready=bool(res.get("sdk_session_id")),
+                reasoning_effort=str(res.get("reasoning_effort") or ""),
+            )
+
             ops_service.record_audit_log(
                 actor_ctx=actor_ctx,
                 category="agent",
@@ -858,9 +1098,13 @@ async def agent_chat_stream(body: AgentChatRequest, actor_ctx: dict[str, Any] = 
                 detail={
                     "scope": target_scope,
                     "month": body.month,
+                    "thread_id": thread_id,
+                    "sdk_session_resumed": bool(res.get("sdk_session_resumed")),
                     "model": res.get("model", ""),
+                    "reasoning_effort": res.get("reasoning_effort", ""),
+                    "attachments_count": len(resolved_attachments),
                     "tools_used": res.get("tools_used", []),
-                    "question": body.question[:120],
+                    "question": clean_question[:120],
                 },
             )
             ev_q.put({"type": "done", "result": res})
@@ -872,7 +1116,7 @@ async def agent_chat_stream(body: AgentChatRequest, actor_ctx: dict[str, Any] = 
                 action="调用智能体问数",
                 target=body.skill_hint or "adhoc-topic-report",
                 result="failed",
-                detail={"scope": target_scope, "error": err_msg[:200]},
+                detail={"scope": target_scope, "thread_id": thread_id, "error": err_msg[:200]},
             )
             ev_q.put({"type": "error", "message": err_msg})
         finally:
@@ -981,6 +1225,8 @@ def create_topic_brief(body: TopicExportRequest, actor_ctx: dict[str, Any] = Dep
             )
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from None
+    if body.turn_id:
+        report_service.attach_exported_doc_to_turn(target_scope, body.turn_id, out)
     ops_service.record_audit_log(
         actor_ctx=actor_ctx,
         category="report",
@@ -1018,6 +1264,85 @@ def download_report_word(job_id: str, scope: str | None = None, actor: str = Dep
     )
 
 
+@app.get("/api/reports/{job_id}/pdf")
+def download_report_pdf(job_id: str, scope: str | None = None, actor: str = Depends(overview_actor)):
+    """使用本地 Office 引擎（deepseek_harness.office.convert）将已生成的 Word 报告实时转换为 PDF。"""
+    target_scope = staff_scope(actor, scope)
+    row = report_service.get_report(job_id, target_scope)
+    if not row:
+        raise HTTPException(404, "未找到该报告记录。")
+    path = report_service.report_file_path(job_id)
+    if row["status"] != "ready" or not path.is_file():
+        raise HTTPException(409, "报告尚未生成就绪。")
+    try:
+        pdf_path = office_service.convert_docx_to_pdf(path)
+    except RuntimeError as exc:
+        raise HTTPException(503, str(exc)) from None
+    safe_name = f"{row['title']}.pdf".replace("/", "-")
+    return FileResponse(pdf_path, filename=safe_name, media_type="application/pdf")
+
+
+@app.get("/api/reports/{job_id}/preview")
+def preview_report_pages(job_id: str, scope: str | None = None, actor: str = Depends(overview_actor)):
+    """使用本地 Office 引擎（deepseek_harness.office.render_images）渲染 Word 报告页面 PNG 清单。"""
+    target_scope = staff_scope(actor, scope)
+    row = report_service.get_report(job_id, target_scope)
+    if not row:
+        raise HTTPException(404, "未找到该报告记录。")
+    path = report_service.report_file_path(job_id)
+    if row["status"] != "ready" or not path.is_file():
+        raise HTTPException(409, "报告尚未生成就绪。")
+    try:
+        rendered = office_service.render_document_preview_images(path)
+    except RuntimeError as exc:
+        raise HTTPException(503, str(exc)) from None
+    return {
+        "job_id": job_id,
+        "title": row["title"],
+        "page_count": rendered["page_count"],
+        "rendered_count": rendered["rendered_count"],
+        "dpi": rendered["dpi"],
+        "missing_fonts": rendered["missing_fonts"],
+        "pages": [
+            {
+                "index": p["index"],
+                "page": p["page"],
+                "width": p["width"],
+                "height": p["height"],
+                "url": f"/api/reports/{job_id}/preview/{p['index']}?scope={target_scope}",
+            }
+            for p in rendered["pages"]
+        ],
+    }
+
+
+@app.get("/api/reports/{job_id}/preview/{page_index}")
+def get_report_preview_image(
+    job_id: str,
+    page_index: int,
+    scope: str | None = None,
+    actor: str = Depends(overview_actor),
+):
+    target_scope = staff_scope(actor, scope)
+    row = report_service.get_report(job_id, target_scope)
+    if not row:
+        raise HTTPException(404, "未找到该报告记录。")
+    path = report_service.report_file_path(job_id)
+    if row["status"] != "ready" or not path.is_file():
+        raise HTTPException(409, "报告尚未生成就绪。")
+    try:
+        rendered = office_service.render_document_preview_images(path)
+    except RuntimeError as exc:
+        raise HTTPException(503, str(exc)) from None
+    page_item = next((p for p in rendered["pages"] if int(p["index"]) == page_index), None)
+    if not page_item:
+        raise HTTPException(404, "预览页码不存在。")
+    img_path = Path(rendered["dir"]) / page_item["filename"]
+    if not img_path.is_file():
+        raise HTTPException(404, "预览图片文件不存在。")
+    return FileResponse(img_path, media_type="image/png")
+
+
 def _sample_names(scope: str) -> tuple[str, ...]:
     if scope == PROVINCE_SCOPE:
         return report_service.SAMPLE_FILES
@@ -1050,6 +1375,66 @@ def list_samples(actor: str = Depends(overview_actor)):
             if sid != result["snapshot_id"] and allowed
         ]
     return result
+
+
+@app.get("/api/samples/{filename}/pdf")
+def download_sample_pdf(filename: str, actor: str = Depends(overview_actor)):
+    root = report_service.SAMPLES_DIR
+    if filename not in _sample_names(actor) or not (root / filename).is_file():
+        raise HTTPException(404, "当前范围没有该样稿。")
+    try:
+        pdf_path = office_service.convert_docx_to_pdf(root / filename)
+    except RuntimeError as exc:
+        raise HTTPException(503, str(exc)) from None
+    pdf_name = Path(filename).with_suffix(".pdf").name
+    return FileResponse(pdf_path, filename=pdf_name, media_type="application/pdf")
+
+
+@app.get("/api/samples/{filename}/preview")
+def preview_sample_pages(filename: str, actor: str = Depends(overview_actor)):
+    root = report_service.SAMPLES_DIR
+    if filename not in _sample_names(actor) or not (root / filename).is_file():
+        raise HTTPException(404, "当前范围没有该样稿。")
+    try:
+        rendered = office_service.render_document_preview_images(root / filename)
+    except RuntimeError as exc:
+        raise HTTPException(503, str(exc)) from None
+    return {
+        "filename": filename,
+        "title": Path(filename).stem,
+        "page_count": rendered["page_count"],
+        "rendered_count": rendered["rendered_count"],
+        "dpi": rendered["dpi"],
+        "missing_fonts": rendered["missing_fonts"],
+        "pages": [
+            {
+                "index": p["index"],
+                "page": p["page"],
+                "width": p["width"],
+                "height": p["height"],
+                "url": f"/api/samples/{filename}/preview/{p['index']}",
+            }
+            for p in rendered["pages"]
+        ],
+    }
+
+
+@app.get("/api/samples/{filename}/preview/{page_index}")
+def get_sample_preview_image(filename: str, page_index: int, actor: str = Depends(overview_actor)):
+    root = report_service.SAMPLES_DIR
+    if filename not in _sample_names(actor) or not (root / filename).is_file():
+        raise HTTPException(404, "当前范围没有该样稿。")
+    try:
+        rendered = office_service.render_document_preview_images(root / filename)
+    except RuntimeError as exc:
+        raise HTTPException(503, str(exc)) from None
+    page_item = next((p for p in rendered["pages"] if int(p["index"]) == page_index), None)
+    if not page_item:
+        raise HTTPException(404, "预览页码不存在。")
+    img_path = Path(rendered["dir"]) / page_item["filename"]
+    if not img_path.is_file():
+        raise HTTPException(404, "预览图片文件不存在。")
+    return FileResponse(img_path, media_type="image/png")
 
 
 @app.get("/api/samples/history/{snapshot_id}/{filename}")
@@ -1287,12 +1672,45 @@ def admin_update_runtime(body: AdminRuntimeUpdate, actor_ctx: dict[str, Any] = D
         return ops_service.update_runtime_config(
             base_url=body.base_url,
             model=body.model,
+            reasoning_effort=body.reasoning_effort,
             request_timeout_seconds=body.request_timeout_seconds,
             number_whitelist_enabled=body.number_whitelist_enabled,
             actor_ctx=actor_ctx,
         )
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from None
+
+
+@app.get("/api/admin/office/status")
+def admin_office_status(actor_ctx: dict[str, Any] = Depends(current_actor_ctx)):
+    require_permission(actor_ctx, "manage_skills", category="runtime", action="查看本地 Office 引擎状态", target="office_engine")
+    return office_service.get_office_status()
+
+
+@app.post("/api/admin/office/install")
+def admin_office_install(actor_ctx: dict[str, Any] = Depends(current_actor_ctx)):
+    require_permission(actor_ctx, "manage_skills", category="runtime", action="初始化本地 Office 离线引擎", target="office_engine")
+    try:
+        status = office_service.ensure_office_downloaded()
+    except Exception as exc:
+        ops_service.record_audit_log(
+            actor_ctx=actor_ctx,
+            category="runtime",
+            action="初始化本地 Office 离线引擎",
+            target="office_engine",
+            result="failed",
+            detail={"error": str(exc)[:240]},
+        )
+        raise HTTPException(502, f"下载本地 Office 引擎失败：{exc}") from None
+    ops_service.record_audit_log(
+        actor_ctx=actor_ctx,
+        category="runtime",
+        action="初始化本地 Office 离线引擎",
+        target="office_engine",
+        result="success" if status.get("ready") else "failed",
+        detail={"cache_dir": status.get("cache_dir", "")},
+    )
+    return status
 
 
 @app.put("/api/admin/runtime/secret")

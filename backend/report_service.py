@@ -15,7 +15,14 @@ from typing import Any
 from uuid import uuid4
 
 from .analytics import build_monthly_facts, get_monograph_detail
-from .config import DEFAULT_MONTH, PACKAGED_SAMPLES_DIR, PROVINCE_SCOPE, REPORTS_DIR, SAMPLES_DIR
+from .config import (
+    DEFAULT_MONTH,
+    DSH_SESSIONS_DIR,
+    PACKAGED_SAMPLES_DIR,
+    PROVINCE_SCOPE,
+    REPORTS_DIR,
+    SAMPLES_DIR,
+)
 from .db import get_conn
 from .dsh_agent import conflicting_report_counts, friendly_agent_error, run_monthly_report_skill
 from .ops_service import get_effective_llm_settings
@@ -140,6 +147,165 @@ def read_answer(turn_id: str, scope: str, month: str) -> tuple[dict, dict]:
     if result["month"] != month:
         raise ValueError("原回答与当前统计月份不一致。")
     return result, json.loads(row["last_facts_json"])
+
+
+def thread_session_dir(thread_id: str) -> Path:
+    """返回持久化对话线程对应的独立 DeepSeek Harness 会话目录。"""
+    safe_id = "".join(ch for ch in thread_id if ch.isalnum() or ch in ("-", "_"))[:64]
+    if not safe_id:
+        raise ValueError("会话标识无效。")
+    target = (DSH_SESSIONS_DIR / safe_id).resolve()
+    if DSH_SESSIONS_DIR.resolve() not in target.parents:
+        raise ValueError("会话目录路径越界。")
+    return target
+
+
+def _row_to_thread(row) -> dict[str, Any]:
+    turns = json.loads(row["turns_json"] or "[]")
+    updated_iso = str(row["updated_at"] or "")
+    updated_label = updated_iso[11:16] if len(updated_iso) >= 16 else updated_iso
+    return {
+        "id": row["id"],
+        "scope": row["scope"],
+        "portal": row["portal"],
+        "month": row["month"],
+        "title": row["title"],
+        "sdk_session_id": row["sdk_session_id"],
+        "sdk_session_ready": bool(row["sdk_session_ready"]),
+        "reasoning_effort": row["reasoning_effort"] or "",
+        "created_at": row["created_at"],
+        "updated_at": updated_iso,
+        "updatedAt": updated_label,
+        "turns": turns,
+    }
+
+
+def list_threads(scope: str, *, month: str = "", portal: str = "") -> list[dict[str, Any]]:
+    clauses = ["scope = ?"]
+    params: list[Any] = [scope]
+    if month:
+        clauses.append("month = ?")
+        params.append(month)
+    if portal:
+        clauses.append("portal = ?")
+        params.append(portal)
+    sql = f"SELECT * FROM agent_threads WHERE {' AND '.join(clauses)} ORDER BY updated_at DESC, rowid DESC LIMIT 40"
+    with get_conn() as conn:
+        rows = conn.execute(sql, tuple(params)).fetchall()
+    return [_row_to_thread(r) for r in rows]
+
+
+def get_thread(thread_id: str, scope: str) -> dict[str, Any] | None:
+    with get_conn() as conn:
+        row = conn.execute(
+            "SELECT * FROM agent_threads WHERE id = ? AND scope = ?",
+            (thread_id, scope),
+        ).fetchone()
+    return _row_to_thread(row) if row else None
+
+
+def save_thread_turn(
+    *,
+    thread_id: str,
+    scope: str,
+    portal: str,
+    month: str,
+    title: str,
+    turn_record: dict[str, Any],
+    sdk_session_id: str,
+    sdk_session_ready: bool,
+    reasoning_effort: str = "",
+) -> dict[str, Any]:
+    """将本轮问答持久化至 agent_threads，刷新浏览器或重启后可直接恢复并续聊。"""
+    now = datetime.now().astimezone().isoformat(timespec="seconds")
+    with get_conn() as conn:
+        existing = conn.execute(
+            "SELECT * FROM agent_threads WHERE id = ? AND scope = ?",
+            (thread_id, scope),
+        ).fetchone()
+        if existing:
+            turns = json.loads(existing["turns_json"] or "[]")
+            replaced = False
+            for idx, item in enumerate(turns):
+                if item.get("id") == turn_record.get("id"):
+                    turns[idx] = turn_record
+                    replaced = True
+                    break
+            if not replaced:
+                turns.append(turn_record)
+            next_ready = 1 if (sdk_session_ready or bool(existing["sdk_session_ready"])) else 0
+            conn.execute(
+                """
+                UPDATE agent_threads
+                SET updated_at = ?, turns_json = ?, sdk_session_ready = ?, reasoning_effort = ?
+                WHERE id = ? AND scope = ?
+                """,
+                (now, json.dumps(turns, ensure_ascii=False), next_ready, reasoning_effort, thread_id, scope),
+            )
+        else:
+            clean_title = (title or "新对话").strip()
+            if len(clean_title) > 22:
+                clean_title = clean_title[:22] + "…"
+            conn.execute(
+                """
+                INSERT INTO agent_threads(
+                    id, scope, portal, month, title, sdk_session_id, sdk_session_ready,
+                    reasoning_effort, created_at, updated_at, turns_json
+                ) VALUES (?,?,?,?,?,?,?,?,?,?,?)
+                """,
+                (
+                    thread_id,
+                    scope,
+                    portal or "commission",
+                    month,
+                    clean_title,
+                    sdk_session_id,
+                    1 if sdk_session_ready else 0,
+                    reasoning_effort,
+                    now,
+                    now,
+                    json.dumps([turn_record], ensure_ascii=False),
+                ),
+            )
+    saved = get_thread(thread_id, scope)
+    assert saved is not None
+    return saved
+
+
+def attach_exported_doc_to_turn(scope: str, turn_id: str, exported_doc: dict[str, Any]) -> None:
+    """将已导出的专题 Word 报告元数据写回持久化对话记录，刷新后仍可直接下载或预览。"""
+    if not turn_id:
+        return
+    with get_conn() as conn:
+        rows = conn.execute("SELECT id, turns_json FROM agent_threads WHERE scope = ?", (scope,)).fetchall()
+        for row in rows:
+            turns = json.loads(row["turns_json"] or "[]")
+            changed = False
+            for tr in turns:
+                res = tr.get("result") or {}
+                if tr.get("id") == turn_id or res.get("turn_id") == turn_id:
+                    tr["exportedDoc"] = exported_doc
+                    changed = True
+            if changed:
+                conn.execute(
+                    "UPDATE agent_threads SET turns_json = ? WHERE id = ?",
+                    (json.dumps(turns, ensure_ascii=False), row["id"]),
+                )
+
+
+def delete_thread(thread_id: str, scope: str) -> bool:
+    """删除持久化对话线程并清理对应的 DeepSeek Harness 会话目录。"""
+    with get_conn() as conn:
+        cur = conn.execute("DELETE FROM agent_threads WHERE id = ? AND scope = ?", (thread_id, scope))
+        deleted = cur.rowcount > 0
+    if deleted:
+        try:
+            sess_dir = thread_session_dir(thread_id)
+            if sess_dir.exists():
+                shutil.rmtree(sess_dir, ignore_errors=True)
+        except ValueError:
+            pass
+    return deleted
 
 
 def export_topic_brief(

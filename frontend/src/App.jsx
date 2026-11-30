@@ -185,16 +185,73 @@ function WorkbenchShell({ isDark, onToggleTheme }) {
   const months = boot?.months || ["2026-11", "2026-10", "2026-09"];
   const keyConfigured = Boolean(boot?.llm?.key_configured);
   const skills = boot?.enabled_skills || boot?.dsh_skills || [];
+  const officeReady = Boolean(boot?.office?.ready);
+  const defaultReasoningEffort = boot?.llm?.reasoning_effort || "";
+  const reasoningEffortOptions = boot?.llm?.reasoning_effort_options || [
+    { value: "", label: "模型默认" },
+    { value: "off", label: "关闭思考" },
+    { value: "low", label: "轻度思考" },
+    { value: "high", label: "深度思考" },
+    { value: "max", label: "极致思考" },
+  ];
+
+  const visibleScope = route === "hospital" ? hospitalId : route === "admin" ? "hubei" : commissionScope;
+
+  // 页面加载、切换机构/月份或刷新后，从后端恢复持久化会话记录
+  useEffect(() => {
+    if (route !== "commission" && route !== "hospital") return;
+    if (!boot || boot.current_scope !== visibleScope) return;
+    let active = true;
+    api
+      .agentThreads({ scope: visibleScope, month, portal: route })
+      .then((res) => {
+        if (!active) return;
+        const serverThreads = (res?.items || []).map((t) => ({
+          ...t,
+          turns: (t.turns || []).map((tr) => ({ ...tr, running: false, revealDone: true })),
+        }));
+        setThreads((prev) => {
+          const runningLocal = prev.filter(
+            (t) => t.scope === visibleScope && t.month === month && t.portal === route && t.turns?.some((tr) => tr.running)
+          );
+          const merged = [];
+          const seen = new Set();
+          for (const t of runningLocal) {
+            seen.add(t.id);
+            merged.push(t);
+          }
+          for (const t of serverThreads) {
+            if (!seen.has(t.id)) {
+              seen.add(t.id);
+              merged.push(t);
+            }
+          }
+          for (const t of prev) {
+            if (!(t.scope === visibleScope && t.month === month && t.portal === route) && !seen.has(t.id)) {
+              seen.add(t.id);
+              merged.push(t);
+            }
+          }
+          return merged;
+        });
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [route, visibleScope, month, boot?.current_scope, refreshKey]);
 
   const startNewThread = () => {
     setActiveThreadId(null);
   };
 
   const deleteThread = (threadId) => {
+    const target = threads.find((t) => t.id === threadId);
     setThreads((prev) => prev.filter((t) => t.id !== threadId));
     if (activeThreadId === threadId) {
       setActiveThreadId(null);
     }
+    api.deleteAgentThread(threadId, target?.scope || visibleScope).catch(() => {});
   };
 
   const updateTurnInThread = (threadId, turnId, updater) => {
@@ -215,8 +272,12 @@ function WorkbenchShell({ isDark, onToggleTheme }) {
     skillIds = [],
     targetScope,
     startNewThread = false,
+    reasoningEffort = null,
+    attachments = [],
   }) => {
-    const cleanQ = (question || "").trim();
+    const attList = Array.isArray(attachments) ? attachments : [];
+    const rawQ = (question || "").trim();
+    const cleanQ = rawQ || (attList.length > 0 ? "请结合上传的图片或附件内容进行分析，并给出核查要点与建议。" : "");
     if (!cleanQ || runningChat) return null;
     if (!keyConfigured) {
       showToast("请先在运营后台「模型与密钥配置」或项目 .env 中配置模型密钥。", "warning");
@@ -245,6 +306,9 @@ function WorkbenchShell({ isDark, onToggleTheme }) {
       question: cleanQ,
       skillId: primarySkillId,
       skillIds: resolvedSkillIds,
+      attachments: attList,
+      reasoningEffort: reasoningEffort ?? defaultReasoningEffort,
+      thinkingText: "",
       running: true,
       statusMsg: "正在规划只读药学工具...",
       streamText: "",
@@ -258,13 +322,15 @@ function WorkbenchShell({ isDark, onToggleTheme }) {
 
     if (!existing) {
       threadId = `th-${Date.now()}`;
-      const title = cleanQ.length > 16 ? `${cleanQ.slice(0, 16)}…` : cleanQ;
+      const titleSource = rawQ || (attList[0]?.filename ? `分析 ${attList[0].filename}` : cleanQ);
+      const title = titleSource.length > 16 ? `${titleSource.slice(0, 16)}…` : titleSource;
       const created = {
         id: threadId,
         title,
         scope: effectiveScope,
         portal: route,
         month,
+        sdk_session_ready: false,
         updatedAt: timeLabel,
         turns: [newTurn],
       };
@@ -280,8 +346,8 @@ function WorkbenchShell({ isDark, onToggleTheme }) {
       );
     }
 
-    // 仅单独调用「月度供需报告」技能（monthly-redhead-report）时，走月度锁定快照四段公文与 .docx 生成链路
-    if (resolvedSkillIds.length === 1 && primarySkillId === "monthly-redhead-report") {
+    // 仅单独调用「月度供需报告」技能（monthly-redhead-report）且无图片/文档附件时，走月度锁定快照四段公文与 .docx 生成链路
+    if (resolvedSkillIds.length === 1 && primarySkillId === "monthly-redhead-report" && attList.length === 0) {
       try {
         updateTurnInThread(threadId, turnId, (tr) => ({
           ...tr,
@@ -322,10 +388,18 @@ function WorkbenchShell({ isDark, onToggleTheme }) {
           summary: "已读取统计快照，正文待人工复核",
         }));
 
-        updateTurnInThread(threadId, turnId, (tr) => ({
-          ...tr,
+        const completedTurn = {
+          id: turnId,
+          question: cleanQ,
+          skillId: primarySkillId,
+          skillIds: resolvedSkillIds,
+          attachments: [],
+          reasoningEffort: reasoningEffort ?? defaultReasoningEffort,
+          thinkingText: "",
           running: false,
           statusMsg: "分析完成，正文待复核",
+          streamText: mdAnswer,
+          revealDone: false,
           toolEvents,
           exportedDoc: {
             id: det.id,
@@ -344,7 +418,21 @@ function WorkbenchShell({ isDark, onToggleTheme }) {
             scope_name: det.facts?.scope_name || effectiveScope,
             month,
           },
-        }));
+          error: "",
+          showHandoff: false,
+        };
+
+        updateTurnInThread(threadId, turnId, () => completedTurn);
+        api
+          .syncAgentThreadTurn({
+            thread_id: threadId,
+            scope: effectiveScope,
+            portal: route,
+            month,
+            title: cleanQ,
+            turn: { ...completedTurn, revealDone: true },
+          })
+          .catch(() => {});
       } catch (e) {
         updateTurnInThread(threadId, turnId, (tr) => ({
           ...tr,
@@ -360,16 +448,25 @@ function WorkbenchShell({ isDark, onToggleTheme }) {
     try {
       await streamAgentChat(
         {
+          thread_id: threadId,
+          portal: route,
           scope: effectiveScope,
           month,
           skill_hint: primarySkillId,
           skill_hints: resolvedSkillIds,
           question: cleanQ,
           previous_turn_id: prior?.turn_id || "",
+          reasoning_effort: reasoningEffort,
+          attachment_ids: attList.map((a) => a.id),
         },
         (ev) => {
           if (ev.type === "status") {
             updateTurnInThread(threadId, turnId, (tr) => ({ ...tr, statusMsg: ev.message }));
+          } else if (ev.type === "thinking" && ev.text) {
+            updateTurnInThread(threadId, turnId, (tr) => ({
+              ...tr,
+              thinkingText: tr.thinkingText ? `${tr.thinkingText}\n\n${ev.text}` : ev.text,
+            }));
           } else if (ev.type === "tool_call") {
             updateTurnInThread(threadId, turnId, (tr) => ({
               ...tr,
@@ -387,13 +484,27 @@ function WorkbenchShell({ isDark, onToggleTheme }) {
             }));
           } else if (ev.type === "done") {
             receivedTerminal = true;
-            updateTurnInThread(threadId, turnId, (tr) => ({
-              ...tr,
-              running: false,
-              streamText: ev.result?.answer || tr.streamText,
-              result: ev.result,
-              statusMsg: "分析完成，正文待复核",
-            }));
+            setThreads((prev) =>
+              prev.map((t) => {
+                if (t.id !== threadId) return t;
+                return {
+                  ...t,
+                  sdk_session_ready: true,
+                  turns: t.turns.map((tr) =>
+                    tr.id === turnId
+                      ? {
+                          ...tr,
+                          running: false,
+                          streamText: ev.result?.answer || tr.streamText,
+                          thinkingText: ev.result?.thinking_text || tr.thinkingText,
+                          result: ev.result,
+                          statusMsg: "分析完成，正文待复核",
+                        }
+                      : tr
+                  ),
+                };
+              })
+            );
           } else if (ev.type === "error") {
             receivedTerminal = true;
             updateTurnInThread(threadId, turnId, (tr) => ({
@@ -434,33 +545,70 @@ function WorkbenchShell({ isDark, onToggleTheme }) {
     return threadId;
   };
 
+  const ensureTurnDoc = async (turn) => {
+    const res = turn?.result;
+    if (!res) return null;
+    const docScope = res.scope || visibleScope;
+    if (turn.exportedDoc?.id) {
+      return { doc: turn.exportedDoc, scope: docScope };
+    }
+    const out = await api.exportTopicBrief({
+      turn_id: res.turn_id,
+      scope: docScope,
+      month: res.month || month,
+      title: `${(res.month || month).replace("-", "年")}月药事数据分析报告`,
+    });
+    if (activeThreadId) {
+      updateTurnInThread(activeThreadId, turn.id, (tr) => ({
+        ...tr,
+        exportedDoc: out,
+      }));
+    }
+    return { doc: out, scope: docScope };
+  };
+
   const handleExportTurnBrief = async (turn) => {
     const res = turn?.result;
     if (!res) return;
     try {
-      if (turn.exportedDoc?.download_url) {
-        const dl = turn.exportedDoc.download_url;
-        const sep = dl.includes("?") ? "&" : "?";
-        await downloadReport(`${dl}${sep}scope=${encodeURIComponent(res.scope || commissionScope)}`, turn.exportedDoc.title);
-        return;
+      const hadDoc = Boolean(turn.exportedDoc?.id);
+      const ensured = await ensureTurnDoc(turn);
+      if (!ensured) return;
+      const dl = ensured.doc.download_url || `/api/reports/${ensured.doc.id}/word`;
+      const sep = dl.includes("?") ? "&" : "?";
+      if (!hadDoc) {
+        showToast("Word 分析报告已生成并附在当前消息内，正在下载...", "success");
       }
-      const out = await api.exportTopicBrief({
-        turn_id: res.turn_id,
-        scope: res.scope || commissionScope,
-        month: res.month || month,
-        title: `${(res.month || month).replace("-", "年")}月药事数据分析报告`,
-      });
-      if (activeThreadId) {
-        updateTurnInThread(activeThreadId, turn.id, (tr) => ({
-          ...tr,
-          exportedDoc: out,
-        }));
-      }
-      showToast("Word 分析报告已生成并附在当前消息内，正在下载...", "success");
-      await downloadReport(`${out.download_url}?scope=${encodeURIComponent(res.scope || commissionScope)}`, out.title);
+      await downloadReport(`${dl}${sep}scope=${encodeURIComponent(ensured.scope)}`, ensured.doc.title, ".docx");
     } catch (e) {
       showToast(e.message, "error");
     }
+  };
+
+  const handleExportTurnPdf = async (turn) => {
+    const res = turn?.result;
+    if (!res) return;
+    try {
+      const ensured = await ensureTurnDoc(turn);
+      if (!ensured) return;
+      const pdfUrl = `/api/reports/${encodeURIComponent(ensured.doc.id)}/pdf?scope=${encodeURIComponent(ensured.scope)}`;
+      showToast("正在调用本地 Office 引擎生成 PDF...", "info");
+      await downloadReport(pdfUrl, ensured.doc.title, ".pdf");
+      showToast("PDF 报告已导出。", "success");
+    } catch (e) {
+      showToast(e.message, "error");
+    }
+  };
+
+  const handlePreviewTurnDoc = async (turn) => {
+    const ensured = await ensureTurnDoc(turn);
+    if (!ensured) return null;
+    const preview = await api.reportPreview(ensured.doc.id, ensured.scope);
+    return {
+      ...preview,
+      docxUrl: `/api/reports/${encodeURIComponent(ensured.doc.id)}/word?scope=${encodeURIComponent(ensured.scope)}`,
+      pdfUrl: `/api/reports/${encodeURIComponent(ensured.doc.id)}/pdf?scope=${encodeURIComponent(ensured.scope)}`,
+    };
   };
 
   const handleToggleTurnHandoff = (turnId) => {
@@ -495,7 +643,6 @@ function WorkbenchShell({ isDark, onToggleTheme }) {
     );
   };
 
-  const visibleScope = route === "hospital" ? hospitalId : route === "admin" ? "hubei" : commissionScope;
   const visibleThreads = useMemo(
     () => threads.filter((t) => t.scope === visibleScope && t.month === month && t.portal === route),
     [threads, visibleScope, month, route]
@@ -573,15 +720,23 @@ function WorkbenchShell({ isDark, onToggleTheme }) {
           onNewChat={startNewThread}
           onSelectThread={setActiveThreadId}
           onDeleteThread={deleteThread}
-          onSubmitChat={(q, sk) =>
+          onSubmitChat={(q, sk, opts = {}) =>
             submitAgentQuestion({
               question: q,
               skillIds: Array.isArray(sk) ? sk : [sk].filter(Boolean),
               targetScope: hospitalId,
+              startNewThread: Boolean(opts?.startNewThread),
+              reasoningEffort: opts?.reasoningEffort ?? null,
+              attachments: opts?.attachments || [],
             })
           }
           onCancelChat={handleCancelChat}
           onExportTurnBrief={handleExportTurnBrief}
+          onExportTurnPdf={handleExportTurnPdf}
+          onPreviewTurnDoc={handlePreviewTurnDoc}
+          officeReady={officeReady}
+          defaultReasoningEffort={defaultReasoningEffort}
+          reasoningEffortOptions={reasoningEffortOptions}
           onToggleTurnHandoff={handleToggleTurnHandoff}
           onRevealDone={handleMarkRevealDone}
         />
@@ -620,10 +775,17 @@ function WorkbenchShell({ isDark, onToggleTheme }) {
               skillIds: Array.isArray(sk) ? sk : [sk].filter(Boolean),
               targetScope: commissionScope,
               startNewThread: Boolean(opts?.startNewThread),
+              reasoningEffort: opts?.reasoningEffort ?? null,
+              attachments: opts?.attachments || [],
             })
           }
           onCancelChat={handleCancelChat}
           onExportTurnBrief={handleExportTurnBrief}
+          onExportTurnPdf={handleExportTurnPdf}
+          onPreviewTurnDoc={handlePreviewTurnDoc}
+          officeReady={officeReady}
+          defaultReasoningEffort={defaultReasoningEffort}
+          reasoningEffortOptions={reasoningEffortOptions}
           onToggleTurnHandoff={handleToggleTurnHandoff}
           onRevealDone={handleMarkRevealDone}
         />
