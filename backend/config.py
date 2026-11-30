@@ -36,13 +36,19 @@ DEFAULT_REASONING_EFFORT = ""
 
 # 经本地 deepseek-harness-sdk 0.2.2rc2 初始化实测：DeepSeek 官方模型支持 off / low / high / max（省略则使用模型默认）
 REASONING_EFFORT_OPTIONS: tuple[dict[str, str], ...] = (
-    {"value": "", "label": "模型默认"},
-    {"value": "off", "label": "关闭思考"},
-    {"value": "low", "label": "轻度思考"},
-    {"value": "high", "label": "深度思考"},
-    {"value": "max", "label": "极致思考"},
+    {"value": "", "label": "模型默认", "short": "默认"},
+    {"value": "off", "label": "关闭思考", "short": "Off"},
+    {"value": "low", "label": "轻度思考", "short": "Low"},
+    {"value": "high", "label": "深度思考", "short": "High"},
+    {"value": "max", "label": "极致思考", "short": "Max"},
 )
 VALID_REASONING_EFFORTS: frozenset[str] = frozenset(opt["value"] for opt in REASONING_EFFORT_OPTIONS)
+
+MODEL_CATALOG: tuple[dict[str, str], ...] = (
+    {"value": "deepseek-flash", "label": "DeepSeek-Flash", "description": "快速响应 · 默认推荐"},
+    {"value": "deepseek-chat", "label": "DeepSeek-Chat", "description": "均衡对话 · 公文与专题分析"},
+    {"value": "deepseek-reasoner", "label": "DeepSeek-Reasoner", "description": "深度推理 · 复杂药学研判"},
+)
 
 # AI 数智人药师后台 /medicines/quick-config 实测全量 37 个说明书配置字段（按官方序号 1-37）
 MONOGRAPH_37_FIELDS: tuple[tuple[str, str, str], ...] = (

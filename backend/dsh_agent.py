@@ -482,13 +482,18 @@ def run_workbuddy_chat(
     session_id: str | None = None,
     resume_session: bool = False,
     session_dir: Path | None = None,
+    model: str | None = None,
     reasoning_effort: str | None = None,
     attachments: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """运行「药事智能体 DSH」对话问数与专题分析，支持持久化会话恢复、多模态图片/附件、思考深度及实时推送轨迹。"""
+    """运行「药事智能体 DSH」对话问数与专题分析，支持持久化会话恢复、多模态图片/附件、模型切换、思考深度及实时推送轨迹。"""
     cfg = get_effective_llm_settings()
     if not cfg["key_configured"]:
         raise RuntimeError("未检测到模型密钥，请在运营后台「模型与密钥配置」填写或在本机 .env 中配置 DEEPSEEK_API_KEY 后重试。")
+
+    effective_model = (model or "").strip() or str(cfg["model"])
+    if len(effective_model) > 80 or any(ch.isspace() or ord(ch) < 32 for ch in effective_model):
+        raise ValueError("模型标识格式无效。")
 
     if reasoning_effort is not None:
         effective_effort = _normalize_reasoning_effort(reasoning_effort)
@@ -607,7 +612,7 @@ def run_workbuddy_chat(
                 harness_kwargs: dict[str, Any] = {
                     "profile": "sdk",
                     "provider": "deepseek-official",
-                    "model": str(cfg["model"]),
+                    "model": effective_model,
                     "api_key": str(cfg["api_key"]),
                     "base_url": str(cfg["base_url"]),
                     "max_tokens": 8192,
@@ -672,7 +677,7 @@ def run_workbuddy_chat(
                 ],
                 "monograph_citations": citations,
                 "attachments": [a["public"] for a in att_list if "public" in a],
-                "model": str(cfg["model"]),
+                "model": effective_model,
                 "reasoning_effort": effective_effort,
                 "sdk_session_id": session_id or "",
                 "sdk_session_resumed": resumed_ok,

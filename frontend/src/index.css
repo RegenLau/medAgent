@@ -907,42 +907,174 @@ body,
   white-space: nowrap;
 }
 
-.wb-effort-btn {
+/* 模型与推理等级合并胶囊及浮层菜单（对齐 DeepSeek Harness 极简交互） */
+.wb-model-pill {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  height: 28px;
-  padding: 0 9px;
-  border-radius: 8px;
-  border: 1px solid #dfe3eb;
-  background: transparent;
-  color: var(--ant-color-text-secondary);
-  font-size: 12px;
+  gap: 6px;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 10px;
+  border: 0;
+  background: #f1f2f5;
+  color: #374151;
+  font-size: 13px;
+  line-height: 1;
   cursor: pointer;
   white-space: nowrap;
-  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+  transition: background-color 0.14s ease, color 0.14s ease;
 }
 
-.wb-effort-btn:hover {
-  background: #f5f6f9;
-  border-color: #c9cfd9;
-  color: var(--ant-color-text);
+.wb-model-pill:hover,
+.wb-model-pill.is-open {
+  background: #e7e9ee;
+  color: #111827;
 }
 
-.wb-effort-btn.is-custom {
-  border-color: var(--wb-accent);
-  background: var(--wb-accent-soft);
-  color: var(--wb-accent);
+.wb-model-pill-name {
   font-weight: 500;
 }
 
-.wb-dark .wb-effort-btn {
-  border-color: #353a48;
+.wb-model-pill-effort {
+  color: #8c95a4;
+  font-weight: 400;
 }
 
-.wb-dark .wb-effort-btn:hover {
-  background: #2f3442;
+.wb-model-pill-arrow {
+  display: inline-flex;
+  align-items: center;
+  font-size: 10px;
+  color: #8c95a4;
+}
+
+.wb-dark .wb-model-pill {
+  background: rgba(255, 255, 255, 0.08);
+  color: #e5e7eb;
+}
+
+.wb-dark .wb-model-pill:hover,
+.wb-dark .wb-model-pill.is-open {
+  background: rgba(255, 255, 255, 0.14);
   color: #ffffff;
+}
+
+.wb-dark .wb-model-pill-effort,
+.wb-dark .wb-model-pill-arrow {
+  color: #9ca3af;
+}
+
+.wb-model-popover-panel {
+  width: 248px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.wb-model-menu-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  min-height: 40px;
+  padding: 8px 12px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--ant-color-text);
+  font-size: 14px;
+  cursor: pointer;
+  text-align: left;
+  transition: background-color 0.14s ease;
+}
+
+.wb-model-menu-row:hover {
+  background: rgba(15, 23, 42, 0.05);
+}
+
+.wb-dark .wb-model-menu-row:hover {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.wb-model-menu-label {
+  font-weight: 400;
+  color: var(--ant-color-text);
+}
+
+.wb-model-menu-value {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--ant-color-text-secondary);
+}
+
+.wb-model-menu-back {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 6px 10px 8px;
+  margin-bottom: 2px;
+  border: 0;
+  border-bottom: 1px solid var(--ant-color-border-secondary);
+  background: transparent;
+  color: var(--ant-color-text-secondary);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  text-align: left;
+}
+
+.wb-model-menu-back:hover {
+  color: var(--ant-color-text);
+}
+
+.wb-model-option-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--ant-color-text);
+  cursor: pointer;
+  text-align: left;
+  transition: background-color 0.14s ease;
+}
+
+.wb-model-option-row:hover {
+  background: rgba(15, 23, 42, 0.05);
+}
+
+.wb-model-option-row.is-active {
+  background: var(--wb-accent-soft);
+}
+
+.wb-dark .wb-model-option-row:hover {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.wb-model-option-text {
+  min-width: 0;
+  flex: 1;
+}
+
+.wb-model-option-title {
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--ant-color-text);
+  line-height: 1.3;
+}
+
+.wb-model-option-desc {
+  font-size: 11.5px;
+  color: var(--ant-color-text-tertiary);
+  line-height: 1.35;
+  margin-top: 2px;
 }
 
 .wb-user-attachments {

@@ -1,11 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Alert, Button, Dropdown, Flex, Image, Modal, Space, Spin, Tag, Tooltip, Typography, theme } from "antd";
+import { Alert, Button, Dropdown, Flex, Image, Modal, Popover, Space, Spin, Tag, Tooltip, Typography, theme } from "antd";
 import {
   ArrowDownOutlined,
   ArrowUpOutlined,
-  BulbOutlined,
   CalendarOutlined,
+  CheckOutlined,
   CloseOutlined,
+  DownOutlined,
   DownloadOutlined,
   EyeOutlined,
   FileExcelOutlined,
@@ -13,10 +14,13 @@ import {
   FileTextOutlined,
   FileWordOutlined,
   FolderOpenOutlined,
+  LeftOutlined,
   LoadingOutlined,
   PaperClipOutlined,
   PictureOutlined,
+  RightOutlined,
   SafetyCertificateOutlined,
+  UpOutlined,
   UserSwitchOutlined,
 } from "@ant-design/icons";
 import {
@@ -38,11 +42,17 @@ import AgentHandoffCard from "./governance/AgentHandoffCard";
 const MAX_PENDING_ATTACHMENTS = 6;
 
 const DEFAULT_EFFORT_OPTIONS = [
-  { value: "", label: "模型默认" },
-  { value: "off", label: "关闭思考" },
-  { value: "low", label: "轻度思考" },
-  { value: "high", label: "深度思考" },
-  { value: "max", label: "极致思考" },
+  { value: "", label: "模型默认", short: "默认" },
+  { value: "off", label: "关闭思考", short: "Off" },
+  { value: "low", label: "轻度思考", short: "Low" },
+  { value: "high", label: "深度思考", short: "High" },
+  { value: "max", label: "极致思考", short: "Max" },
+];
+
+const DEFAULT_MODEL_OPTIONS = [
+  { value: "deepseek-flash", label: "DeepSeek-Flash", description: "快速响应 · 默认推荐" },
+  { value: "deepseek-chat", label: "DeepSeek-Chat", description: "均衡对话 · 公文与专题分析" },
+  { value: "deepseek-reasoner", label: "DeepSeek-Reasoner", description: "深度推理 · 复杂药学研判" },
 ];
 
 function formatFileSize(bytes = 0) {
@@ -438,6 +448,7 @@ export default function AgentChatPane({
   months = [],
   onChangeMonth,
   modelName = "deepseek-flash",
+  modelOptions = [],
   defaultReasoningEffort = "",
   reasoningEffortOptions = [],
   officeReady = false,
@@ -457,9 +468,11 @@ export default function AgentChatPane({
   const [inputVal, setInputVal] = useState("");
   const [selectedSkillIds, setSelectedSkillIds] = useState([]);
   const [selectedSceneId, setSelectedSceneId] = useState("");
-  const [showCitations, setShowCitations] = useState(true);
   const [pendingAttachments, setPendingAttachments] = useState([]);
+  const [modelOverride, setModelOverride] = useState(null);
   const [reasoningEffortOverride, setReasoningEffortOverride] = useState(null);
+  const [modelPopoverOpen, setModelPopoverOpen] = useState(false);
+  const [modelMenuPage, setModelMenuPage] = useState("root");
   const [isDragOver, setIsDragOver] = useState(false);
   const [exportingTurnId, setExportingTurnId] = useState(null);
   const [exportingPdfTurnId, setExportingPdfTurnId] = useState(null);
@@ -489,15 +502,29 @@ export default function AgentChatPane({
     setPendingAttachments([]);
   }, [scope]);
 
+  const resolvedModelOptions = useMemo(() => {
+    const base = modelOptions?.length > 0 ? [...modelOptions] : [...DEFAULT_MODEL_OPTIONS];
+    if (modelName && !base.some((m) => m.value === modelName)) {
+      base.unshift({ value: modelName, label: modelName, description: "当前默认模型" });
+    }
+    return base;
+  }, [modelOptions, modelName]);
+
   const effortOptions = useMemo(
     () => (reasoningEffortOptions?.length > 0 ? reasoningEffortOptions : DEFAULT_EFFORT_OPTIONS),
     [reasoningEffortOptions]
   );
 
+  const effectiveModel = modelOverride || modelName || "deepseek-flash";
+  const effectiveModelLabel = useMemo(() => {
+    const found = resolvedModelOptions.find((m) => m.value === effectiveModel);
+    return found ? found.label : effectiveModel;
+  }, [resolvedModelOptions, effectiveModel]);
+
   const effectiveEffort = reasoningEffortOverride !== null ? reasoningEffortOverride : defaultReasoningEffort || "";
-  const effectiveEffortLabel = useMemo(() => {
+  const effectiveEffortShort = useMemo(() => {
     const found = effortOptions.find((o) => o.value === effectiveEffort);
-    return found ? found.label : "模型默认";
+    return found?.short || found?.label || "默认";
   }, [effortOptions, effectiveEffort]);
 
   const uploadingAny = useMemo(() => pendingAttachments.some((a) => a.uploading), [pendingAttachments]);
@@ -1013,6 +1040,7 @@ export default function AgentChatPane({
     setSelectedSkillIds([]);
     setPendingAttachments([]);
     onSubmitQuestion?.(clean, useSkills, {
+      model: modelOverride,
       reasoningEffort: reasoningEffortOverride,
       attachments: sendAttachments,
     });
@@ -1163,25 +1191,105 @@ export default function AgentChatPane({
   const imageCount = pendingAttachments.filter((a) => a.kind === "image").length;
   const docCount = pendingAttachments.filter((a) => a.kind !== "image").length;
 
-  const effortMenuItems = useMemo(
-    () =>
-      effortOptions.map((opt) => ({
-        key: opt.value || "__default__",
-        label: (
-          <Flex align="center" justify="space-between" gap={12}>
-            <span>{opt.label}</span>
-            {opt.value && (
-              <Text type="secondary" style={{ fontSize: 11.5 }}>
-                {opt.value}
-              </Text>
-            )}
-          </Flex>
-        ),
-        onClick: () => {
-          setReasoningEffortOverride(opt.value === (defaultReasoningEffort || "") ? null : opt.value);
-        },
-      })),
-    [effortOptions, defaultReasoningEffort]
+  const modelPopoverContent = (
+    <div className="wb-model-popover-panel">
+      {modelMenuPage === "root" && (
+        <>
+          <button
+            type="button"
+            className="wb-model-menu-row"
+            onClick={() => setModelMenuPage("model")}
+          >
+            <span className="wb-model-menu-label">模型</span>
+            <span className="wb-model-menu-value">
+              <span>{effectiveModelLabel}</span>
+              <RightOutlined style={{ fontSize: 11 }} />
+            </span>
+          </button>
+          <button
+            type="button"
+            className="wb-model-menu-row"
+            onClick={() => setModelMenuPage("effort")}
+          >
+            <span className="wb-model-menu-label">推理等级</span>
+            <span className="wb-model-menu-value">
+              <span>{effectiveEffortShort}</span>
+              <RightOutlined style={{ fontSize: 11 }} />
+            </span>
+          </button>
+        </>
+      )}
+
+      {modelMenuPage === "model" && (
+        <>
+          <button
+            type="button"
+            className="wb-model-menu-back"
+            onClick={() => setModelMenuPage("root")}
+          >
+            <LeftOutlined style={{ fontSize: 11 }} />
+            <span>模型</span>
+          </button>
+          {resolvedModelOptions.map((opt) => {
+            const active = opt.value === effectiveModel;
+            return (
+              <button
+                key={opt.value}
+                type="button"
+                className={`wb-model-option-row ${active ? "is-active" : ""}`}
+                onClick={() => {
+                  setModelOverride(opt.value === modelName ? null : opt.value);
+                  setModelMenuPage("root");
+                  setModelPopoverOpen(false);
+                }}
+              >
+                <div className="wb-model-option-text">
+                  <div className="wb-model-option-title">{opt.label}</div>
+                  {opt.description && <div className="wb-model-option-desc">{opt.description}</div>}
+                </div>
+                {active && <CheckOutlined style={{ fontSize: 12, color: "var(--wb-accent)" }} />}
+              </button>
+            );
+          })}
+        </>
+      )}
+
+      {modelMenuPage === "effort" && (
+        <>
+          <button
+            type="button"
+            className="wb-model-menu-back"
+            onClick={() => setModelMenuPage("root")}
+          >
+            <LeftOutlined style={{ fontSize: 11 }} />
+            <span>推理等级</span>
+          </button>
+          {effortOptions.map((opt) => {
+            const active = opt.value === effectiveEffort;
+            return (
+              <button
+                key={opt.value || "__default__"}
+                type="button"
+                className={`wb-model-option-row ${active ? "is-active" : ""}`}
+                onClick={() => {
+                  setReasoningEffortOverride(opt.value === (defaultReasoningEffort || "") ? null : opt.value);
+                  setModelMenuPage("root");
+                  setModelPopoverOpen(false);
+                }}
+              >
+                <div className="wb-model-option-text">
+                  <div className="wb-model-option-title">{opt.short || opt.label}</div>
+                  {opt.label && opt.label !== opt.short && (
+                    <div className="wb-model-option-desc">{opt.label}</div>
+                  )}
+                </div>
+                {active && <CheckOutlined style={{ fontSize: 12, color: "var(--wb-accent)" }} />}
+              </button>
+            );
+          })}
+        </>
+      )}
+    </div>
   );
 
   const renderComposer = (compact = false) => (
@@ -1333,38 +1441,32 @@ export default function AgentChatPane({
                         <span>{docCount > 0 ? `附件 (${docCount})` : "附件"}</span>
                       </button>
                     </Tooltip>
-                    <button
-                      type="button"
-                      aria-pressed={showCitations}
-                      className={`wb-composer-skill-btn ${showCitations ? "is-active" : ""}`}
-                      onClick={() => setShowCitations((v) => !v)}
-                    >
-                      <FileTextOutlined style={{ fontSize: 13.5 }} />
-                      <span>说明书溯源</span>
-                    </button>
                   </Space>
                   <Space size={8} align="center">
-                    <Dropdown
-                      menu={{
-                        selectedKeys: [effectiveEffort || "__default__"],
-                        items: effortMenuItems,
-                      }}
-                      trigger={["click"]}
+                    <Popover
+                      content={modelPopoverContent}
+                      trigger="click"
                       placement="topRight"
+                      arrow={false}
+                      open={modelPopoverOpen}
+                      onOpenChange={(open) => {
+                        setModelPopoverOpen(open);
+                        if (!open) setModelMenuPage("root");
+                      }}
+                      styles={{ container: { padding: 6, borderRadius: 16 } }}
                     >
                       <button
                         type="button"
-                        className={`wb-effort-btn ${effectiveEffort ? "is-custom" : ""}`}
-                        aria-label="调整模型思考深度"
-                        title="调整 DeepSeek reasoning_effort 思考深度"
+                        className={`wb-model-pill ${modelPopoverOpen ? "is-open" : ""}`}
+                        aria-label="切换模型与推理等级"
                       >
-                        <BulbOutlined style={{ fontSize: 12.5 }} />
-                        <span>{effectiveEffortLabel}</span>
+                        <span className="wb-model-pill-name">{effectiveModelLabel}</span>
+                        <span className="wb-model-pill-effort">{effectiveEffortShort}</span>
+                        <span className="wb-model-pill-arrow">
+                          {modelPopoverOpen ? <UpOutlined /> : <DownOutlined />}
+                        </span>
                       </button>
-                    </Dropdown>
-                    <Text type="secondary" style={{ fontSize: 12 }}>
-                      {modelName}
-                    </Text>
+                    </Popover>
                     {senderBusy ? (
                       <Button size="small" onClick={onCancelRun}>
                         {running ? "停止等待" : "显示全文"}
@@ -1658,8 +1760,8 @@ export default function AgentChatPane({
             />
           ) : null}
 
-          {/* 3. 正文显现完毕后，柔和淡入药品说明书引用、Word 卡片与人工交接单 */}
-          {readyForExtras && showCitations && res?.monograph_citations?.length > 0 && (
+          {/* 3. 正文显现完毕后，柔和淡入药品说明书引用（默认常开）、Word 卡片与人工交接单 */}
+          {readyForExtras && res?.monograph_citations?.length > 0 && (
             <div className="wb-fade-in">
               <Sources
                 defaultExpanded={false}

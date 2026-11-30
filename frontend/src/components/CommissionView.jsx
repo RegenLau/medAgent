@@ -89,6 +89,7 @@ export default function CommissionView({
   onExportTurnPdf,
   onPreviewTurnDoc,
   officeReady = false,
+  modelOptions = [],
   defaultReasoningEffort = "",
   reasoningEffortOptions = [],
   onToggleTurnHandoff,
@@ -1096,6 +1097,7 @@ export default function CommissionView({
           months={months}
           onChangeMonth={onChangeMonth}
           modelName={boot?.llm?.model || "deepseek-flash"}
+          modelOptions={modelOptions}
           defaultReasoningEffort={defaultReasoningEffort}
           reasoningEffortOptions={reasoningEffortOptions}
           officeReady={officeReady}

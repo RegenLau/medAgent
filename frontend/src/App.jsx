@@ -187,12 +187,17 @@ function WorkbenchShell({ isDark, onToggleTheme }) {
   const skills = boot?.enabled_skills || boot?.dsh_skills || [];
   const officeReady = Boolean(boot?.office?.ready);
   const defaultReasoningEffort = boot?.llm?.reasoning_effort || "";
+  const modelOptions = boot?.llm?.model_options || [
+    { value: "deepseek-flash", label: "DeepSeek-Flash", description: "快速响应 · 默认推荐" },
+    { value: "deepseek-chat", label: "DeepSeek-Chat", description: "均衡对话 · 公文与专题分析" },
+    { value: "deepseek-reasoner", label: "DeepSeek-Reasoner", description: "深度推理 · 复杂药学研判" },
+  ];
   const reasoningEffortOptions = boot?.llm?.reasoning_effort_options || [
-    { value: "", label: "模型默认" },
-    { value: "off", label: "关闭思考" },
-    { value: "low", label: "轻度思考" },
-    { value: "high", label: "深度思考" },
-    { value: "max", label: "极致思考" },
+    { value: "", label: "模型默认", short: "默认" },
+    { value: "off", label: "关闭思考", short: "Off" },
+    { value: "low", label: "轻度思考", short: "Low" },
+    { value: "high", label: "深度思考", short: "High" },
+    { value: "max", label: "极致思考", short: "Max" },
   ];
 
   const visibleScope = route === "hospital" ? hospitalId : route === "admin" ? "hubei" : commissionScope;
@@ -272,6 +277,7 @@ function WorkbenchShell({ isDark, onToggleTheme }) {
     skillIds = [],
     targetScope,
     startNewThread = false,
+    model = null,
     reasoningEffort = null,
     attachments = [],
   }) => {
@@ -456,6 +462,7 @@ function WorkbenchShell({ isDark, onToggleTheme }) {
           skill_hints: resolvedSkillIds,
           question: cleanQ,
           previous_turn_id: prior?.turn_id || "",
+          model: model || null,
           reasoning_effort: reasoningEffort,
           attachment_ids: attList.map((a) => a.id),
         },
@@ -726,6 +733,7 @@ function WorkbenchShell({ isDark, onToggleTheme }) {
               skillIds: Array.isArray(sk) ? sk : [sk].filter(Boolean),
               targetScope: hospitalId,
               startNewThread: Boolean(opts?.startNewThread),
+              model: opts?.model ?? null,
               reasoningEffort: opts?.reasoningEffort ?? null,
               attachments: opts?.attachments || [],
             })
@@ -735,6 +743,7 @@ function WorkbenchShell({ isDark, onToggleTheme }) {
           onExportTurnPdf={handleExportTurnPdf}
           onPreviewTurnDoc={handlePreviewTurnDoc}
           officeReady={officeReady}
+          modelOptions={modelOptions}
           defaultReasoningEffort={defaultReasoningEffort}
           reasoningEffortOptions={reasoningEffortOptions}
           onToggleTurnHandoff={handleToggleTurnHandoff}
@@ -775,6 +784,7 @@ function WorkbenchShell({ isDark, onToggleTheme }) {
               skillIds: Array.isArray(sk) ? sk : [sk].filter(Boolean),
               targetScope: commissionScope,
               startNewThread: Boolean(opts?.startNewThread),
+              model: opts?.model ?? null,
               reasoningEffort: opts?.reasoningEffort ?? null,
               attachments: opts?.attachments || [],
             })
@@ -784,6 +794,7 @@ function WorkbenchShell({ isDark, onToggleTheme }) {
           onExportTurnPdf={handleExportTurnPdf}
           onPreviewTurnDoc={handlePreviewTurnDoc}
           officeReady={officeReady}
+          modelOptions={modelOptions}
           defaultReasoningEffort={defaultReasoningEffort}
           reasoningEffortOptions={reasoningEffortOptions}
           onToggleTurnHandoff={handleToggleTurnHandoff}

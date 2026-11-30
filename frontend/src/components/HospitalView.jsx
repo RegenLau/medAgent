@@ -115,6 +115,7 @@ export default function HospitalView({
   onExportTurnPdf,
   onPreviewTurnDoc,
   officeReady = false,
+  modelOptions = [],
   defaultReasoningEffort = "",
   reasoningEffortOptions = [],
   onToggleTurnHandoff,
@@ -1205,6 +1206,7 @@ export default function HospitalView({
           months={months}
           onChangeMonth={onChangeMonth}
           modelName={boot?.llm?.model || "deepseek-flash"}
+          modelOptions={modelOptions}
           defaultReasoningEffort={defaultReasoningEffort}
           reasoningEffortOptions={reasoningEffortOptions}
           officeReady={officeReady}

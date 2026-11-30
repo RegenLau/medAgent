@@ -15,6 +15,7 @@ from uuid import uuid4
 
 from .config import (
     DEFAULT_REASONING_EFFORT,
+    MODEL_CATALOG,
     PROVINCE_NAME,
     PROVINCE_SCOPE,
     REASONING_EFFORT_OPTIONS,
@@ -1397,6 +1398,9 @@ def get_effective_llm_settings() -> dict[str, Any]:
     )
     key_source = str(base.get("api_key_source") or "none")
     fallback_source = str(base.get("env_fallback_source") or "none")
+    model_options = [dict(item) for item in MODEL_CATALOG]
+    if eff_model and not any(item["value"] == eff_model for item in model_options):
+        model_options.insert(0, {"value": eff_model, "label": eff_model, "description": "当前配置模型"})
     return {
         "api_key": base["api_key"],
         "key_configured": bool(base["key_configured"]),
@@ -1410,6 +1414,7 @@ def get_effective_llm_settings() -> dict[str, Any]:
         "env_fallback_source": fallback_source,
         "env_fallback_source_label": API_KEY_SOURCE_LABELS.get(fallback_source, fallback_source),
         "model": eff_model,
+        "model_options": model_options,
         "base_url": eff_base_url,
         "reasoning_effort": eff_effort,
         "reasoning_effort_options": list(REASONING_EFFORT_OPTIONS),

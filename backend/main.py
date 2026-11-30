@@ -288,6 +288,7 @@ class AgentChatRequest(BaseModel):
     month: str = DEFAULT_MONTH
     skill_hint: str = "adhoc-topic-report"
     skill_hints: list[str] = Field(default_factory=list)
+    model: str | None = Field(default=None, max_length=80)
     reasoning_effort: str | None = Field(default=None, max_length=20)
     attachment_ids: list[str] = Field(default_factory=list)
     question: str = Field(default="", max_length=2000)
@@ -358,6 +359,7 @@ def bootstrap(actor_ctx: dict[str, Any] = Depends(current_actor_ctx)):
             "api_key_source": llm["api_key_source"],
             "api_key_source_label": llm["api_key_source_label"],
             "model": llm["model"],
+            "model_options": llm["model_options"],
             "base_url": llm["base_url"],
             "reasoning_effort": llm["reasoning_effort"],
             "reasoning_effort_options": llm["reasoning_effort_options"],
@@ -953,6 +955,10 @@ async def agent_chat_stream(body: AgentChatRequest, actor_ctx: dict[str, Any] = 
     if not clean_question and body.attachment_ids:
         clean_question = "请结合上传的图片或附件内容进行分析，并按药学合规要求给出核查要点与建议。"
 
+    clean_model = (body.model or "").strip() if body.model is not None else ""
+    if clean_model and any(ch.isspace() or ord(ch) < 32 for ch in clean_model):
+        raise HTTPException(422, "模型标识格式无效。")
+
     eff_effort: str | None = None
     if body.reasoning_effort is not None:
         eff_effort = body.reasoning_effort.strip().lower()
@@ -1037,6 +1043,8 @@ async def agent_chat_stream(body: AgentChatRequest, actor_ctx: dict[str, Any] = 
                 chat_kwargs["resume_session"] = should_resume_sdk
             if has_var_kw or "session_dir" in accepted_params:
                 chat_kwargs["session_dir"] = session_dir
+            if clean_model and (has_var_kw or "model" in accepted_params):
+                chat_kwargs["model"] = clean_model
             if eff_effort is not None and (has_var_kw or "reasoning_effort" in accepted_params):
                 chat_kwargs["reasoning_effort"] = eff_effort
             if resolved_attachments and (has_var_kw or "attachments" in accepted_params):

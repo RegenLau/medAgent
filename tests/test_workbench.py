@@ -1873,13 +1873,16 @@ class PharmacyWorkbenchTests(unittest.TestCase):
             self.assertEqual(ok.json()["reasoning_effort"], "high")
             boot = client.get("/api/bootstrap", headers=hdr).json()
             self.assertEqual(boot["llm"]["reasoning_effort"], "high")
+            self.assertTrue(any(m["value"] == "deepseek-reasoner" for m in boot["llm"]["model_options"]))
 
-            # 单次提问覆盖 reasoning_effort="max" 并推送 thinking 事件
+            # 单次提问覆盖 model="deepseek-reasoner" 与 reasoning_effort="max" 并推送 thinking 事件
             seen_efforts: list[str | None] = []
+            seen_models: list[str | None] = []
             cfg = dict(ops_service.get_effective_llm_settings(), key_configured=True, api_key="local-fixture")
 
             def make_fake_harness(**kwargs):
                 seen_efforts.append(kwargs.get("reasoning_effort"))
+                seen_models.append(kwargs.get("model"))
 
                 class _Sess:
                     def run(self, inp, on_notification=None):
@@ -1921,12 +1924,14 @@ class PharmacyWorkbenchTests(unittest.TestCase):
                         "scope": "hubei",
                         "month": "2026-11",
                         "skill_hint": "adhoc-topic-report",
+                        "model": "deepseek-reasoner",
                         "reasoning_effort": "max",
                         "question": "深度研判儿科库存风险",
                     },
                 ) as resp:
                     self.assertEqual(resp.status_code, 200)
                     body = "".join(resp.iter_text())
+            self.assertEqual(seen_models, ["deepseek-reasoner"])
             self.assertEqual(seen_efforts, ["max"])
             self.assertIn("event: thinking\n", body)
             self.assertIn("先核查库存天数", body)
