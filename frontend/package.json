@@ -5,7 +5,10 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "vite build"
+    "build:shortage": "BUILD_TARGET=shortage vite build",
+    "build:agent": "BUILD_TARGET=agent vite build",
+    "build:all": "BUILD_TARGET=all vite build",
+    "build": "npm run build:shortage && npm run build:agent && npm run build:all"
   },
   "dependencies": {
     "@ant-design/icons": "^6.3.4",

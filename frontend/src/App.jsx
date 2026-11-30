@@ -725,42 +725,12 @@ function WorkbenchShell({ isDark, onToggleTheme }) {
           onResetDemo={handleResetDemo}
           resetting={resetting}
           boot={boot}
-          skills={skills}
-          keyConfigured={keyConfigured}
           refreshKey={refreshKey}
           isDark={isDark}
           onToggleTheme={onToggleTheme}
           onOpenMonograph={setDrawerDrugId}
           onDataChanged={refreshData}
           onToast={showToast}
-          threads={visibleThreads}
-          activeThread={activeThread}
-          activeThreadId={activeThreadId}
-          runningChat={runningChat}
-          onNewChat={startNewThread}
-          onSelectThread={setActiveThreadId}
-          onDeleteThread={deleteThread}
-          onSubmitChat={(q, sk, opts = {}) =>
-            submitAgentQuestion({
-              question: q,
-              skillIds: Array.isArray(sk) ? sk : [sk].filter(Boolean),
-              targetScope: hospitalId,
-              startNewThread: Boolean(opts?.startNewThread),
-              model: opts?.model ?? null,
-              reasoningEffort: opts?.reasoningEffort ?? null,
-              attachments: opts?.attachments || [],
-            })
-          }
-          onCancelChat={handleCancelChat}
-          onExportTurnBrief={handleExportTurnBrief}
-          onExportTurnPdf={handleExportTurnPdf}
-          onPreviewTurnDoc={handlePreviewTurnDoc}
-          officeReady={officeReady}
-          modelOptions={modelOptions}
-          defaultReasoningEffort={defaultReasoningEffort}
-          reasoningEffortOptions={reasoningEffortOptions}
-          onToggleTurnHandoff={handleToggleTurnHandoff}
-          onRevealDone={handleMarkRevealDone}
         />
       )}
 

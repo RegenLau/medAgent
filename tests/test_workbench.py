@@ -2208,6 +2208,72 @@ class PharmacyWorkbenchTests(unittest.TestCase):
             self.assertEqual(ddi_list.status_code, 200)
             self.assertGreaterEqual(len(ddi_list.json()["items"]), 6)
 
+    def test_49_split_shortage_and_agent_service_isolation(self) -> None:
+        from backend import agent_app, shortage_app
+
+        # 1. 缺药登记与医院端独立服务：只提供小程序、缺药审核与智能库管，不暴露智能体/报告/运营后台
+        with TestClient(shortage_app.app) as s_client:
+            h = s_client.get("/api/health")
+            self.assertEqual(h.status_code, 200)
+            self.assertEqual(h.json()["service_mode"], "shortage")
+
+            # 医院端会话正常，卫健委/省级会话被拦截
+            self.assertEqual(s_client.post("/api/session", json={"scope": "hubei"}).status_code, 403)
+            sess = s_client.post("/api/session", json={"scope": "tc_lead"})
+            self.assertEqual(sess.status_code, 200)
+
+            boot = s_client.get("/api/bootstrap").json()
+            self.assertEqual(boot["service_mode"], "shortage")
+            self.assertNotIn("llm", boot)
+            self.assertNotIn("enabled_skills", boot)
+            self.assertIn("agent", boot["peer_urls"])
+
+            # 缺药待办与智能库管接口正常
+            self.assertEqual(s_client.get("/api/shortages").status_code, 200)
+            self.assertEqual(s_client.get("/api/inventory").status_code, 200)
+            self.assertEqual(s_client.get("/api/miniapp/parse-prescription").status_code, 200)
+
+            # 智能体、报告与运营后台接口在缺药服务上必须 404 隔离
+            self.assertEqual(s_client.get("/api/reports").status_code, 404)
+            self.assertEqual(s_client.get("/api/admin/overview").status_code, 404)
+            self.assertEqual(
+                s_client.post("/api/agent/chat/stream", json={"question": "测试"}).status_code,
+                404,
+            )
+
+        # 2. 卫健委数字药政智能体独立服务：只提供卫健委/运营分析，不暴露小程序提交与患者回电隐私
+        with TestClient(agent_app.app) as a_client:
+            h2 = a_client.get("/api/health")
+            self.assertEqual(h2.status_code, 200)
+            self.assertEqual(h2.json()["service_mode"], "agent")
+
+            # 卫健委会话正常，医院端独立会话被拦截
+            self.assertEqual(a_client.post("/api/session", json={"scope": "tc_lead"}).status_code, 403)
+            sess2 = a_client.post("/api/session", json={"scope": "hubei"})
+            self.assertEqual(sess2.status_code, 200)
+
+            boot2 = a_client.get("/api/bootstrap").json()
+            self.assertEqual(boot2["service_mode"], "agent")
+            self.assertIn("llm", boot2)
+            self.assertIn("enabled_skills", boot2)
+            self.assertIn("shortage", boot2["peer_urls"])
+
+            # 智能体只读数据与报告/运营接口正常
+            self.assertEqual(a_client.get("/api/overview").status_code, 200)
+            self.assertEqual(a_client.get("/api/reports").status_code, 200)
+            self.assertEqual(a_client.get("/api/admin/overview").status_code, 200)
+
+            # 小程序写入与患者回电隐私接口在智能体服务上必须 404 隔离
+            self.assertEqual(a_client.get("/api/miniapp/parse-prescription").status_code, 404)
+            self.assertEqual(a_client.get("/api/shortages/PR-1/contact").status_code, 404)
+            self.assertEqual(
+                a_client.patch(
+                    "/api/shortages/PR-1",
+                    json={"verify_type": "临时断货", "status": "已满足"},
+                ).status_code,
+                404,
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

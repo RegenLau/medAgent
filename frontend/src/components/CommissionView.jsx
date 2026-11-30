@@ -94,6 +94,8 @@ export default function CommissionView({
   reasoningEffortOptions = [],
   onToggleTurnHandoff,
   onRevealDone,
+  serviceMode = "all",
+  peerUrls = null,
 }) {
   // 默认打开 WorkBuddy 客户端对话首页，左侧清晰提供全部业务模块入口
   const [requestedNav, setActiveNav] = useState("chat");
@@ -1020,6 +1022,9 @@ export default function CommissionView({
   return (
     <AdminLayout
       portal="commission"
+      serviceMode={serviceMode}
+      peerUrls={peerUrls}
+      brandTitle={serviceMode === "agent" ? "湖北省数字药政智能体" : "湖北省药事工作台"}
       actorLabel={scope === "hubei" ? "省卫健委药政处" : currentScopeLabel}
       orgs={orgs}
       activeScopeKey={scope}

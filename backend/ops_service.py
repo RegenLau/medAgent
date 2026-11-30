@@ -27,7 +27,12 @@ from .config import (
     write_local_llm_secret,
 )
 from .db import get_conn
-from . import office_service
+
+
+def _get_office_status() -> dict[str, Any]:
+    from . import office_service
+
+    return office_service.get_office_status()
 
 SKILL_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{1,38}$")
 USERNAME_RE = re.compile(r"^[a-zA-Z0-9_.-]{3,32}$")
@@ -1465,7 +1470,7 @@ def get_runtime_config_public() -> dict[str, Any]:
         "sandbox_readonly_locked": True,
         "session_persistence_enabled": True,
         "image_input_enabled": True,
-        "office": office_service.get_office_status(),
+        "office": _get_office_status(),
         "updated_at": updated_at,
         "updated_by": updated_by,
         "presets": list(RUNTIME_PRESETS),
@@ -1650,7 +1655,7 @@ def test_runtime_connectivity(actor_ctx: dict[str, Any]) -> dict[str, Any]:
         }
     )
 
-    office_st = office_service.get_office_status()
+    office_st = _get_office_status()
     checks.append(
         {
             "item": "本地 Office 离线引擎",

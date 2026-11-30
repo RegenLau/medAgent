@@ -214,6 +214,8 @@ export default function MiniappView({
   onToast,
   refreshKey,
   onDataChanged,
+  serviceMode = "all",
+  peerUrls = null,
 }) {
   const { token } = theme.useToken();
 
@@ -774,12 +776,24 @@ export default function MiniappView({
         </Flex>
 
         <Space size={8} wrap>
-          <Button size="small" icon={<MedicineBoxOutlined />} onClick={() => onGoHospital(selectedOrg)}>
+          <Button size="small" type="primary" icon={<MedicineBoxOutlined />} onClick={() => onGoHospital(selectedOrg)}>
             医院药师端
           </Button>
-          <Button size="small" type="primary" icon={<BankOutlined />} onClick={onGoCommission}>
-            卫健委智能体端
-          </Button>
+          {(serviceMode !== "shortage" || peerUrls?.agent) && (
+            <Button
+              size="small"
+              icon={<BankOutlined />}
+              onClick={() => {
+                if (serviceMode === "shortage" && peerUrls?.agent) {
+                  window.open(`${peerUrls.agent}/commission`, "_blank", "noopener,noreferrer");
+                } else {
+                  onGoCommission?.();
+                }
+              }}
+            >
+              {serviceMode === "shortage" ? "数字药政智能体 ↗" : "卫健委智能体端"}
+            </Button>
+          )}
           <Tooltip title={isDark ? "切换浅色模式" : "切换深色模式"}>
             <Button size="small" icon={isDark ? <SunOutlined /> : <MoonOutlined />} onClick={onToggleTheme} />
           </Tooltip>
@@ -1780,9 +1794,20 @@ export default function MiniappView({
                   >
                     进入医院药师端审核
                   </Button>
-                  <Button icon={<BankOutlined />} onClick={onGoCommission}>
-                    进入卫健委智能体端
-                  </Button>
+                  {(serviceMode !== "shortage" || peerUrls?.agent) && (
+                    <Button
+                      icon={<BankOutlined />}
+                      onClick={() => {
+                        if (serviceMode === "shortage" && peerUrls?.agent) {
+                          window.open(`${peerUrls.agent}/commission`, "_blank", "noopener,noreferrer");
+                        } else {
+                          onGoCommission?.();
+                        }
+                      }}
+                    >
+                      {serviceMode === "shortage" ? "打开数字药政智能体 ↗" : "进入卫健委智能体端"}
+                    </Button>
+                  )}
                 </Space>
               </Card>
 

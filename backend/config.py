@@ -21,6 +21,16 @@ PACKAGED_SAMPLES_DIR = ROOT / "样例"
 SAMPLES_DIR = Path(os.environ.get("PHARMACY_SAMPLES_DIR", DATA_DIR / "samples")).resolve()
 SKILLS_DIR = ROOT / ".dsh" / "skills"
 STATIC_DIR = ROOT / "backend" / "static"
+SHORTAGE_STATIC_DIR = ROOT / "backend" / "static_shortage"
+AGENT_STATIC_DIR = ROOT / "backend" / "static_agent"
+
+SHORTAGE_SERVICE_URL = os.environ.get("SHORTAGE_SERVICE_URL", "http://127.0.0.1:8916").rstrip("/")
+AGENT_SERVICE_URL = os.environ.get("AGENT_SERVICE_URL", "http://127.0.0.1:8917").rstrip("/")
+ALLOWED_HOSTS: list[str] = [
+    h.strip()
+    for h in os.environ.get("PHARMACY_ALLOWED_HOSTS", "127.0.0.1,localhost,[::1],testserver").split(",")
+    if h.strip()
+]
 
 SNAPSHOT_DATE = "2026-11-28"
 MONTHS = ("2026-11", "2026-10", "2026-09")

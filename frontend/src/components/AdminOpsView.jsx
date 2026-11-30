@@ -95,6 +95,8 @@ export default function AdminOpsView({
   resetting = false,
   onDataChanged,
   onToast,
+  serviceMode = "all",
+  peerUrls = null,
 }) {
   const { token } = theme.useToken();
   const [activeNav, setActiveNav] = useState("overview");
@@ -660,6 +662,9 @@ export default function AdminOpsView({
   return (
     <AdminLayout
       portal="admin"
+      serviceMode={serviceMode}
+      peerUrls={peerUrls}
+      brandTitle={serviceMode === "agent" ? "湖北省数字药政智能体" : "湖北省药事工作台"}
       actorLabel="平台运营后台"
       orgs={orgs}
       activeScopeKey="hubei"

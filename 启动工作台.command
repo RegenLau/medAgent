@@ -2,14 +2,10 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
-URL="http://127.0.0.1:8916/commission"
-HEALTH="http://127.0.0.1:8916/api/health"
-
-if curl -fsS "$HEALTH" >/dev/null 2>&1; then
-  echo "药事智能体工作台已在运行，正在打开浏览器..."
-  open "$URL"
-  exit 0
-fi
+SHORTAGE_PORT="${SHORTAGE_PORT:-8916}"
+AGENT_PORT="${AGENT_PORT:-8917}"
+SHORTAGE_URL="http://127.0.0.1:${SHORTAGE_PORT}/hospital"
+AGENT_URL="http://127.0.0.1:${AGENT_PORT}/commission"
 
 if [ ! -x ".venv/bin/python" ]; then
   echo "未找到 .venv，请先按 README.md 安装依赖。"
@@ -17,17 +13,41 @@ if [ ! -x ".venv/bin/python" ]; then
   exit 1
 fi
 
-echo "正在启动湖北省药事智能体工作台（http://127.0.0.1:8916）..."
-echo "保持此窗口开启即可使用；按 Control+C 停止服务。"
-
-(
-  for _ in {1..30}; do
-    if curl -fsS "$HEALTH" >/dev/null 2>&1; then
-      open "$URL"
-      break
-    fi
-    sleep 0.5
+PIDS=()
+cleanup() {
+  for pid in "${PIDS[@]}"; do
+    kill "$pid" >/dev/null 2>&1 || true
   done
-) &
+}
+trap cleanup INT TERM EXIT
 
-exec .venv/bin/python -m uvicorn backend.main:app --host 127.0.0.1 --port 8916 --no-access-log
+if ! curl -fsS "http://127.0.0.1:${SHORTAGE_PORT}/api/health" >/dev/null 2>&1; then
+  echo "启动缺药登记与医院药学服务（http://127.0.0.1:${SHORTAGE_PORT}）..."
+  .venv/bin/python -m uvicorn backend.shortage_app:app --host 127.0.0.1 --port "$SHORTAGE_PORT" --no-access-log &
+  PIDS+=($!)
+fi
+
+if ! curl -fsS "http://127.0.0.1:${AGENT_PORT}/api/health" >/dev/null 2>&1; then
+  echo "启动卫健委数字药政智能体服务（http://127.0.0.1:${AGENT_PORT}）..."
+  .venv/bin/python -m uvicorn backend.agent_app:app --host 127.0.0.1 --port "$AGENT_PORT" --no-access-log &
+  PIDS+=($!)
+fi
+
+for _ in {1..40}; do
+  if curl -fsS "http://127.0.0.1:${SHORTAGE_PORT}/api/health" >/dev/null 2>&1 && \
+     curl -fsS "http://127.0.0.1:${AGENT_PORT}/api/health" >/dev/null 2>&1; then
+    open "$SHORTAGE_URL"
+    open "$AGENT_URL"
+    break
+  fi
+  sleep 0.5
+done
+
+echo "两套独立服务均已就绪："
+echo "  1) 缺药登记与医院服务：http://127.0.0.1:${SHORTAGE_PORT}/hospital （小程序 /miniapp）"
+echo "  2) 卫健委数字药政智能体：http://127.0.0.1:${AGENT_PORT}/commission"
+echo "保持此窗口开启即可使用；按 Control+C 停止全部服务。"
+
+if [ "${#PIDS[@]}" -gt 0 ]; then
+  wait "${PIDS[@]}"
+fi

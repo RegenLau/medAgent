@@ -12,4 +12,6 @@ __pycache__/
 .playwright-cli/
 frontend/node_modules/
 backend/static/
+backend/static_shortage/
+backend/static_agent/
 .ruff_cache/

@@ -38,6 +38,9 @@ import { Conversations } from "@ant-design/x";
  */
 export default function AdminLayout({
   portal,
+  serviceMode = "all",
+  peerUrls = null,
+  brandTitle = "湖北省药事工作台",
   actorLabel,
   orgs = [],
   activeScopeKey,
@@ -98,39 +101,47 @@ export default function AdminLayout({
           ? `commission:${activeScopeKey || "hubei"}`
           : `hospital:${activeScopeKey || "hf_lead"}`;
 
-    return {
-      selectedKeys: [currentKey],
-      items: [
-        {
-          key: "grp-commission",
-          type: "group",
-          label: "省级与医共体监管",
-          children: [
-            {
-              key: "commission:hubei",
-              icon: <BankOutlined />,
-              label: "省卫健委药政处（全省试点）",
-              onClick: () => onSwitchOrganization?.("commission", "hubei"),
-            },
-            ...ygts.map((y) => ({
-              key: `commission:${y.id}`,
-              icon: <BankOutlined />,
-              label: y.name,
-              onClick: () => onSwitchOrganization?.("commission", y.id),
-            })),
-          ],
-        },
-        {
-          key: "grp-hospital",
-          type: "group",
-          label: "医院药师工作台",
-          children: orgs.map((o) => ({
-            key: `hospital:${o.std_org_id}`,
-            icon: <MedicineBoxOutlined />,
-            label: `${o.dept_name}（${o.hosp_level}）`,
-            onClick: () => onSwitchOrganization?.("hospital", o.std_org_id),
+    const openExternal = (url) => {
+      if (url) window.open(url, "_blank", "noopener,noreferrer");
+    };
+
+    const items = [];
+    if (serviceMode !== "shortage") {
+      items.push({
+        key: "grp-commission",
+        type: "group",
+        label: "省级与医共体监管",
+        children: [
+          {
+            key: "commission:hubei",
+            icon: <BankOutlined />,
+            label: "省卫健委药政处（全省试点）",
+            onClick: () => onSwitchOrganization?.("commission", "hubei"),
+          },
+          ...ygts.map((y) => ({
+            key: `commission:${y.id}`,
+            icon: <BankOutlined />,
+            label: y.name,
+            onClick: () => onSwitchOrganization?.("commission", y.id),
           })),
-        },
+        ],
+      });
+    }
+    if (serviceMode !== "agent") {
+      items.push({
+        key: "grp-hospital",
+        type: "group",
+        label: "医院药师工作台",
+        children: orgs.map((o) => ({
+          key: `hospital:${o.std_org_id}`,
+          icon: <MedicineBoxOutlined />,
+          label: `${o.dept_name}（${o.hosp_level}）`,
+          onClick: () => onSwitchOrganization?.("hospital", o.std_org_id),
+        })),
+      });
+    }
+    if (serviceMode !== "shortage") {
+      items.push(
         { type: "divider" },
         {
           key: "grp-ops",
@@ -144,17 +155,57 @@ export default function AdminLayout({
               onClick: () => onSwitchOrganization?.("admin", "hubei"),
             },
           ],
-        },
-        { type: "divider" },
-        {
-          key: "miniapp",
-          icon: <MobileOutlined />,
-          label: "患者小程序 H5 演示 ↗",
-          onClick: () => onSwitchPortal?.("miniapp"),
-        },
-      ],
+        }
+      );
+    }
+
+    items.push({ type: "divider" });
+    if (serviceMode === "shortage") {
+      items.push({
+        key: "miniapp",
+        icon: <MobileOutlined />,
+        label: "患者小程序 H5 演示",
+        onClick: () => onSwitchPortal?.("miniapp"),
+      });
+      if (peerUrls?.agent) {
+        items.push({
+          key: "peer-agent",
+          icon: <BankOutlined />,
+          label: "数字药政智能体（独立服务） ↗",
+          onClick: () => openExternal(`${peerUrls.agent}/commission`),
+        });
+      }
+    } else if (serviceMode === "agent") {
+      if (peerUrls?.shortage) {
+        items.push(
+          {
+            key: "peer-hospital",
+            icon: <MedicineBoxOutlined />,
+            label: "缺药登记与医院后台（独立服务） ↗",
+            onClick: () => openExternal(`${peerUrls.shortage}/hospital`),
+          },
+          {
+            key: "peer-miniapp",
+            icon: <MobileOutlined />,
+            label: "患者小程序 H5 演示（独立服务） ↗",
+            onClick: () => openExternal(`${peerUrls.shortage}/miniapp`),
+          }
+        );
+      }
+    } else {
+      items.push({
+        key: "miniapp",
+        icon: <MobileOutlined />,
+        label: "患者小程序 H5 演示 ↗",
+        onClick: () => onSwitchPortal?.("miniapp"),
+      });
+    }
+
+    return {
+      selectedKeys: [currentKey],
+      items,
     };
-  }, [orgs, portal, activeScopeKey, onSwitchOrganization, onSwitchPortal]);
+  }, [orgs, portal, serviceMode, peerUrls, activeScopeKey, onSwitchOrganization, onSwitchPortal]);
 
   const roleSubLabel =
     portal === "admin"
@@ -187,7 +238,7 @@ export default function AdminLayout({
               onClick={() => (onGoHome || onNewChatTask)?.()}
               aria-label="返回默认首页"
             >
-              湖北省药事工作台
+              {brandTitle}
             </button>
           )}
 
@@ -446,15 +497,29 @@ export default function AdminLayout({
               </Dropdown>
 
               <Space size={2} style={{ flexShrink: 0 }}>
-                <Tooltip title="打开患者小程序 H5 演示">
-                  <Button
-                    type="text"
-                    size="small"
-                    icon={<MobileOutlined />}
-                    onClick={() => onSwitchPortal?.("miniapp")}
-                    aria-label="患者小程序"
-                  />
-                </Tooltip>
+                {(serviceMode !== "agent" || peerUrls?.shortage) && (
+                  <Tooltip
+                    title={
+                      serviceMode === "agent"
+                        ? "在新标签打开患者小程序（独立缺药服务）"
+                        : "打开患者小程序 H5 演示"
+                    }
+                  >
+                    <Button
+                      type="text"
+                      size="small"
+                      icon={<MobileOutlined />}
+                      onClick={() => {
+                        if (serviceMode === "agent" && peerUrls?.shortage) {
+                          window.open(`${peerUrls.shortage}/miniapp`, "_blank", "noopener,noreferrer");
+                        } else {
+                          onSwitchPortal?.("miniapp");
+                        }
+                      }}
+                      aria-label="患者小程序"
+                    />
+                  </Tooltip>
+                )}
                 {((portal === "commission" && activeScopeKey === "hubei") || portal === "admin") &&
                   (boot?.actor?.permissions || []).includes("manage_accounts") && (
                     <Popconfirm

@@ -31,7 +31,6 @@ import {
   FileTextOutlined,
   MedicineBoxOutlined,
   PlusOutlined,
-  ReadOutlined,
   SearchOutlined,
   UndoOutlined,
   UnorderedListOutlined,
@@ -39,8 +38,6 @@ import {
 import { Bar } from "@ant-design/plots";
 import { api } from "../api";
 import AdminLayout from "./AdminLayout";
-import AgentChatPane from "./AgentChatPane";
-import DrugCatalogPanel from "./DrugCatalogPanel";
 import InventoryForecastPanel from "./InventoryForecastPanel";
 import ApprovalCard from "./governance/ApprovalCard";
 import DecisionInbox from "./governance/DecisionInbox";
@@ -48,10 +45,8 @@ import DecisionInbox from "./governance/DecisionInbox";
 const { Text } = Typography;
 
 const NAV_TITLES = {
-  chat: "药事智能体",
   shortages: "缺药待办与调剂审批",
   inventory: "智能库管",
-  catalog: "本院药品与说明书资料库",
 };
 
 const SURPLUS_STATE_META = {
@@ -94,37 +89,18 @@ export default function HospitalView({
   onResetDemo,
   resetting,
   boot,
-  skills = [],
-  keyConfigured,
   refreshKey,
   isDark,
   onToggleTheme,
   onOpenMonograph,
   onDataChanged,
   onToast,
-  threads = [],
-  activeThread = null,
-  activeThreadId = null,
-  runningChat = false,
-  onNewChat,
-  onSelectThread,
-  onDeleteThread,
-  onSubmitChat,
-  onCancelChat,
-  onExportTurnBrief,
-  onExportTurnPdf,
-  onPreviewTurnDoc,
-  officeReady = false,
-  modelOptions = [],
-  defaultReasoningEffort = "",
-  reasoningEffortOptions = [],
-  onToggleTurnHandoff,
-  onRevealDone,
+  serviceMode = "all",
+  peerUrls = null,
 }) {
   const { notification } = AntdApp.useApp();
-  const [requestedNav, setActiveNav] = useState("shortages");
+  const [activeNav, setActiveNav] = useState("shortages");
   const canView = Boolean(boot?.actor?.permissions?.includes("view_overview"));
-  const activeNav = canView ? requestedNav : "chat";
   const [shortageTab, setShortageTab] = useState("patient");
   const [overview, setOverview] = useState(null);
   const [shortages, setShortages] = useState([]);
@@ -522,20 +498,10 @@ export default function HospitalView({
       badge: invSum?.high_risk_count ?? 0,
       urgent: (invSum?.high_risk_count ?? 0) > 0,
     },
-    {
-      key: "catalog",
-      label: "说明书资料库",
-      icon: <ReadOutlined />,
-    },
   ];
 
   const scopeGroups = useMemo(
     () => orgs.map((o) => ({ key: o.std_org_id, label: o.dept_name })),
-    [orgs]
-  );
-
-  const chatScopeOptions = useMemo(
-    () => orgs.map((o) => ({ value: o.std_org_id, label: o.dept_name, tag: o.hosp_level })),
     [orgs]
   );
 
@@ -1083,8 +1049,6 @@ export default function HospitalView({
   const reportingSurplus = surplusForm.document_type === "1";
   const surplusLimit = Math.min(10000, selectedModalDrug?.reportable_surplus_qty || 0);
 
-  const isChatView = activeNav === "chat";
-  const isNewChatActive = isChatView && (!activeThread || activeThread.turns.length === 0);
   const showMonthFilter = activeNav === "shortages";
 
   const isSelectedResolved =
@@ -1116,48 +1080,37 @@ export default function HospitalView({
   return (
     <AdminLayout
       portal="hospital"
+      serviceMode={serviceMode}
+      peerUrls={peerUrls}
+      brandTitle="缺药登记与库管后台"
       actorLabel={`${currentOrg?.dept_name || "医院端"} · 药剂科`}
       orgs={orgs}
       activeScopeKey={orgId}
       navItems={canView ? navItems : []}
       activeNav={activeNav}
       onSelectNav={setActiveNav}
-      onNewChatTask={() => {
-        onNewChat?.();
-        setActiveNav("chat");
-      }}
-      isNewChatActive={isNewChatActive}
-      threads={canView ? threads : []}
-      activeThreadId={activeThreadId}
-      onSelectThread={(id) => {
-        onSelectThread?.(id);
-        setActiveNav("chat");
-      }}
-      onDeleteThread={onDeleteThread}
+      onGoHome={() => setActiveNav("shortages")}
+      hideChatSidebar
       month={month}
       months={months}
       onChangeMonth={onChangeMonth}
       showMonthFilter={showMonthFilter}
       onSwitchPortal={onSwitchPortal}
       onSwitchOrganization={onSwitchOrganization}
-      onQuickSearchDrugs={() => setActiveNav("catalog")}
       onResetDemo={onResetDemo}
       resetting={resetting}
       boot={boot}
       isDark={isDark}
       onToggleTheme={onToggleTheme}
-      isChatView={isChatView}
       scrollResetKey={shortageTab}
       pageTitle={
-        isChatView
-          ? (canView && activeThread?.title) || "药事智能体"
-          : activeNav === "shortages"
-            ? shortageTopbarTitle
-            : `${currentOrg?.dept_name || "医院药师工作台"} · ${NAV_TITLES[activeNav] || ""}`
+        activeNav === "shortages"
+          ? shortageTopbarTitle
+          : `${currentOrg?.dept_name || "医院药师工作台"} · ${NAV_TITLES[activeNav] || ""}`
       }
       headerExtra={
         <Space size={10} wrap>
-          {boot?.actor?.is_simulated_account && (
+          {boot?.actor?.is_simulated_account && serviceMode !== "shortage" && (
             <Space size={6}>
               <Tag color="orange" style={{ margin: 0 }}>
                 模拟账号 · {boot.actor.role_name}
@@ -1167,7 +1120,7 @@ export default function HospitalView({
               </Button>
             </Space>
           )}
-          {!isChatView && activeNav === "shortages" && shortageTab === "patient" && kpi ? (
+          {activeNav === "shortages" && shortageTab === "patient" && kpi ? (
             <Space size={6} className="tabular-nums" wrap>
               <span className="wb-metric-chip">
                 本月登记 <strong>{kpi.registered}</strong> 笔
@@ -1177,7 +1130,7 @@ export default function HospitalView({
               </span>
             </Space>
           ) : null}
-          {!isChatView && activeNav === "shortages" && shortageTab === "surplus" ? (
+          {activeNav === "shortages" && shortageTab === "surplus" ? (
             <Space size={6} className="tabular-nums" wrap>
               <span className="wb-metric-chip">
                 短缺报缺 <strong style={{ color: token.colorWarning }}>{surplusSummary.shortage}</strong> 单
@@ -1190,42 +1143,10 @@ export default function HospitalView({
         </Space>
       }
     >
-      {/* 视图 0：WorkBuddy 对话任务视图 */}
-      {boot?.actor && !canView && <Empty description="当前角色没有查看供需全景与库存的权限" />}
-      {isChatView && canView && (
-        <AgentChatPane
-          thread={activeThread}
-          running={runningChat}
-          skills={skills}
-          strictSkills={Boolean(boot?.enabled_skills)}
-          actor={boot?.actor}
-          scope={orgId}
-          scopeOptions={chatScopeOptions}
-          onChangeScope={onChangeHospital}
-          month={month}
-          months={months}
-          onChangeMonth={onChangeMonth}
-          modelName={boot?.llm?.model || "deepseek-flash"}
-          modelOptions={modelOptions}
-          defaultReasoningEffort={defaultReasoningEffort}
-          reasoningEffortOptions={reasoningEffortOptions}
-          officeReady={officeReady}
-          keyConfigured={keyConfigured}
-          isDark={isDark}
-          onSubmitQuestion={onSubmitChat}
-          onCancelRun={onCancelChat}
-          onExportTurnBrief={onExportTurnBrief}
-          onExportTurnPdf={onExportTurnPdf}
-          onPreviewTurnDoc={onPreviewTurnDoc}
-          onToggleTurnHandoff={onToggleTurnHandoff}
-          onRevealDone={onRevealDone}
-          onOpenMonograph={onOpenMonograph}
-          onToast={onToast}
-        />
-      )}
+      {boot?.actor && !canView && <Empty description="当前角色没有查看缺药与库存的权限" />}
 
-      {/* 视图 1：缺药待办与调剂审批（省去顶部无关大卡，重排右栏：先看药学核查与备选，再填单并完成首屏签批） */}
-      {activeNav === "shortages" && (
+      {/* 视图 1：缺药待办与调剂审批 */}
+      {canView && activeNav === "shortages" && (
         <Flex vertical gap={12}>
           {boot?.actor && !(boot.actor.permissions || []).includes("approve_shortage") && (
             <Alert
@@ -1233,9 +1154,11 @@ export default function HospitalView({
               showIcon
               title={`当前角色「${boot.actor.role_name}」仅具备查看权限，缺少缺药核查审批授权；点击批准或快捷处置将触发服务端权限拦截并写入审计留痕。`}
               action={
-                <Button size="small" onClick={() => onSwitchOrganization?.("admin", "hubei")}>
-                  去运营后台调整权限
-                </Button>
+                serviceMode !== "shortage" ? (
+                  <Button size="small" onClick={() => onSwitchOrganization?.("admin", "hubei")}>
+                    去运营后台调整权限
+                  </Button>
+                ) : null
               }
             />
           )}
@@ -1623,8 +1546,8 @@ export default function HospitalView({
         </Flex>
       )}
 
-      {/* 视图 2：库存监测与 14 天智能备药（支持多情景推演、14天耗尽曲线与一键报缺/报余） */}
-      {activeNav === "inventory" && (
+      {/* 视图 2：智能库管（支持多情景推演、14天耗尽曲线与一键报缺/报余） */}
+      {canView && activeNav === "inventory" && (
         <InventoryForecastPanel
           mode="hospital"
           scope={orgId}
@@ -1636,21 +1559,7 @@ export default function HospitalView({
           onOpenMonograph={onOpenMonograph}
           onOpenSurplusModal={openSurplusModal}
           onOpenSurplusFromRow={openSurplusModalFromInventory}
-          onAskAgent={(prompt, skillIds = ["restock-dispatch", "shortage-substitution"]) => {
-            setActiveNav("chat");
-            onSubmitChat?.(prompt, skillIds, { startNewThread: true });
-          }}
           onToast={onToast}
-        />
-      )}
-
-      {/* 视图 3：本院药品目录与说明书资料库 */}
-      {activeNav === "catalog" && (
-        <DrugCatalogPanel
-          orgId={orgId}
-          orgName={currentOrg?.dept_name || ""}
-          refreshKey={refreshKey}
-          onOpenMonograph={onOpenMonograph}
         />
       )}
 
