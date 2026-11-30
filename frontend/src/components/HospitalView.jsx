@@ -57,6 +57,15 @@ const SURPLUS_STATE_META = {
 
 const SHORTAGE_STATUS_ORDER = ["待核实", "处理中", "已满足", "未解决"];
 
+function shortOrgLabel(deptName = "") {
+  if (!deptName) return "";
+  return deptName
+    .replace(/^(通城县|鹤峰县)/, "")
+    .replace(/社区卫生服务中心$/, "")
+    .replace(/中心卫生院$/, "")
+    .replace(/卫生院$/, "") || deptName;
+}
+
 function formatExpiryShort(row) {
   const days = Number(row.expiry_days_left);
   if (Number.isNaN(days)) return row.expire_date || "—";
@@ -203,6 +212,12 @@ export default function HospitalView({
   // 核心业务数据
   const [overview, setOverview] = useState(null);
   const [shortages, setShortages] = useState([]);
+  const [shortageMeta, setShortageMeta] = useState({
+    reviewMode: "alliance_lead",
+    leadOrgId: "",
+    leadOrgName: "",
+    allianceOrgs: [],
+  });
   const [surplusList, setSurplusList] = useState([]);
   const [drugCatalog, setDrugCatalog] = useState([]);
   const [orgInventoryBase, setOrgInventoryBase] = useState([]);
@@ -214,6 +229,7 @@ export default function HospitalView({
   const [invLoading, setInvLoading] = useState(false);
 
   // 列表筛选与分页状态
+  const [patientOrgFilter, setPatientOrgFilter] = useState("all");
   const [patientStatusFilter, setPatientStatusFilter] = useState("all");
   const [patientVerifyFilter, setPatientVerifyFilter] = useState("all");
   const [patientQuery, setPatientQuery] = useState("");
@@ -246,6 +262,8 @@ export default function HospitalView({
   const [altDrugId, setAltDrugId] = useState("");
   const [selectedDonorOrg, setSelectedDonorOrg] = useState("");
   const [approveChecked, setApproveChecked] = useState(false);
+  const [dispenseNote, setDispenseNote] = useState("");
+  const [dispenseChecked, setDispenseChecked] = useState(false);
   const [saving, setSaving] = useState(false);
   const [busyInboxId, setBusyInboxId] = useState(null);
   const [busySurplusId, setBusySurplusId] = useState(null);
@@ -267,12 +285,21 @@ export default function HospitalView({
 
   const quickInputRef = useRef(null);
   const currentOrg = orgs.find((o) => o.std_org_id === orgId);
+  const isMemberDispenseOnly =
+    shortageMeta.reviewMode === "member_dispense_only" ||
+    (shortageMeta.reviewMode !== "alliance_lead" && currentOrg?.is_ld_org === "0");
+  const isLeadReview = !isMemberDispenseOnly && (shortageMeta.reviewMode === "alliance_lead" || currentOrg?.is_ld_org === "1");
+  const leadOrgName = shortageMeta.leadOrgName || currentOrg?.dept_name || "牵头医院";
+  const leadOrgId = shortageMeta.leadOrgId || orgId;
 
   // 切换机构时重置选中与筛选，保持开屏回到概览态
   useEffect(() => {
     setSelectedReqId(null);
     setSelectedSurplusId(null);
     setSelectedInvId(null);
+    setPatientOrgFilter("all");
+    setPatientStatusFilter("all");
+    setPatientVerifyFilter("all");
     setPatientPage(1);
     setSurplusPage(1);
     setInvPage(1);
@@ -340,6 +367,12 @@ export default function HospitalView({
         if (!active) return;
         setOverview(ov);
         setShortages(sh?.items || []);
+        setShortageMeta({
+          reviewMode: sh?.review_mode || (currentOrg?.is_ld_org === "0" ? "member_dispense_only" : "alliance_lead"),
+          leadOrgId: sh?.lead_org_id || "",
+          leadOrgName: sh?.lead_org_name || "",
+          allianceOrgs: sh?.alliance_orgs || [],
+        });
         setSurplusList(sp?.items || []);
         setOrgInventoryBase(baseInv?.items || []);
         if (scenario === "baseline") {
@@ -398,10 +431,12 @@ export default function HospitalView({
     setAltDrugId(r.alternative_drug_id || "");
     setSelectedDonorOrg("");
     setApproveChecked(false);
+    setDispenseNote("");
+    setDispenseChecked(false);
   };
 
-  // 选中患者缺药单时，拉取临床校验与医共体调出源
-  const checkKey = selectedReq && selectedReq.std_org_id === orgId ? `${selectedReq.id}:${orgId}` : null;
+  // 选中患者缺药单时（仅牵头院审核态），按登记医院拉取临床校验与医共体调出源
+  const checkKey = selectedReq && !isMemberDispenseOnly ? `${selectedReq.id}:${selectedReq.std_org_id}` : null;
   const subCard = checkKey && checkResult?.key === checkKey ? checkResult.card : null;
 
   useEffect(() => {
@@ -411,7 +446,7 @@ export default function HospitalView({
     setSubLoading(true);
     setSelectedDonorOrg("");
     api
-      .substitution(selectedReq.std_drug_id, orgId)
+      .substitution(selectedReq.std_drug_id, selectedReq.std_org_id)
       .then((res) => active && setCheckResult({ key: checkKey, card: res }))
       .catch((e) => active && setCheckResult({ key: checkKey, error: e.message }))
       .finally(() => active && setSubLoading(false));
@@ -459,11 +494,13 @@ export default function HospitalView({
   }, [selectedReq, subCard, selectedDonorOrg, altDrugId]);
 
   const handleApproveVerify = async () => {
-    if (!subCard || !selectedReq || subLoading || !approveChecked) return;
+    if (!subCard || !selectedReq || subLoading || !approveChecked || isMemberDispenseOnly) return;
     setSaving(true);
     try {
       const donorObj = subCard?.same_drug_transfer_sources?.find((x) => x.std_org_id === selectedDonorOrg);
       const userText = resNote.trim();
+      const isMemberReq = selectedReq.std_org_id !== orgId;
+      const reviewPrefix = isMemberReq ? `${currentOrg?.dept_name || "牵头院"}中心药房复核` : "药师复核";
       let finalNote = "";
       if (donorObj) {
         const prefix = `拟联系${donorObj.dept_name}调剂（尚未发起调拨申请）`;
@@ -471,9 +508,13 @@ export default function HospitalView({
           ? userText.includes(donorObj.dept_name)
             ? userText
             : `【${prefix}】${userText}`
-          : `药师复核确认「${verifyType}」，已核验说明书。${prefix}（${statusVal}）`;
+          : `${reviewPrefix}确认「${verifyType}」，已核验说明书。${prefix}（${statusVal}）`;
       } else {
-        finalNote = userText || `药师复核确认为「${verifyType}」，当前状态：${statusVal}`;
+        finalNote =
+          userText ||
+          (isMemberReq
+            ? `${reviewPrefix}确认「${verifyType}」，统筹保障${selectedReq.dept_name}用药（${statusVal}）`
+            : `${reviewPrefix}确认为「${verifyType}」，当前状态：${statusVal}`);
       }
 
       await api.updateShortage(selectedReq.id, orgId, {
@@ -492,6 +533,31 @@ export default function HospitalView({
       setEditingResolved(false);
       onDataChanged?.();
       onToast?.(`缺药单 ${selectedReq.request_no} 已复核批准并同步至患者小程序。`, "success");
+    } catch (err) {
+      onToast?.(err.message, "error");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleConfirmMemberDispense = async () => {
+    if (!selectedReq || !dispenseChecked) return;
+    setSaving(true);
+    try {
+      const extra = dispenseNote.trim() || `${currentOrg?.dept_name || "本院"}已到药并完成发药办结`;
+      const baseNote = (selectedReq.resolution_note || "").trim();
+      const mergedNote = baseNote ? `${baseNote}；${extra}` : extra;
+      await api.updateShortage(selectedReq.id, orgId, {
+        verify_type: selectedReq.verify_type,
+        status: "已满足",
+        resolution_note: mergedNote.slice(0, 300),
+        alternative_drug_id: selectedReq.alternative_drug_id || "",
+        pharmacist_reviewed: true,
+      });
+      setDispenseNote("");
+      setDispenseChecked(false);
+      onDataChanged?.();
+      onToast?.(`单据 ${selectedReq.request_no} 已由本院确认发药办结并同步至患者小程序。`, "success");
     } catch (err) {
       onToast?.(err.message, "error");
     } finally {
@@ -709,36 +775,66 @@ export default function HospitalView({
     const byStatus = { 待核实: 0, 处理中: 0, 已满足: 0, 未解决: 0 };
     const zeroByStatus = { 待核实: 0, 处理中: 0, 已满足: 0, 未解决: 0 };
     const byVerify = new Map();
+    const byOrgMap = new Map();
+    for (const o of shortageMeta.allianceOrgs || []) {
+      byOrgMap.set(o.std_org_id, {
+        orgId: o.std_org_id,
+        deptName: o.dept_name,
+        isLead: o.is_ld_org === "1",
+        total: 0,
+        open: 0,
+      });
+    }
+    let dispenseReady = 0;
     for (const r of shortages) {
       byStatus[r.status] = (byStatus[r.status] || 0) + 1;
       if (r.current_stock === 0) {
         zeroByStatus[r.status] = (zeroByStatus[r.status] || 0) + 1;
       }
+      if (r.status === "处理中" && Boolean(r.pharmacist_reviewed)) {
+        dispenseReady += 1;
+      }
       const vt = r.verify_type || "待核实";
       byVerify.set(vt, (byVerify.get(vt) || 0) + 1);
+      const entry = byOrgMap.get(r.std_org_id) || {
+        orgId: r.std_org_id,
+        deptName: r.dept_name,
+        isLead: r.is_ld_org === "1",
+        total: 0,
+        open: 0,
+      };
+      entry.total += 1;
+      if (r.status === "待核实" || r.status === "处理中") entry.open += 1;
+      byOrgMap.set(r.std_org_id, entry);
     }
     const open = (byStatus["待核实"] || 0) + (byStatus["处理中"] || 0);
+    const resolved = byStatus["已满足"] || 0;
+    const resolveRate = shortages.length > 0 ? Number(((resolved / shortages.length) * 100).toFixed(1)) : 0;
     return {
       total: shortages.length,
       open,
+      dispenseReady,
+      resolveRate,
       byStatus,
       zeroByStatus,
+      byOrg: Array.from(byOrgMap.values()),
       byVerify: Array.from(byVerify.entries()).sort((a, b) => b[1] - a[1]),
     };
-  }, [shortages]);
+  }, [shortages, shortageMeta.allianceOrgs]);
 
   const filteredShortages = useMemo(() => {
     const q = patientQuery.trim().toLowerCase();
     return shortages.filter((r) => {
+      if (patientOrgFilter !== "all" && r.std_org_id !== patientOrgFilter) return false;
       if (patientStatusFilter !== "all" && r.status !== patientStatusFilter) return false;
       if (patientVerifyFilter !== "all" && (r.verify_type || "待核实") !== patientVerifyFilter) return false;
       if (q) {
-        const hay = `${r.common_name || ""} ${r.trade_name || ""} ${r.spec || ""} ${r.request_no || ""} ${r.patient_alias || ""} ${r.category_l1 || ""}`.toLowerCase();
+        const hay = `${r.common_name || ""} ${r.trade_name || ""} ${r.spec || ""} ${r.request_no || ""} ${r.patient_alias || ""} ${r.dept_name || ""} ${r.category_l1 || ""}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
     });
-  }, [shortages, patientStatusFilter, patientVerifyFilter, patientQuery]);
+  }, [shortages, patientOrgFilter, patientStatusFilter, patientVerifyFilter, patientQuery]);
 
   const pagedShortages = useMemo(() => {
     const start = (patientPage - 1) * pageSize;
@@ -920,7 +1016,7 @@ export default function HospitalView({
 
   const canReadCallback = Boolean(
     selectedReq &&
-      selectedReq.std_org_id === orgId &&
+      (selectedReq.std_org_id === orgId || isLeadReview) &&
       boot?.actor?.scope === orgId &&
       boot.actor.portal_type === "hospital" &&
       boot.actor.role_id === "hospital_pharmacist" &&
@@ -933,7 +1029,7 @@ export default function HospitalView({
   const surplusLimit = Math.min(10000, selectedModalDrug?.reportable_surplus_qty || 0);
 
   const isSimulated = scenario !== "baseline" && surgePct > 0;
-  const hasPatientFilter = patientStatusFilter !== "all" || patientVerifyFilter !== "all";
+  const hasPatientFilter = patientOrgFilter !== "all" || patientStatusFilter !== "all" || patientVerifyFilter !== "all";
   const hasSurplusFilter = surplusTypeFilter !== "all" || surplusStateFilter !== "all";
   const hasInvFilter = invCategoryFilter !== "all" || invRiskFilter !== "all";
 
@@ -942,6 +1038,36 @@ export default function HospitalView({
   // 筛选 Popover 内容
   const patientFilterContent = (
     <div className={popClass}>
+      {isLeadReview && shortageMeta.allianceOrgs.length > 1 && (
+        <>
+          <div className="ha-filter-section-title">登记机构</div>
+          <div className="ha-filter-chips" style={{ marginBottom: 12 }}>
+            <button
+              type="button"
+              className={`ha-filter-chip ${patientOrgFilter === "all" ? "is-active" : ""}`}
+              onClick={() => {
+                setPatientOrgFilter("all");
+                setPatientPage(1);
+              }}
+            >
+              全部医共体
+            </button>
+            {shortageMeta.allianceOrgs.map((o) => (
+              <button
+                key={o.std_org_id}
+                type="button"
+                className={`ha-filter-chip ${patientOrgFilter === o.std_org_id ? "is-active" : ""}`}
+                onClick={() => {
+                  setPatientOrgFilter(o.std_org_id);
+                  setPatientPage(1);
+                }}
+              >
+                {o.std_org_id === orgId ? "本院" : shortOrgLabel(o.dept_name)}
+              </button>
+            ))}
+          </div>
+        </>
+      )}
       <div className="ha-filter-section-title">办理状态</div>
       <div className="ha-filter-chips">
         {["all", ...SHORTAGE_STATUS_ORDER].map((st) => (
@@ -980,6 +1106,7 @@ export default function HospitalView({
             size="small"
             type="link"
             onClick={() => {
+              setPatientOrgFilter("all");
               setPatientStatusFilter("all");
               setPatientVerifyFilter("all");
               setPatientPage(1);
@@ -1132,7 +1259,7 @@ export default function HospitalView({
         onToggleCollapsed={() => setSidebarCollapsed((c) => !c)}
         activeNav={activeNav}
         onSelectNav={handleNavChange}
-        shortageCount={overview?.shortage_kpi?.open_requests ?? patientStats.open}
+        shortageCount={isMemberDispenseOnly ? patientStats.dispenseReady : patientStats.open}
         inventoryAlertCount={invStats.alertCount}
         onOpenQuickSearch={() => setQuickSearchOpen(true)}
         orgs={orgs}
@@ -1215,6 +1342,14 @@ export default function HospitalView({
         {boot?.actor && !canView && (
           <div className="ha-card" style={{ flex: 1, justifyContent: "center" }}>
             <div className="ha-empty-state">当前角色没有查看缺药与库存的权限</div>
+          </div>
+        )}
+
+        {canView && activeNav === "shortages" && shortageTab === "patient" && isMemberDispenseOnly && (
+          <div className="ha-alliance-banner">
+            <span>
+              医共体成员机构视角：本院患者缺药单由 <strong>{leadOrgName}中心药房</strong> 统一核查审批，本院仅查看进度并在到药后确认发药办结。
+            </span>
           </div>
         )}
 
@@ -1381,6 +1516,7 @@ export default function HospitalView({
                           type="button"
                           className="ha-pill-btn ha-pill-btn--sm"
                           onClick={() => {
+                            setPatientOrgFilter("all");
                             setPatientStatusFilter("all");
                             setPatientVerifyFilter("all");
                             setPatientQuery("");
@@ -1394,15 +1530,15 @@ export default function HospitalView({
                     <table className="ha-table">
                       <colgroup>
                         <col />
-                        <col style={{ width: 96 }} />
                         <col style={{ width: 112 }} />
+                        <col style={{ width: 108 }} />
                         <col style={{ width: 100 }} />
-                        <col style={{ width: 88 }} />
+                        <col style={{ width: 92 }} />
                       </colgroup>
                       <thead>
                         <tr>
                           <th>药品与患者</th>
-                          <th className="is-right">本院现存</th>
+                          <th className="is-right">{isLeadReview ? "登记院 / 中心" : "本院现存"}</th>
                           <th>归因</th>
                           <th>状态</th>
                           <th className="is-right" />
@@ -1412,6 +1548,7 @@ export default function HospitalView({
                         {pagedShortages.map((item) => {
                           const isSelected = selectedReqId === item.id;
                           const isLive = item.id?.startsWith("PR-LIVE-");
+                          const isFromMember = isLeadReview && item.std_org_id !== orgId;
                           const canQuick = item.status === "处理中" && Boolean(item.pharmacist_reviewed);
                           const isDone = item.status === "已满足" || item.status === "未解决";
                           return (
@@ -1425,6 +1562,7 @@ export default function HospitalView({
                                   <span className="ha-cell-name">
                                     {item.common_name} {item.spec}
                                   </span>
+                                  {isFromMember && <span className="ha-chip ha-chip--blue">{shortOrgLabel(item.dept_name)}</span>}
                                   {isLive && <span className="ha-chip ha-chip--red">新提交</span>}
                                   {item.storage_mode === "cold_chain" && <span className="ha-chip ha-chip--amber">冷链</span>}
                                 </div>
@@ -1436,7 +1574,11 @@ export default function HospitalView({
                                 <div className={item.current_stock === 0 ? "ha-text-red" : "ha-num-strong"}>
                                   {item.current_stock == null ? "—" : `${item.current_stock} ${item.pkg_unit}`}
                                 </div>
-                                <div className="ha-cell-sub">{item.source_channel || "小程序"}</div>
+                                <div className="ha-cell-sub">
+                                  {isFromMember
+                                    ? `中心 ${item.lead_stock == null ? "—" : `${item.lead_stock}${item.pkg_unit}`}`
+                                    : item.source_channel || "小程序"}
+                                </div>
                               </td>
                               <td>
                                 <div style={{ color: "var(--ha-text)" }}>{item.verify_type || "待核实"}</div>
@@ -1459,7 +1601,19 @@ export default function HospitalView({
                                 <div className="ha-cell-sub">{String(item.created_at || "").slice(5, 16)}</div>
                               </td>
                               <td className="is-right">
-                                {canQuick ? (
+                                {isMemberDispenseOnly ? (
+                                  <button
+                                    type="button"
+                                    className="ha-row-action"
+                                    style={canQuick ? { background: "var(--ha-blue-soft)", color: "var(--ha-blue)" } : undefined}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      syncFormFromReq(item);
+                                    }}
+                                  >
+                                    {canQuick ? "确认发药" : "查看"}
+                                  </button>
+                                ) : canQuick ? (
                                   <button
                                     type="button"
                                     className="ha-row-action"
@@ -1757,26 +1911,77 @@ export default function HospitalView({
                 <>
                   <div className="ha-overview-body">
                     <div className="ha-overview-head">
-                      <span className="ha-overview-label">全部患者缺药</span>
-                      <span className="ha-overview-meta">本月登记 {patientStats.total} 笔</span>
+                      <span className="ha-overview-label">
+                        {isLeadReview ? "医共体全部缺药" : "本院患者缺药"}
+                      </span>
+                      <span className="ha-overview-meta">
+                        {isMemberDispenseOnly ? `${shortOrgLabel(leadOrgName) || leadOrgName}统一审核` : `本月登记 ${patientStats.total} 笔`}
+                      </span>
                     </div>
                     <div className="ha-hero-metric">
-                      <span className="ha-hero-num">{patientStats.open}</span>
-                      <span className="ha-hero-unit">笔待处理</span>
+                      <span className="ha-hero-num">
+                        {isMemberDispenseOnly ? patientStats.dispenseReady : patientStats.open}
+                      </span>
+                      <span className="ha-hero-unit">
+                        {isMemberDispenseOnly ? "笔待发药确认" : "笔待审核处理"}
+                      </span>
                     </div>
                     <div className="ha-hero-substats">
-                      <span className="ha-text-amber">{patientStats.byStatus["待核实"] || 0} 待核实</span>
+                      <span className="ha-text-amber">
+                        {patientStats.byStatus["待核实"] || 0} {isMemberDispenseOnly ? "待中心审核" : "待核实"}
+                      </span>
                       <span className="ha-sep-dot">·</span>
                       <span>
                         <strong style={{ color: "var(--ha-text)" }}>{patientStats.byStatus["已满足"] || 0}</strong> 已满足
                       </span>
-                      {overview?.shortage_kpi?.resolve_rate != null && (
-                        <>
-                          <span className="ha-sep-dot">·</span>
-                          <span>满足率 {overview.shortage_kpi.resolve_rate}%</span>
-                        </>
-                      )}
+                      <span className="ha-sep-dot">·</span>
+                      <span>满足率 {patientStats.resolveRate}%</span>
                     </div>
+
+                    {isLeadReview && patientStats.byOrg.length > 1 && (
+                      <>
+                        <div className="ha-hr" />
+                        <div className="ha-section-title">
+                          <span>按登记机构</span>
+                          {patientOrgFilter !== "all" && (
+                            <button
+                              type="button"
+                              className="ha-esc-btn"
+                              onClick={() => {
+                                setPatientOrgFilter("all");
+                                setPatientPage(1);
+                              }}
+                            >
+                              清除
+                            </button>
+                          )}
+                        </div>
+                        <div className="ha-cat-list">
+                          {patientStats.byOrg.map((o) => {
+                            const active = patientOrgFilter === o.orgId;
+                            return (
+                              <button
+                                key={o.orgId}
+                                type="button"
+                                className={`ha-cat-row ${active ? "is-active" : ""}`}
+                                onClick={() => {
+                                  setPatientOrgFilter(active ? "all" : o.orgId);
+                                  setPatientPage(1);
+                                }}
+                              >
+                                <span className="ha-cat-left">
+                                  <span className="ha-cat-name">
+                                    {o.orgId === orgId ? `${o.deptName}（本院）` : shortOrgLabel(o.deptName)}
+                                  </span>
+                                  {o.open > 0 && <span className="ha-cat-warn">{o.open} 待办</span>}
+                                </span>
+                                <span className="ha-cat-count">{o.total}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </>
+                    )}
 
                     <div className="ha-hr" />
 
@@ -1860,7 +2065,7 @@ export default function HospitalView({
                     </div>
                   </div>
                   <div className="ha-inspector-footer">
-                    <span>点击左侧列表项开始核查审批</span>
+                    <span>{isMemberDispenseOnly ? "点击列表项查看进度或确认发药" : "点击左侧列表项开始核查审批"}</span>
                     <span className="ha-kbd">⌘K 搜索</span>
                   </div>
                 </>
@@ -1872,7 +2077,7 @@ export default function HospitalView({
                   <div className="ha-inspector-head">
                     <button type="button" className="ha-back-btn" onClick={() => setSelectedReqId(null)}>
                       <LeftOutlined style={{ fontSize: 11 }} />
-                      <span>全部患者缺药</span>
+                      <span>{isLeadReview ? "医共体全部缺药" : "本院患者缺药"}</span>
                     </button>
                     <button type="button" className="ha-link-btn" onClick={() => onOpenMonograph?.(selectedReq.std_drug_id)}>
                       <span>说明书</span>
@@ -1885,12 +2090,17 @@ export default function HospitalView({
                       {selectedReq.common_name} {selectedReq.spec}
                     </div>
                     <div className="ha-detail-meta">
-                      <span>{selectedReq.request_no}</span>
+                      <span>{selectedReq.dept_name}</span>
                       <span>·</span>
                       <span>
                         {selectedReq.patient_alias}（{selectedReq.age_group}）
                       </span>
                       {selectedReq.storage_mode === "cold_chain" && <span className="ha-chip ha-chip--amber">2-8℃冷链</span>}
+                    </div>
+                    <div className="ha-detail-meta" style={{ marginTop: 3 }}>
+                      <span>{selectedReq.request_no}</span>
+                      <span>·</span>
+                      <span>期望领药 {selectedReq.expected_date || "尽快"}</span>
                     </div>
 
                     <div className="ha-detail-kpi-row">
@@ -1900,14 +2110,19 @@ export default function HospitalView({
                       </div>
                       <div className="ha-detail-kpi-side">
                         <div className={selectedReq.current_stock === 0 ? "ha-text-red" : ""}>
-                          本院现存{" "}
+                          {isLeadReview && selectedReq.std_org_id !== orgId ? "登记院现存" : "本院现存"}{" "}
                           <strong>
                             {selectedReq.current_stock == null ? "无快照" : `${selectedReq.current_stock} ${selectedReq.pkg_unit}`}
                           </strong>
                         </div>
-                        <div style={{ fontSize: 11.5, color: "var(--ha-text-3)", marginTop: 2 }}>
-                          期望领药 {selectedReq.expected_date || "尽快"}
-                        </div>
+                        {isLeadReview && selectedReq.std_org_id !== orgId && (
+                          <div style={{ fontSize: 12, color: "var(--ha-blue)", marginTop: 2 }}>
+                            中心药房现存{" "}
+                            <strong>
+                              {selectedReq.lead_stock == null ? "—" : `${selectedReq.lead_stock} ${selectedReq.pkg_unit}`}
+                            </strong>
+                          </div>
+                        )}
                       </div>
                     </div>
 
@@ -1918,7 +2133,99 @@ export default function HospitalView({
                       </div>
                     )}
 
-                    {isSelectedResolved ? (
+                    {/* 成员卫生院视角：仅查看进度 & 对牵头院已审单据确认发药办结（不可代审） */}
+                    {isMemberDispenseOnly ? (
+                      selectedReq.status === "已满足" || selectedReq.status === "未解决" ? (
+                        <div className="ha-subcard">
+                          <div className="ha-subcard-head">
+                            <span className="ha-subcard-title">已办结留痕</span>
+                            <span className={`ha-chip ${selectedReq.status === "已满足" ? "ha-chip--green" : ""}`}>
+                              {selectedReq.status}
+                            </span>
+                          </div>
+                          <div className="ha-subcard-row">
+                            <span>核实归因</span>
+                            <strong style={{ color: "var(--ha-text)" }}>{selectedReq.verify_type}</strong>
+                          </div>
+                          <div style={{ marginTop: 10, fontSize: 12.5, lineHeight: 1.55, color: "var(--ha-text-2)" }}>
+                            {selectedReq.resolution_note || "已完成院内备药或发药办结。"}
+                          </div>
+                        </div>
+                      ) : selectedReq.status === "处理中" && Boolean(selectedReq.pharmacist_reviewed) ? (
+                        <>
+                          <div className="ha-subcard">
+                            <div className="ha-subcard-head">
+                              <span className="ha-subcard-title">中心药房审核结论</span>
+                              <span className="ha-chip ha-chip--blue">已审 · 待发药</span>
+                            </div>
+                            <div className="ha-subcard-row">
+                              <span>审核机构</span>
+                              <strong style={{ color: "var(--ha-text)" }}>{leadOrgName}中心药房</strong>
+                            </div>
+                            <div className="ha-subcard-row">
+                              <span>核实归因</span>
+                              <strong style={{ color: "var(--ha-text)" }}>{selectedReq.verify_type}</strong>
+                            </div>
+                            {selectedReq.alternative_drug_name && (
+                              <div className="ha-subcard-row">
+                                <span>备选参考</span>
+                                <span style={{ color: "var(--ha-text)" }}>{selectedReq.alternative_drug_name}</span>
+                              </div>
+                            )}
+                            {selectedReq.resolution_note && (
+                              <div style={{ marginTop: 8, fontSize: 12.5, lineHeight: 1.5, color: "var(--ha-text-2)" }}>
+                                {selectedReq.resolution_note}
+                              </div>
+                            )}
+                          </div>
+
+                          <div className="ha-subcard">
+                            <div className="ha-subcard-head">
+                              <span className="ha-subcard-title">本院到药发药确认</span>
+                            </div>
+                            <div style={{ marginTop: 4 }}>
+                              <label className="ha-field-label">发药备注（选填）</label>
+                              <Input
+                                size="small"
+                                value={dispenseNote}
+                                onChange={(e) => setDispenseNote(e.target.value)}
+                                placeholder="如：患者已持处方到本院药房领药"
+                              />
+                            </div>
+                            <label className="ha-confirm-box">
+                              <input
+                                type="checkbox"
+                                checked={dispenseChecked}
+                                onChange={(e) => setDispenseChecked(e.target.checked)}
+                              />
+                              <span>我已核对患者信息与药品，确认本院已完成发药办结</span>
+                            </label>
+                            <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 12 }}>
+                              <button
+                                type="button"
+                                className="ha-primary-btn"
+                                style={{ flex: 1, height: 34, fontSize: 13 }}
+                                disabled={!dispenseChecked || saving}
+                                onClick={handleConfirmMemberDispense}
+                              >
+                                <CheckOutlined style={{ fontSize: 12 }} />
+                                <span>{saving ? "提交中…" : "确认发药并同步小程序"}</span>
+                              </button>
+                            </div>
+                          </div>
+                        </>
+                      ) : (
+                        <div className="ha-subcard">
+                          <div className="ha-subcard-head">
+                            <span className="ha-subcard-title">等待牵头医院审核</span>
+                            <span className="ha-chip ha-chip--amber">{selectedReq.status}</span>
+                          </div>
+                          <div style={{ fontSize: 12.5, lineHeight: 1.6, color: "var(--ha-text-2)" }}>
+                            该单据已自动汇聚至 <strong>{leadOrgName}中心药房</strong> 缺药审批待办。成员卫生院不可代审；待中心药房核查通过并进入「处理中」后，本院可在此确认发药办结。
+                          </div>
+                        </div>
+                      )
+                    ) : isSelectedResolved ? (
                       <div className="ha-subcard">
                         <div className="ha-subcard-head">
                           <span className="ha-subcard-title">已办结留痕</span>

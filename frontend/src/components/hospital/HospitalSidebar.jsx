@@ -140,21 +140,39 @@ export default function HospitalSidebar({
   ];
 
   const orgMenuItems = useMemo(() => {
-    const items = [
-      {
-        type: "group",
-        label: "切换试点医疗机构",
-        children: orgs.map((o) => ({
+    const byAlliance = new Map();
+    for (const o of orgs) {
+      const key = o.ygt_name || "试点医疗机构";
+      if (!byAlliance.has(key)) byAlliance.set(key, []);
+      byAlliance.get(key).push(o);
+    }
+    const items = Array.from(byAlliance.entries()).map(([ygtName, list]) => ({
+      type: "group",
+      label: ygtName,
+      children: list.map((o) => {
+        const isLead = o.is_ld_org === "1";
+        return {
           key: `org:${o.std_org_id}`,
           label: (
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, minWidth: 176 }}>
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, minWidth: 210 }}>
               <span style={{ fontWeight: o.std_org_id === orgId ? 600 : 400 }}>{o.dept_name}</span>
-              <span style={{ fontSize: 11, opacity: 0.55 }}>{o.hosp_level}</span>
+              <span
+                style={{
+                  fontSize: 11,
+                  padding: "1px 6px",
+                  borderRadius: 999,
+                  background: isLead ? "rgba(0, 113, 227, 0.1)" : "rgba(100, 116, 139, 0.1)",
+                  color: isLead ? "#0071e3" : "#6b7280",
+                  flexShrink: 0,
+                }}
+              >
+                {isLead ? "中心药房" : "成员院"}
+              </span>
             </div>
           ),
-        })),
-      },
-    ];
+        };
+      }),
+    }));
     if (serviceMode !== "shortage") {
       items.push({ type: "divider" });
       items.push({ key: "portal:commission", label: "卫健委数字药政智能体" });
@@ -286,7 +304,9 @@ export default function HospitalSidebar({
                 <span className="ha-org-avatar">{orgInitial}</span>
                 <span className="ha-org-meta">
                   <div className="ha-org-name">{currentOrg?.dept_name || "通城县人民医院"}</div>
-                  <div className="ha-org-role">药剂科 · 切换机构</div>
+                  <div className="ha-org-role">
+                    {currentOrg?.is_ld_org === "0" ? "成员院 · 仅查看发药" : "中心药房 · 医共体"}
+                  </div>
                 </span>
               </button>
             </Dropdown>

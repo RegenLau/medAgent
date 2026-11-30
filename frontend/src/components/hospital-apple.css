@@ -560,6 +560,25 @@
   flex-shrink: 0;
 }
 
+.ha-alliance-banner {
+  margin-bottom: 12px;
+  padding: 9px 14px;
+  border-radius: 12px;
+  background: var(--ha-blue-soft);
+  color: var(--ha-text-2);
+  font-size: 12.5px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-shrink: 0;
+}
+
+.ha-alliance-banner strong {
+  color: var(--ha-text);
+  font-weight: 600;
+}
+
 .ha-workspace {
   flex: 1;
   min-height: 0;

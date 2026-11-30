@@ -2274,6 +2274,135 @@ class PharmacyWorkbenchTests(unittest.TestCase):
                 404,
             )
 
+    def test_50_alliance_lead_shortage_review_and_member_dispense_only(self):
+        from backend import shortage_app
+
+        self.addCleanup(seed_data.seed_all, force_reset=True)
+        with (
+            TestClient(shortage_app.app) as patient,
+            TestClient(shortage_app.app) as lead_client,
+            TestClient(shortage_app.app) as member_client,
+            TestClient(shortage_app.app) as sibling_client,
+            TestClient(shortage_app.app) as other_lead,
+        ):
+            # 1. 患者在成员卫生院（麦市镇卫生院 tc_ms）登记一笔缺药单
+            phone = "13900001234"
+            created = patient.post(
+                "/api/miniapp/shortages",
+                json={
+                    "std_org_id": "tc_ms",
+                    "std_drug_id": "YP-1004",
+                    "patient_alias": "周**",
+                    "age_group": "儿童",
+                    "source_channel": "拍处方解析",
+                    "requested_qty": 1,
+                    "expected_date": "2026-12-02",
+                    "contact_phone": phone,
+                },
+            )
+            self.assertEqual(created.status_code, 201)
+            req_id = created.json()["item"]["id"]
+
+            # 2. 牵头医院中心药房（通城县人民医院 tc_lead）自动汇聚看到成员院单据，并同时带出登记院与中心药房库存
+            self.assertEqual(lead_client.post("/api/session", json={"scope": "tc_lead"}).status_code, 200)
+            lead_res = lead_client.get("/api/shortages?scope=tc_lead&month=2026-11")
+            self.assertEqual(lead_res.status_code, 200)
+            lead_body = lead_res.json()
+            self.assertEqual(lead_body["review_mode"], "alliance_lead")
+            self.assertEqual(lead_body["lead_org_id"], "tc_lead")
+            self.assertEqual({o["std_org_id"] for o in lead_body["alliance_orgs"]}, {"tc_lead", "tc_js", "tc_ms"})
+            hit = next((r for r in lead_body["items"] if r["id"] == req_id), None)
+            self.assertIsNotNone(hit)
+            self.assertEqual(hit["std_org_id"], "tc_ms")
+            self.assertIsNotNone(hit["lead_stock"])
+
+            # 3. 牵头院可查成员院临床校验与回电号码；跨医共体牵头院和兄弟成员院均被隔离
+            self.assertEqual(lead_client.get("/api/substitution/YP-1004?org_id=tc_ms").status_code, 200)
+            self.assertEqual(lead_client.get(f"/api/shortages/{req_id}/contact").json()["phone"], phone)
+
+            self.assertEqual(member_client.post("/api/session", json={"scope": "tc_ms"}).status_code, 200)
+            member_res = member_client.get("/api/shortages?scope=tc_ms&month=2026-11").json()
+            self.assertEqual(member_res["review_mode"], "member_dispense_only")
+            self.assertEqual(member_res["lead_org_id"], "tc_lead")
+            self.assertTrue(all(r["std_org_id"] == "tc_ms" for r in member_res["items"]))
+            self.assertEqual(member_client.get(f"/api/shortages/{req_id}/contact").json()["phone"], phone)
+
+            self.assertEqual(sibling_client.post("/api/session", json={"scope": "tc_js"}).status_code, 200)
+            self.assertEqual(sibling_client.get("/api/substitution/YP-1004?org_id=tc_ms").status_code, 403)
+            self.assertEqual(sibling_client.get(f"/api/shortages/{req_id}/contact").status_code, 404)
+
+            self.assertEqual(other_lead.post("/api/session", json={"scope": "hf_lead"}).status_code, 200)
+            self.assertEqual(other_lead.get("/api/substitution/YP-1004?org_id=tc_ms").status_code, 403)
+            self.assertEqual(other_lead.get(f"/api/shortages/{req_id}/contact").status_code, 404)
+            self.assertEqual(
+                other_lead.patch(
+                    f"/api/shortages/{req_id}?scope=hf_lead",
+                    json={"verify_type": "临时断货", "status": "处理中", "pharmacist_reviewed": True},
+                ).status_code,
+                404,
+            )
+
+            # 4. 成员卫生院（tc_ms）尝试直接代审待核实单据 -> 服务端 403 拦截并写入 blocked 审计日志
+            blocked = member_client.patch(
+                f"/api/shortages/{req_id}?scope=tc_ms",
+                json={"verify_type": "临时断货", "status": "处理中", "resolution_note": "尝试代审", "pharmacist_reviewed": True},
+            )
+            self.assertEqual(blocked.status_code, 403)
+            with db.get_conn() as conn:
+                blk_rows = conn.execute(
+                    "SELECT result, action FROM ops_audit_logs WHERE action='成员机构越权审核拦截' AND result='blocked'"
+                ).fetchall()
+            self.assertTrue(blk_rows)
+
+            # 5. 牵头医院中心药房（tc_lead）审核通过进入处理中 -> 200
+            reviewed = lead_client.patch(
+                f"/api/shortages/{req_id}?scope=tc_lead",
+                json={
+                    "verify_type": "临时断货",
+                    "status": "处理中",
+                    "resolution_note": "通城县人民医院中心药房统筹调配至麦市镇卫生院",
+                    "pharmacist_reviewed": True,
+                },
+            )
+            self.assertEqual(reviewed.status_code, 200)
+            self.assertEqual(reviewed.json()["item"]["status"], "处理中")
+
+            # 6. 成员卫生院篡改核实归因 -> 403 拦截；按原审结论确认发药办结 -> 200 成功
+            tamper = member_client.patch(
+                f"/api/shortages/{req_id}?scope=tc_ms",
+                json={
+                    "verify_type": "院内未配备",
+                    "status": "已满足",
+                    "resolution_note": "篡改归因",
+                    "pharmacist_reviewed": True,
+                },
+            )
+            self.assertEqual(tamper.status_code, 403)
+
+            dispensed = member_client.patch(
+                f"/api/shortages/{req_id}?scope=tc_ms",
+                json={
+                    "verify_type": "临时断货",
+                    "status": "已满足",
+                    "resolution_note": "通城县人民医院中心药房统筹调配至麦市镇卫生院；本院已发药办结",
+                    "pharmacist_reviewed": True,
+                },
+            )
+            self.assertEqual(dispensed.status_code, 200)
+            self.assertEqual(dispensed.json()["item"]["status"], "已满足")
+
+            # 7. 办结后成员卫生院不可重开修改结论 -> 403 拦截
+            reopen = member_client.patch(
+                f"/api/shortages/{req_id}?scope=tc_ms",
+                json={
+                    "verify_type": "临时断货",
+                    "status": "处理中",
+                    "resolution_note": "尝试重开",
+                    "pharmacist_reviewed": True,
+                },
+            )
+            self.assertEqual(reopen.status_code, 403)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -109,9 +109,24 @@ def monograph_detail(std_drug_id: str, actor_ctx: dict[str, Any] = Depends(curre
         raise HTTPException(404, str(exc)) from None
 
 
+def _assert_substitution_scope(actor: str, org_id: str) -> None:
+    """允许牵头医院中心药房查看本医共体成员院的缺药临床校验与调出源。"""
+    try:
+        staff_scope(actor, org_id)
+        return
+    except HTTPException as exc:
+        if exc.status_code != 403:
+            raise
+    actor_org = analytics.get_org(actor)
+    target_org = analytics.get_org(org_id)
+    if actor_org and target_org and actor_org["is_ld_org"] == "1" and actor_org["ygt_id"] == target_org["ygt_id"]:
+        return
+    raise HTTPException(403, "当前演示身份不能访问该机构。")
+
+
 @core_data_router.get("/api/substitution/{std_drug_id}")
 def substitution_card(std_drug_id: str, org_id: str = Query(default="hf_lead"), actor: str = Depends(overview_actor)):
-    staff_scope(actor, org_id)
+    _assert_substitution_scope(actor, org_id)
     try:
         return analytics.get_shortage_substitution_check(std_drug_id, org_id)
     except ValueError as exc:
@@ -123,14 +138,48 @@ def get_shortages(
     scope: str | None = None,
     month: str = "",
     status: str = "",
+    include_alliance: bool = True,
     actor: str = Depends(overview_actor),
 ):
     target_scope = staff_scope(actor, scope)
     try:
-        items = analytics.list_patient_shortages(target_scope, month=month, status=status)
+        items = analytics.list_patient_shortages(
+            target_scope,
+            month=month,
+            status=status,
+            include_alliance=include_alliance,
+        )
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from None
-    return {"scope": target_scope, "items": items}
+    scope_org = analytics.get_org(target_scope)
+    if scope_org:
+        lead_org = analytics.get_alliance_lead_org(target_scope)
+        _, review_orgs = analytics.resolve_shortage_review_orgs(target_scope)
+        review_mode = "alliance_lead" if scope_org["is_ld_org"] == "1" else "member_dispense_only"
+        alliance_orgs = [
+            {
+                "std_org_id": o["std_org_id"],
+                "dept_name": o["dept_name"],
+                "is_ld_org": o["is_ld_org"],
+                "hosp_level": o["hosp_level"],
+            }
+            for o in review_orgs
+        ]
+        lead_org_id = lead_org["std_org_id"] if lead_org else target_scope
+        lead_org_name = lead_org["dept_name"] if lead_org else scope_org["dept_name"]
+    else:
+        review_mode = "oversight"
+        alliance_orgs = []
+        lead_org_id = ""
+        lead_org_name = ""
+    return {
+        "scope": target_scope,
+        "review_mode": review_mode,
+        "lead_org_id": lead_org_id,
+        "lead_org_name": lead_org_name,
+        "alliance_orgs": alliance_orgs,
+        "items": items,
+    }
 
 
 @core_data_router.get("/api/surplus")
@@ -682,17 +731,20 @@ def submit_patient_shortage(body: PatientShortageCreate, owner: str = Depends(pa
 @shortage_router.get("/api/shortages/{req_id}/contact")
 def patient_callback_number(req_id: str, actor_ctx: dict[str, Any] = Depends(current_actor_ctx)):
     if actor_ctx["portal_type"] != "hospital" or actor_ctx["role_id"] != "hospital_pharmacist":
-        raise HTTPException(403, "仅登记医院的审批药师可查看回电号码。")
+        raise HTTPException(403, "仅牵头医院审批药师或登记医院发药药师可查看回电号码。")
     require_permission(actor_ctx, "approve_shortage", category="shortage", action="查看回电号码", target=req_id)
+    _, review_orgs = analytics.resolve_shortage_review_orgs(str(actor_ctx["scope"]))
+    allowed_org_ids = [o["std_org_id"] for o in review_orgs]
+    marks = ",".join("?" for _ in allowed_org_ids)
     with get_conn() as conn:
         row = conn.execute(
-            """SELECT c.phone FROM patient_shortage_requests r
-               LEFT JOIN patient_shortage_contacts c ON c.request_id=r.id
-               WHERE r.id=? AND r.std_org_id=?""",
-            (req_id, actor_ctx["scope"]),
+            f"""SELECT c.phone FROM patient_shortage_requests r
+                LEFT JOIN patient_shortage_contacts c ON c.request_id=r.id
+                WHERE r.id=? AND r.std_org_id IN ({marks})""",
+            (req_id, *allowed_org_ids),
         ).fetchone()
         if not row:
-            raise HTTPException(404, "本院没有这笔登记。")
+            raise HTTPException(404, "本院及所属审批范围内没有这笔登记。")
         ops_service.record_audit_log(
             connection=conn,
             actor_ctx=actor_ctx,
@@ -729,6 +781,8 @@ def resolve_patient_shortage(
             pharmacist_reviewed=body.pharmacist_reviewed,
             actor_ctx=actor_ctx,
         )
+    except PermissionError as exc:
+        raise HTTPException(403, str(exc)) from None
     except ValueError as exc:
         raise HTTPException(404, str(exc)) from None
     return {"item": updated}

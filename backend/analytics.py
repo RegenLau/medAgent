@@ -65,6 +65,45 @@ def resolve_scope_orgs(scope: str) -> tuple[str, list[dict[str, Any]]]:
     raise ValueError(f"未知的统计范围：{scope}")
 
 
+def get_org(std_org_id: str) -> dict[str, Any] | None:
+    with get_conn() as conn:
+        row = conn.execute("SELECT * FROM orgs WHERE std_org_id=?", (std_org_id,)).fetchone()
+    return dict(row) if row else None
+
+
+def get_alliance_lead_org(std_org_id: str) -> dict[str, Any] | None:
+    """返回指定机构所属医共体的牵头医院（中心药房）；若独立建院则返回自身。"""
+    with get_conn() as conn:
+        org = conn.execute("SELECT * FROM orgs WHERE std_org_id=?", (std_org_id,)).fetchone()
+        if not org:
+            return None
+        if org["is_ld_org"] == "1":
+            return dict(org)
+        lead = conn.execute(
+            "SELECT * FROM orgs WHERE ygt_id=? AND is_ld_org='1' ORDER BY dept_id LIMIT 1",
+            (org["ygt_id"],),
+        ).fetchone()
+        return dict(lead) if lead else dict(org)
+
+
+def resolve_shortage_review_orgs(scope: str) -> tuple[str, list[dict[str, Any]]]:
+    """解析缺药审批汇聚范围：牵头医院中心药房汇聚全医共体，成员机构仅看本院。"""
+    with get_conn() as conn:
+        rows = [dict(r) for r in conn.execute("SELECT * FROM orgs ORDER BY ygt_id, is_ld_org DESC, dept_id")]
+    if scope == PROVINCE_SCOPE:
+        return PROVINCE_NAME, rows
+    ygt_matches = [r for r in rows if r["ygt_id"] == scope]
+    if ygt_matches:
+        return ygt_matches[0]["ygt_name"], ygt_matches
+    org = next((r for r in rows if r["std_org_id"] == scope), None)
+    if not org:
+        raise ValueError(f"未知的统计范围：{scope}")
+    if org["is_ld_org"] == "1":
+        alliance = [r for r in rows if r["ygt_id"] == org["ygt_id"]]
+        return org["ygt_name"], alliance
+    return org["dept_name"], [org]
+
+
 def month_bounds(month: str) -> tuple[str, str]:
     if month not in MONTHS:
         raise ValueError(f"不支持的月份：{month}")
@@ -1905,25 +1944,42 @@ def get_prescription_demand_summary(scope: str, month: str = DEFAULT_MONTH) -> d
     }
 
 
-def list_patient_shortages(scope: str, month: str = "", status: str = "", *, owner_hash: str | None = None) -> list[dict[str, Any]]:
-    _, orgs = resolve_scope_orgs(scope)
+def list_patient_shortages(
+    scope: str,
+    month: str = "",
+    status: str = "",
+    *,
+    owner_hash: str | None = None,
+    include_alliance: bool = False,
+) -> list[dict[str, Any]]:
+    _, orgs = resolve_shortage_review_orgs(scope) if include_alliance else resolve_scope_orgs(scope)
     org_ids = [o["std_org_id"] for o in orgs]
     marks = ",".join("?" for _ in org_ids)
+    snap_sql = inventory_snapshot_sql(month_bounds(month)[1] if month else SNAPSHOT_DATE)
+    stock_subquery = f"""
+        SELECT std_org_id, std_drug_id,
+               CASE WHEN MAX(snapshot_rows)=1 AND MAX(days_to_expiry)>0 THEN MAX(inventory_num)
+                    WHEN MAX(snapshot_rows)=1 AND MAX(days_to_expiry)<=0 THEN 0 END AS inventory_num
+        FROM {snap_sql}
+        GROUP BY std_org_id, std_drug_id
+    """
     sql = f"""
-        SELECT r.*, o.dept_name, o.ygt_name, o.hosp_level,
+        SELECT r.*, o.dept_name, o.ygt_id, o.ygt_name, o.hosp_level, o.is_ld_org,
+               COALESCE(lead_o.std_org_id, o.std_org_id) AS lead_org_id,
+               COALESCE(lead_o.dept_name, o.dept_name) AS lead_org_name,
                d.common_name, d.trade_name, d.spec, d.pkg_spec, d.pkg_unit, d.dose_form,
                d.category_l1, d.storage_mode, d.pediatric_tag, d.amend_date, d.image_url,
                i.inventory_num AS current_stock,
+               li.inventory_num AS lead_stock,
                COALESCE(alt.common_name, '') AS alternative_drug_name
         FROM patient_shortage_requests r
         JOIN orgs o ON o.std_org_id = r.std_org_id
+        LEFT JOIN orgs lead_o ON lead_o.ygt_id = o.ygt_id AND lead_o.is_ld_org = '1'
         JOIN drug_master d ON d.std_drug_id = r.std_drug_id
-        LEFT JOIN (
-            SELECT std_org_id, std_drug_id, CASE WHEN MAX(snapshot_rows)=1 AND MAX(days_to_expiry)>0 THEN MAX(inventory_num)
-                        WHEN MAX(snapshot_rows)=1 AND MAX(days_to_expiry)<=0 THEN 0 END AS inventory_num
-            FROM {inventory_snapshot_sql(month_bounds(month)[1] if month else SNAPSHOT_DATE)}
-            GROUP BY std_org_id, std_drug_id
-        ) i ON i.std_org_id = r.std_org_id AND i.std_drug_id = r.std_drug_id
+        LEFT JOIN ({stock_subquery}) i
+               ON i.std_org_id = r.std_org_id AND i.std_drug_id = r.std_drug_id
+        LEFT JOIN ({stock_subquery}) li
+               ON li.std_org_id = COALESCE(lead_o.std_org_id, o.std_org_id) AND li.std_drug_id = r.std_drug_id
         LEFT JOIN drug_master alt ON alt.std_drug_id = r.alternative_drug_id
         WHERE r.std_org_id IN ({marks})
     """
@@ -2028,9 +2084,15 @@ def update_patient_shortage(
     pharmacist_reviewed: bool = True,
     actor_ctx: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """医院药师核实并推进缺药处置闭环。"""
-    _, orgs = resolve_scope_orgs(scope)
+    """缺药处置闭环更新：牵头医院中心药房统筹审核全医共体，成员机构仅限对已审单据确认发药办结。"""
+    _, orgs = resolve_shortage_review_orgs(scope)
     allowed = {o["std_org_id"] for o in orgs}
+    scope_org = get_org(scope)
+    is_member_org = bool(scope_org and scope_org.get("is_ld_org") == "0")
+    lead_org = get_alliance_lead_org(scope) if is_member_org else None
+    lead_name = lead_org["dept_name"] if lead_org else "牵头医院"
+    blocked_detail: dict[str, Any] | None = None
+    blocked_target = ""
     with get_conn() as conn:
         conn.execute("BEGIN IMMEDIATE")
         cur = conn.execute(
@@ -2040,45 +2102,88 @@ def update_patient_shortage(
         ).fetchone()
         if not cur or cur["std_org_id"] not in allowed:
             raise ValueError("无权操作或未找到该缺药登记。")
-        if not pharmacist_reviewed and (status == "已满足" or alternative_drug_id):
-            raise ValueError("确认发药或选用备选品规前必须完成药师复核。")
-        if pharmacist_reviewed:
-            check = get_shortage_substitution_check(cur["std_drug_id"], cur["std_org_id"])
-            if alternative_drug_id:
-                if alternative_drug_id not in {d["std_drug_id"] for d in check["backup_candidates"]}:
-                    raise ValueError("所选备选品规未通过当前药品的核查。")
-                alt = conn.execute("SELECT * FROM drug_monographs WHERE std_drug_id=?", (alternative_drug_id,)).fetchone()
-                if not alt or missing_review_fields(dict(alt)):
-                    raise ValueError("所选备选品规的说明书核查字段不完整。")
-        resolved_at = cur["resolved_at"]
-        if status != cur["status"]:
-            resolved_at = f"{SNAPSHOT_DATE} {datetime.now().strftime('%H:%M:%S')}" if status == "已满足" else ""
-        conn.execute(
-            """
-            UPDATE patient_shortage_requests
-            SET verify_type=?, status=?, resolution_note=?, alternative_drug_id=?,
-                pharmacist_reviewed=?, resolved_at=?
-            WHERE id=?
-            """,
-            (
-                verify_type,
-                status,
-                resolution_note.strip(),
-                alternative_drug_id.strip(),
-                1 if pharmacist_reviewed else 0,
-                resolved_at,
-                req_id,
-            ),
-        )
+        if is_member_org:
+            # 成员卫生院不可代审、不可改归因/备选、不可重开已办结单据；仅可在中心药房审过（处理中）后确认发药办结
+            is_valid_dispense = (
+                bool(cur["pharmacist_reviewed"])
+                and cur["status"] == "处理中"
+                and status == "已满足"
+                and verify_type == cur["verify_type"]
+                and alternative_drug_id.strip() == (cur["alternative_drug_id"] or "")
+            )
+            if not is_valid_dispense:
+                blocked_target = f"{cur['request_no']} · {cur['common_name']}"
+                blocked_detail = {
+                    "scope": scope,
+                    "lead_org": lead_name,
+                    "current_status": cur["status"],
+                    "requested_status": status,
+                    "pharmacist_reviewed": bool(cur["pharmacist_reviewed"]),
+                }
+        if blocked_detail is None:
+            if not pharmacist_reviewed and (status == "已满足" or alternative_drug_id):
+                raise ValueError("确认发药或选用备选品规前必须完成药师复核。")
+            if pharmacist_reviewed and not is_member_org:
+                check = get_shortage_substitution_check(cur["std_drug_id"], cur["std_org_id"])
+                if alternative_drug_id:
+                    if alternative_drug_id not in {d["std_drug_id"] for d in check["backup_candidates"]}:
+                        raise ValueError("所选备选品规未通过当前药品的核查。")
+                    alt = conn.execute("SELECT * FROM drug_monographs WHERE std_drug_id=?", (alternative_drug_id,)).fetchone()
+                    if not alt or missing_review_fields(dict(alt)):
+                        raise ValueError("所选备选品规的说明书核查字段不完整。")
+            resolved_at = cur["resolved_at"]
+            if status != cur["status"]:
+                resolved_at = f"{SNAPSHOT_DATE} {datetime.now().strftime('%H:%M:%S')}" if status == "已满足" else ""
+            conn.execute(
+                """
+                UPDATE patient_shortage_requests
+                SET verify_type=?, status=?, resolution_note=?, alternative_drug_id=?,
+                    pharmacist_reviewed=?, resolved_at=?
+                WHERE id=?
+                """,
+                (
+                    verify_type,
+                    status,
+                    resolution_note.strip(),
+                    alternative_drug_id.strip(),
+                    1 if (pharmacist_reviewed or is_member_org) else 0,
+                    resolved_at,
+                    req_id,
+                ),
+            )
+            if actor_ctx is not None:
+                record_audit_log(
+                    connection=conn,
+                    actor_ctx=actor_ctx,
+                    category="shortage",
+                    action="成员机构确认发药办结" if is_member_org else "核查并更新缺药处置",
+                    target=f"{cur['request_no']} · {cur['common_name']}",
+                    detail={
+                        "scope": scope,
+                        "registered_org": cur["std_org_id"],
+                        "review_mode": "member_dispense_only" if is_member_org else "alliance_lead",
+                        "verify_type": verify_type,
+                        "alternative_drug_id": alternative_drug_id,
+                        "previous_status": cur["status"],
+                        "previous_resolved_at": cur["resolved_at"],
+                        "status": status,
+                        "resolved_at": resolved_at,
+                    },
+                )
+    if blocked_detail is not None:
         if actor_ctx is not None:
             record_audit_log(
-                connection=conn, actor_ctx=actor_ctx, category="shortage", action="核查并更新缺药处置",
-                target=f"{cur['request_no']} · {cur['common_name']}",
-                detail={"scope": scope, "verify_type": verify_type, "alternative_drug_id": alternative_drug_id,
-                        "previous_status": cur["status"], "previous_resolved_at": cur["resolved_at"],
-                        "status": status, "resolved_at": resolved_at},
+                actor_ctx=actor_ctx,
+                category="shortage",
+                action="成员机构越权审核拦截",
+                target=blocked_target,
+                result="blocked",
+                detail=blocked_detail,
             )
-    rows = list_patient_shortages(scope)
+        raise PermissionError(
+            f"成员卫生院不可代审或修改审核结论，须由「{lead_name}中心药房」审核进入处理中后，方可由本院确认发药办结。"
+        )
+    rows = list_patient_shortages(scope, include_alliance=True)
     return next(r for r in rows if r["id"] == req_id)
 
 
