@@ -1979,6 +1979,175 @@ class PharmacyWorkbenchTests(unittest.TestCase):
                 self.assertEqual(img_resp.status_code, 200)
                 self.assertTrue(img_resp.content.startswith(b"\x89PNG"))
 
+    def test_47_adaptive_multimodal_chat_reasoning_and_no_forced_tools(self):
+        import io
+        import json
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from PIL import Image
+
+        self.addCleanup(seed_data.seed_all, force_reset=True)
+        labels = {t["id"]: t["label"] for t in ops_service.MCP_TOOL_CATALOG}
+
+        # 1. 兼容 DeepSeek Harness 原生 reasoning 块与 tool-call 块
+        reasoning_event = {
+            "type": "assistant/message",
+            "data": {
+                "message": {
+                    "content": [
+                        {"type": "reasoning", "text": "用户只问图片内容，不需要查缺药台账。"},
+                        {"type": "tool-call", "id": "c1", "name": "mcp__pharmacy__query_supply_shortage", "arguments": {}},
+                    ]
+                }
+            },
+        }
+        self.assertEqual(
+            dsh_agent._extract_thinking_chunks(reasoning_event),
+            ["用户只问图片内容，不需要查缺药台账。"],
+        )
+        self.assertIsNone(
+            dsh_agent._extract_stream_event(
+                reasoning_event,
+                tool_label_map=labels,
+                seen_trace_count=0,
+                emitted_text_started=False,
+                allow_without_trace=True,
+            )
+        )
+
+        # 2. 未指定技能时的识图与自由追问提示词，不强制套用 /adhoc-topic-report 与必调库指令
+        img_prompt = dsh_agent.build_chat_prompt(
+            [],
+            "2026-11",
+            "图片上什么内容",
+            attachments=[{"filename": "wall.png", "kind": "image", "image_blocks": [{"type": "image", "data": "x", "mimeType": "image/png"}]}],
+        )
+        self.assertNotIn("/adhoc-topic-report", img_prompt)
+        self.assertNotIn("请先调用合适的只读药学 MCP 工具获取真实数据，再回答用户问题", img_prompt)
+        self.assertIn("切勿为普通识图或无关问题调用业务查询工具", img_prompt)
+
+        followup_prompt = dsh_agent.build_chat_prompt([], "2026-11", "图里左下角是什么")
+        self.assertNotIn("/adhoc-topic-report", followup_prompt)
+        self.assertIn("不要无关调用药学查询工具", followup_prompt)
+
+        # 3. 端到端：未选技能上传图片 + 二轮续聊，0 工具调用正常流式返回真实 reasoning 与正文，且状态不含「规划只读药学工具」
+        img_buf = io.BytesIO()
+        Image.new("RGB", (32, 32), color=(40, 160, 90)).save(img_buf, format="PNG")
+        png_bytes = img_buf.getvalue()
+
+        cfg = dict(
+            ops_service.get_effective_llm_settings(),
+            key_configured=True,
+            api_key="local-fixture",
+            base_url="http://127.0.0.1",
+        )
+        seen_patch_tools: list[str] = []
+
+        def make_fake_harness(**kwargs):
+            patch_path = kwargs["patches"][0]
+            patch_data = json.loads(Path(patch_path).read_text(encoding="utf-8"))
+            mcp_args = patch_data[-1]["insert"][0]["config"]["args"]
+            seen_patch_tools.append(mcp_args[4])
+
+            class _Sess:
+                def run(self, inp, on_notification=None):
+                    if on_notification:
+                        on_notification(
+                            SimpleNamespace(
+                                method="session.event",
+                                payload={
+                                    "event": {
+                                        "type": "assistant/message",
+                                        "data": {
+                                            "message": {
+                                                "content": [
+                                                    {"type": "reasoning", "text": "这是一张普通图片，直接描述画面内容即可。"},
+                                                    {"type": "text", "text": "这是一张绿色纯色测试图。"},
+                                                ]
+                                            }
+                                        },
+                                    }
+                                },
+                            )
+                        )
+                    return SimpleNamespace(finish_reason="completed", final_response="这是一张绿色纯色测试图。")
+
+            class _H:
+                def __enter__(self):
+                    return self
+
+                def __exit__(self, *a):
+                    return None
+
+                def start_session(self, sid=None):
+                    return _Sess()
+
+                def resume_session(self, sid=None):
+                    return _Sess()
+
+            return _H()
+
+        with TestClient(main.app) as client:
+            hdr = {"x-dsh-session": client.post("/api/session", json={"scope": "hubei"}).json()["ticket"]}
+            up = client.post(
+                "/api/agent/attachments",
+                headers=hdr,
+                files={"file": ("desktop.png", png_bytes, "image/png")},
+                data={"scope": "hubei"},
+            )
+            self.assertEqual(up.status_code, 201)
+            att_id = up.json()["item"]["id"]
+
+            with patch.object(dsh_agent, "get_effective_llm_settings", return_value=cfg), \
+                 patch.object(dsh_agent, "DeepSeekHarness", side_effect=make_fake_harness), \
+                 patch.object(dsh_agent, "_read_trace", return_value=[]):
+                with client.stream(
+                    "POST",
+                    "/api/agent/chat/stream",
+                    headers=hdr,
+                    json={
+                        "thread_id": "th-img-adaptive-01",
+                        "scope": "hubei",
+                        "month": "2026-11",
+                        "skill_hint": "",
+                        "skill_hints": [],
+                        "attachment_ids": [att_id],
+                        "question": "图片上什么内容",
+                    },
+                ) as resp:
+                    self.assertEqual(resp.status_code, 200)
+                    body1 = "".join(resp.iter_text())
+
+                self.assertIn("正在查看图片并思考", body1)
+                self.assertNotIn("正在规划只读药学工具", body1)
+                self.assertIn("event: thinking\n", body1)
+                self.assertIn("这是一张普通图片，直接描述画面内容即可。", body1)
+                self.assertIn("event: token\n", body1)
+                self.assertIn("event: done\n", body1)
+                self.assertNotIn("event: tool_call\n", body1)
+                self.assertIn("lookup_drug_monograph", seen_patch_tools[0])
+
+                # 二轮追问无新附件，同样可 0 工具调用完成
+                with client.stream(
+                    "POST",
+                    "/api/agent/chat/stream",
+                    headers=hdr,
+                    json={
+                        "thread_id": "th-img-adaptive-01",
+                        "scope": "hubei",
+                        "month": "2026-11",
+                        "skill_hint": "",
+                        "skill_hints": [],
+                        "question": "主要是什么颜色",
+                    },
+                ) as resp2:
+                    self.assertEqual(resp2.status_code, 200)
+                    body2 = "".join(resp2.iter_text())
+
+                self.assertIn("event: done\n", body2)
+                self.assertNotIn("event: error\n", body2)
+                self.assertNotIn("正在规划只读药学工具", body2)
+
 
 if __name__ == "__main__":
     unittest.main()

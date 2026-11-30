@@ -944,7 +944,7 @@ async def agent_chat_stream(body: AgentChatRequest, actor_ctx: dict[str, Any] = 
         "use_agent",
         category="agent",
         action="调用药事智能体问数",
-        target=body.skill_hint or "adhoc-topic-report",
+        target=body.skill_hint or (",".join(body.skill_hints) if body.skill_hints else "general-chat"),
     )
     if body.month not in MONTHS:
         raise HTTPException(422, "不支持的统计月份。")
@@ -953,7 +953,7 @@ async def agent_chat_stream(body: AgentChatRequest, actor_ctx: dict[str, Any] = 
     if len(clean_question) < 2 and not body.attachment_ids:
         raise HTTPException(422, "请输入至少 2 个字的问题，或上传图片/文档附件。")
     if not clean_question and body.attachment_ids:
-        clean_question = "请结合上传的图片或附件内容进行分析，并按药学合规要求给出核查要点与建议。"
+        clean_question = "请查看并解读上传的图片或附件内容。"
 
     clean_model = (body.model or "").strip() if body.model is not None else ""
     if clean_model and any(ch.isspace() or ord(ch) < 32 for ch in clean_model):
@@ -1070,13 +1070,13 @@ async def agent_chat_stream(body: AgentChatRequest, actor_ctx: dict[str, Any] = 
             turn_record = {
                 "id": f"turn-{res['turn_id'][:12]}",
                 "question": clean_question,
-                "skillId": res.get("skill") or body.skill_hint,
-                "skillIds": res.get("skills") or requested_skills or [body.skill_hint],
+                "skillId": res.get("skill") or body.skill_hint or "general-chat",
+                "skillIds": res.get("skills") if "skills" in res else requested_skills,
                 "attachments": res.get("attachments") or [],
                 "reasoningEffort": res.get("reasoning_effort") or "",
                 "thinkingText": res.get("thinking_text") or "",
                 "running": False,
-                "statusMsg": "分析完成，正文待复核",
+                "statusMsg": "分析完成",
                 "streamText": res.get("answer") or "",
                 "revealDone": True,
                 "toolEvents": collected_tool_events or res.get("trace_steps") or [],
@@ -1101,7 +1101,7 @@ async def agent_chat_stream(body: AgentChatRequest, actor_ctx: dict[str, Any] = 
                 actor_ctx=actor_ctx,
                 category="agent",
                 action="调用智能体问数",
-                target=",".join(res.get("skills") or [res.get("skill") or body.skill_hint]),
+                target=",".join(res.get("skills") or [res.get("skill") or body.skill_hint or "general-chat"]),
                 result="success",
                 detail={
                     "scope": target_scope,
@@ -1122,7 +1122,7 @@ async def agent_chat_stream(body: AgentChatRequest, actor_ctx: dict[str, Any] = 
                 actor_ctx=actor_ctx,
                 category="agent",
                 action="调用智能体问数",
-                target=body.skill_hint or "adhoc-topic-report",
+                target=body.skill_hint or (",".join(body.skill_hints) if body.skill_hints else "general-chat"),
                 result="failed",
                 detail={"scope": target_scope, "thread_id": thread_id, "error": err_msg[:200]},
             )

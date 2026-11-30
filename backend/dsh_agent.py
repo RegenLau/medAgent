@@ -88,15 +88,13 @@ def build_chat_prompt(
     *,
     attachments: list[dict[str, Any]] | None = None,
 ) -> str:
-    """将单技能或多技能组合为安全的沙箱指令；混用月报技能时要求输出 Markdown 而非纯 JSON。"""
+    """将单技能、多技能或自由多模态提问组合为安全的沙箱指令；混用月报技能时要求输出 Markdown 而非纯 JSON。"""
     chat_skills = [s for s in active_skills if s != "monthly-redhead-report"]
     include_monthly = "monthly-redhead-report" in active_skills
 
     prefix = " ".join(f"/{s}" for s in chat_skills)
     if prefix:
         prefix += " "
-    elif not include_monthly:
-        prefix = "/adhoc-topic-report "
 
     extra_notes: list[str] = []
     if include_monthly:
@@ -109,10 +107,7 @@ def build_chat_prompt(
 
     att_sections: list[str] = []
     if attachments:
-        extra_notes.append(
-            "用户随本轮消息上传了图片或文档附件（见下方解析内容或随附图像块）。"
-            "请结合附件内容作答；若问题涉及院内/省内实时库存、缺药台账、处方数据或药品说明书核查，仍须先调用对应只读药学 MCP 工具核实。"
-        )
+        extra_notes.append("用户随本轮消息上传了图片或文档附件（见下方解析内容或随附图像块）。")
         for idx, att in enumerate(attachments, start=1):
             fname = att.get("filename", f"附件{idx}")
             kind = att.get("kind", "document")
@@ -131,10 +126,31 @@ def build_chat_prompt(
                 att_sections.append(header)
 
     extra_text = "".join(extra_notes)
+    if attachments:
+        if active_skills:
+            guidance = (
+                "请先查看并理解用户上传的图片或附件内容；仅当问题或附件涉及院内/省内实时库存、缺药登记、"
+                "处方消耗、余缺撮合或药品说明书核查，或满足已选技能的必要核查项时，再调用对应的只读药学 MCP 工具，"
+                "切勿为普通识图或无关问题调用业务查询工具："
+            )
+        else:
+            guidance = (
+                "请直接识别并理解用户上传的图片或附件内容来回答；仅当用户追问或内容明确涉及院内/省内实时库存、"
+                "缺药台账、处方数据或药品说明书核查时，再按需调用对应的只读药学 MCP 工具，"
+                "切勿为普通识图或无关问题调用业务查询工具："
+            )
+    elif active_skills:
+        guidance = "请先调用合适的只读药学 MCP 工具获取真实数据，再回答用户问题："
+    else:
+        guidance = (
+            "请根据用户的实际问题作答：如果问题涉及院内/省内实时库存、缺药登记、门急诊处方消耗、余缺撮合或药品说明书核查，"
+            "必须先调用对应的只读药学 MCP 工具获取真实数据，绝不编造数字；"
+            "如果只是追问上轮图片/附件内容、日常咨询或与院内/省内业务数据库无关的问题，请直接作答，不要无关调用药学查询工具："
+        )
+
     base = (
         f"{prefix}当前统计默认月份为 {month}（样本覆盖 2026-09 至 2026-11 截至 2026-11-28）。"
-        f"{extra_text}"
-        f"请先调用合适的只读药学 MCP 工具获取真实数据，再回答用户问题：\n{question}"
+        f"{extra_text}{guidance}\n{question}"
     )
     if att_sections:
         base += "\n\n【用户上传参考材料】\n" + "\n\n".join(att_sections)
@@ -195,7 +211,8 @@ def build_sandbox_patch(
                 "personaPrefix": (
                     "你是部署在湖北省卫健委大数据中心架构下的「药事智能体」，"
                     "依托云药房库存与余缺数据、脱敏门急诊处方消耗数据及 AI 数智人药师说明书与 DDI 知识库，提供专业药品供需监测、缺药备选核查与智能备药分析。"
-                    "你必须先调用绑定的只读药学 MCP 工具获取真实数据后再作答，绝不编造数字，"
+                    "当问题涉及院内或省内实时库存、缺药登记、处方消耗、余缺撮合或药品说明书与相互作用核查时，必须先调用对应的只读药学 MCP 工具获取真实数据后再作答，绝不编造数字；"
+                    "若用户仅要求识别或解读上传的图片/附件，或提出与院内/省内业务数据库无关的问题，请直接依据实际内容作答，不要无关调用药学查询工具。"
                     "严守医疗合规红线：处方诊断不等同于疾病发病率；替代建议仅供医师与药师评估参考。"
                 )
             },
@@ -439,7 +456,7 @@ def _extract_stream_event(
     blocks = message.get("content", [])
     if not isinstance(blocks, list):
         return None
-    if any(isinstance(b, dict) and b.get("type") == "tool_use" for b in blocks):
+    if any(isinstance(b, dict) and b.get("type") in ("tool_use", "tool-call") for b in blocks):
         return None
     text_parts = [
         str(b.get("text") or "")
@@ -455,7 +472,7 @@ def _extract_stream_event(
 
 
 def _extract_thinking_chunks(event: dict[str, Any]) -> list[str]:
-    """提取 assistant/message 中的思考过程块（开启 reasoning_effort 时由模型返回）。"""
+    """提取 assistant/message 中的真实思考过程块（兼容 DSH reasoning 与 thinking 字段）。"""
     if event.get("type") != "assistant/message":
         return []
     message = event.get("data", {}).get("message", {})
@@ -464,10 +481,17 @@ def _extract_thinking_chunks(event: dict[str, Any]) -> list[str]:
         return []
     out: list[str] = []
     for b in blocks:
-        if isinstance(b, dict) and b.get("type") == "thinking":
+        if not isinstance(b, dict):
+            continue
+        btype = b.get("type")
+        if btype == "reasoning":
+            t = str(b.get("text") or b.get("reasoning") or "").strip()
+        elif btype == "thinking":
             t = str(b.get("thinking") or b.get("text") or "").strip()
-            if t:
-                out.append(t)
+        else:
+            continue
+        if t:
+            out.append(t)
     return out
 
 
@@ -506,11 +530,19 @@ def run_workbuddy_chat(
         if rec is not None and not rec["enabled"]:
             raise ValueError(f"技能「{rec['name']}」已在运营后台停用，请联系管理员。")
 
-    active_skills = resolve_chat_skills(skill_hint, skill_hints)
     enabled_skills = list_skills(only_enabled=True)
     enabled_map = {s["skill_id"]: s for s in enabled_skills}
+    if requested_ids:
+        active_skills = resolve_chat_skills(skill_hint, skill_hints)
+    else:
+        # 未显式指定技能时交由模型按实际问题决定是否调用只读药学工具，不强制套用 /adhoc-topic-report
+        active_skills = []
+
     allowed_tools: list[str] = []
-    for sid in active_skills:
+    tool_source_ids = active_skills or [
+        s["skill_id"] for s in enabled_skills if s.get("category") != "report"
+    ]
+    for sid in tool_source_ids:
         for tool_name in (enabled_map.get(sid) or {}).get("allowed_tools") or []:
             if tool_name not in allowed_tools:
                 allowed_tools.append(tool_name)
@@ -594,7 +626,7 @@ def run_workbuddy_chat(
                     tool_label_map=tool_label_map,
                     seen_trace_count=seen_trace_count,
                     emitted_text_started=emitted_text_started,
-                    allow_without_trace=bool(att_list),
+                    allow_without_trace=bool(att_list) or not active_skills,
                 )
                 if mapped:
                     if mapped["type"] == "token":
@@ -604,7 +636,16 @@ def run_workbuddy_chat(
             full_prompt = build_chat_prompt(active_skills, month, question, attachments=att_list or None)
             payload_input = build_chat_content_blocks(full_prompt, att_list or None)
 
-            emit({"type": "status", "message": "药事智能体正在解析问题并规划只读药学工具..."})
+            has_image_att = any(a.get("kind") == "image" for a in att_list)
+            if has_image_att:
+                init_status = "正在查看图片并思考..."
+            elif att_list:
+                init_status = "正在读取附件并思考..."
+            elif active_skills:
+                init_status = "正在分析问题并按需调用只读药学工具..."
+            else:
+                init_status = "正在思考..."
+            emit({"type": "status", "message": init_status})
             watcher = threading.Thread(target=watch_trace, daemon=True)
             watcher.start()
             resumed_ok = False
@@ -631,7 +672,12 @@ def run_workbuddy_chat(
                             try:
                                 session = harness.resume_session(session_id)
                                 resumed_ok = True
-                                emit({"type": "status", "message": "已恢复持久化会话上下文，正在分析..."})
+                                resume_status = (
+                                    "已恢复会话上下文，正在查看图片并思考..."
+                                    if has_image_att
+                                    else ("已恢复会话上下文，正在读取附件并思考..." if att_list else "已恢复会话上下文，正在思考...")
+                                )
+                                emit({"type": "status", "message": resume_status})
                             except Exception:
                                 session = harness.start_session(session_id)
                                 resumed_ok = False
@@ -656,8 +702,8 @@ def run_workbuddy_chat(
                 req_tool = (enabled_map.get(sid) or {}).get("required_tool") or ""
                 if req_tool and req_tool not in actual_tools:
                     missing_tools.append(req_tool)
-            # 无附件纯问数场景强制至少调用 1 个只读 MCP 工具；随附图片或文档时允许基于附件内容直接作答，但仍遵守技能必选工具约束
-            if (not att_list and not actual_tools) or missing_tools:
+            # 显式指定药学技能且无附件时，要求至少调用 1 个只读 MCP 工具并满足必选工具约束；自由问答或随附图片/文档时按实际需要决定是否调库
+            if (active_skills and not att_list and not actual_tools) or missing_tools:
                 raise ValueError("缺少该项分析所需的数据查询回执，请重新核查。")
             cited_ids = {
                 t["args"].get("std_drug_id") for t in traces if t["tool"] == "lookup_drug_monograph"
@@ -666,7 +712,7 @@ def run_workbuddy_chat(
 
             return {
                 "question": question,
-                "skill": active_skills[0],
+                "skill": active_skills[0] if active_skills else ("multimodal-chat" if att_list else "general-chat"),
                 "skills": active_skills,
                 "answer": answer,
                 "thinking_text": "\n\n".join(thinking_parts).strip(),

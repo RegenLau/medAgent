@@ -1012,11 +1012,6 @@ export default function AgentChatPane({
       : overrideSkillIds
         ? [overrideSkillIds]
         : [];
-    const defaultChatSkill =
-      allSkills.find((s) => s.id === "adhoc-topic-report")?.id ||
-      allSkills.find((s) => s.category !== "report")?.id ||
-      allSkills[0]?.id ||
-      "adhoc-topic-report";
     const inferredMonthly =
       selectedSkillIds.length === 0 &&
       readyAttachments.length === 0 &&
@@ -1024,6 +1019,7 @@ export default function AgentChatPane({
       allSkills.some((s) => s.id === "monthly-redhead-report")
         ? ["monthly-redhead-report"]
         : [];
+    // 未手动选技能且非月报意图时传空数组，由后端按实际问题决定是否调用只读药学工具
     const useSkills =
       explicitOverride.length > 0
         ? explicitOverride
@@ -1031,7 +1027,7 @@ export default function AgentChatPane({
           ? selectedSkillIds
           : inferredMonthly.length > 0
             ? inferredMonthly
-            : [defaultChatSkill];
+            : [];
     const sendAttachments = readyAttachments.map(({ localUrl, tempKey, uploading, ...rest }) => rest);
     for (const item of pendingAttachments) {
       if (item.localUrl) URL.revokeObjectURL(item.localUrl);
@@ -1706,7 +1702,14 @@ export default function AgentChatPane({
     const res = turn.result;
     const rawContent = (res?.answer || turn.streamText || "").trimStart();
     const thinkingText = (turn.thinkingText || res?.thinking_text || "").trim();
-    const hasTools = thoughtItems.length > 0 || Boolean(thinkingText) || turn.running;
+    const hasProcess = thoughtItems.length > 0 || Boolean(thinkingText) || turn.running;
+    const thinkTitle = turn.running
+      ? turn.statusMsg || "正在思考..."
+      : thoughtItems.length > 0 && thinkingText
+        ? `已完成思考 · 调用 ${thoughtItems.length} 次查询工具（点击展开）`
+        : thoughtItems.length > 0
+          ? `已调用 ${thoughtItems.length} 次查询工具（点击展开）`
+          : "已完成思考（点击展开思路）";
     const readyForExtras = Boolean(res) && Boolean(turn.revealDone);
     const effortUsed = res?.reasoning_effort || turn.reasoningEffort || "";
 
@@ -1721,26 +1724,20 @@ export default function AgentChatPane({
       loading: false,
       content: (
         <Space orientation="vertical" size={12} style={{ width: "100%" }}>
-          {/* 1. 思考与工具调用过程默认收起，点击按需展开 */}
-          {hasTools && (
+          {/* 1. 思考与工具调用过程默认收起，仅按实际推理与工具回执展示 */}
+          {hasProcess && (
             <Think
               loading={turn.running}
               blink={turn.running}
               defaultExpanded={false}
-              title={
-                turn.running
-                  ? turn.statusMsg || "正在调用只读药学工具..."
-                  : thoughtItems.length > 0
-                    ? `已调用 ${thoughtItems.length} 次只读药学工具${thinkingText ? " · 含深度思考" : ""}（点击展开过程）`
-                    : "已展示模型思考过程（点击展开）"
-              }
+              title={thinkTitle}
             >
               {thinkingText && <div className="wb-thinking-box">{thinkingText}</div>}
               {thoughtItems.length > 0 ? (
                 <ThoughtChain items={thoughtItems} line="solid" />
               ) : !thinkingText ? (
                 <Text type="secondary" style={{ fontSize: 12 }}>
-                  {turn.statusMsg || "正在解析问题并锁定统计范围..."}
+                  {turn.statusMsg || "正在理解问题..."}
                 </Text>
               ) : null}
             </Think>

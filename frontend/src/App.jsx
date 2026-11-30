@@ -273,7 +273,7 @@ function WorkbenchShell({ isDark, onToggleTheme }) {
 
   const submitAgentQuestion = async ({
     question,
-    skillId = "adhoc-topic-report",
+    skillId = "",
     skillIds = [],
     targetScope,
     startNewThread = false,
@@ -283,7 +283,7 @@ function WorkbenchShell({ isDark, onToggleTheme }) {
   }) => {
     const attList = Array.isArray(attachments) ? attachments : [];
     const rawQ = (question || "").trim();
-    const cleanQ = rawQ || (attList.length > 0 ? "请结合上传的图片或附件内容进行分析，并给出核查要点与建议。" : "");
+    const cleanQ = rawQ || (attList.length > 0 ? "请查看并解读上传的图片或附件内容。" : "");
     if (!cleanQ || runningChat) return null;
     if (!keyConfigured) {
       showToast("请先在运营后台「模型与密钥配置」或项目 .env 中配置模型密钥。", "warning");
@@ -295,9 +295,19 @@ function WorkbenchShell({ isDark, onToggleTheme }) {
         ? skillIds
         : Array.isArray(skillId)
           ? skillId
-          : [skillId]
+          : skillId
+            ? [skillId]
+            : []
     ).filter(Boolean);
-    const primarySkillId = resolvedSkillIds[0] || "adhoc-topic-report";
+    const primarySkillId = resolvedSkillIds[0] || "";
+    const hasImageAtt = attList.some((a) => a.kind === "image");
+    const initialStatusMsg = hasImageAtt
+      ? "正在查看图片并思考..."
+      : attList.length > 0
+        ? "正在读取附件并思考..."
+        : resolvedSkillIds.length > 0
+          ? "正在分析问题并按需调用只读药学工具..."
+          : "正在思考...";
 
     const effectiveScope = targetScope || (route === "hospital" ? hospitalId : commissionScope);
     const timeLabel = new Date().toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit", hour12: false });
@@ -316,7 +326,7 @@ function WorkbenchShell({ isDark, onToggleTheme }) {
       reasoningEffort: reasoningEffort ?? defaultReasoningEffort,
       thinkingText: "",
       running: true,
-      statusMsg: "正在规划只读药学工具...",
+      statusMsg: initialStatusMsg,
       streamText: "",
       revealDone: false,
       toolEvents: [],
@@ -472,21 +482,24 @@ function WorkbenchShell({ isDark, onToggleTheme }) {
           } else if (ev.type === "thinking" && ev.text) {
             updateTurnInThread(threadId, turnId, (tr) => ({
               ...tr,
+              statusMsg: tr.toolEvents?.length > 0 ? "正在整理思路..." : "正在思考...",
               thinkingText: tr.thinkingText ? `${tr.thinkingText}\n\n${ev.text}` : ev.text,
             }));
           } else if (ev.type === "tool_call") {
             updateTurnInThread(threadId, turnId, (tr) => ({
               ...tr,
-              statusMsg: ev.label ? `正在${ev.label}...` : `正在调用只读药学工具：${ev.tool}...`,
+              statusMsg: ev.label ? `正在${ev.label}...` : `正在调用查询工具：${ev.tool}...`,
             }));
           } else if (ev.type === "tool_result") {
             updateTurnInThread(threadId, turnId, (tr) => ({
               ...tr,
+              statusMsg: ev.label ? `已完成${ev.label}，正在继续分析...` : tr.statusMsg,
               toolEvents: [...tr.toolEvents, ev],
             }));
           } else if (ev.type === "token" && ev.text) {
             updateTurnInThread(threadId, turnId, (tr) => ({
               ...tr,
+              statusMsg: "正在生成回答...",
               streamText: (tr.streamText || "") + ev.text,
             }));
           } else if (ev.type === "done") {
@@ -505,7 +518,7 @@ function WorkbenchShell({ isDark, onToggleTheme }) {
                           streamText: ev.result?.answer || tr.streamText,
                           thinkingText: ev.result?.thinking_text || tr.thinkingText,
                           result: ev.result,
-                          statusMsg: "分析完成，正文待复核",
+                          statusMsg: "分析完成",
                         }
                       : tr
                   ),
