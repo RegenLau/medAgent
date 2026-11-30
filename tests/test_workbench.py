@@ -2148,6 +2148,66 @@ class PharmacyWorkbenchTests(unittest.TestCase):
                 self.assertNotIn("event: error\n", body2)
                 self.assertNotIn("正在规划只读药学工具", body2)
 
+    def test_48_miniapp_prescription_parse_and_pharmacist_ask(self) -> None:
+        with TestClient(main.app) as client:
+            # 1. 外院处方拍照解析返回 3 条标准品规与说明书摘要
+            rx_peds = client.get("/api/miniapp/parse-prescription?sample=tongji_peds")
+            self.assertEqual(rx_peds.status_code, 200)
+            peds_data = rx_peds.json()
+            self.assertEqual(peds_data["source_channel"], "拍处方解析")
+            self.assertEqual(len(peds_data["items"]), 3)
+            self.assertIn("同济医院", peds_data["hospital_name"])
+            self.assertTrue(all(it["brief_card"]["indication"] for it in peds_data["items"]))
+
+            # 2. 通过「拍处方解析」提交缺药登记成功落库并脱敏回执
+            chosen_id = peds_data["items"][0]["drug"]["std_drug_id"]
+            sub = client.post(
+                "/api/miniapp/shortages",
+                json={
+                    "std_org_id": "tc_lead",
+                    "std_drug_id": chosen_id,
+                    "patient_alias": "周**",
+                    "age_group": "儿童",
+                    "source_channel": "拍处方解析",
+                    "requested_qty": 1,
+                    "expected_date": "2026-11-30",
+                    "contact_phone": "13800138000",
+                },
+            )
+            self.assertEqual(sub.status_code, 201)
+            self.assertEqual(sub.json()["item"]["source_channel"], "拍处方解析")
+
+            # 3. AI 药师按选定药品回答用法用量与漏服处理（含缓释片不可掰开红线）
+            ask_xr = client.post(
+                "/api/miniapp/pharmacist-ask",
+                json={"question": "盐酸二甲双胍缓释片饭前吃还是饭后吃？"},
+            )
+            self.assertEqual(ask_xr.status_code, 200)
+            xr_data = ask_xr.json()
+            self.assertEqual(xr_data["drug"]["std_drug_id"], "YP-1012")
+            self.assertIn("整片吞服", xr_data["answer"])
+
+            ask_miss = client.post(
+                "/api/miniapp/pharmacist-ask",
+                json={"question": "忘记用药怎么办？", "std_drug_id": "YP-1010"},
+            )
+            self.assertEqual(ask_miss.status_code, 200)
+            self.assertIn("切勿", ask_miss.json()["answer"])
+
+            # 4. 多药联用命中真实 DDI 禁用规则 + 相互作用清单可读
+            ask_ddi = client.post(
+                "/api/miniapp/pharmacist-ask",
+                json={"question": "对乙酰氨基酚和小儿氨酚黄那敏颗粒能一起吃吗？"},
+            )
+            self.assertEqual(ask_ddi.status_code, 200)
+            ddi_data = ask_ddi.json()
+            self.assertTrue(len(ddi_data["ddi_alerts"]) >= 1)
+            self.assertEqual(ddi_data["ddi_alerts"][0]["risk_level"], "禁用")
+
+            ddi_list = client.get("/api/miniapp/ddi-highlights")
+            self.assertEqual(ddi_list.status_code, 200)
+            self.assertGreaterEqual(len(ddi_list.json()["items"]), 6)
+
 
 if __name__ == "__main__":
     unittest.main()

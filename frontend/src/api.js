@@ -160,6 +160,13 @@ export const api = {
     request(`/api/substitution/${encodeURIComponent(drugId)}?org_id=${encodeURIComponent(orgId)}`),
 
   miniappRecognize: (mode) => request(`/api/miniapp/recognize?mode=${encodeURIComponent(mode)}`),
+  miniappParsePrescription: (sample = "tongji_peds", filename = "") =>
+    request(
+      `/api/miniapp/parse-prescription?sample=${encodeURIComponent(sample)}&filename=${encodeURIComponent(filename)}`
+    ),
+  miniappDdiHighlights: () => request("/api/miniapp/ddi-highlights"),
+  miniappPharmacistAsk: (payload) =>
+    request("/api/miniapp/pharmacist-ask", { method: "POST", body: JSON.stringify(payload) }),
   patientProgress: (orgId) => request(`/api/miniapp/shortages?org_id=${encodeURIComponent(orgId)}`),
   submitShortage: (payload) =>
     request("/api/miniapp/shortages", { method: "POST", body: JSON.stringify(payload) }),

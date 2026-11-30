@@ -421,16 +421,24 @@
   color: #a6abb8;
 }
 
-.ma-clean-date {
-  border: 0;
-  outline: none;
-  background: transparent;
-  font-size: 14px;
-  color: #1d2129;
-  font-family: inherit;
-  text-align: right;
-  cursor: pointer;
+.ma-date-field {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
   padding: 4px 0;
+}
+
+.ma-date-overlay {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+  border: 0;
 }
 
 /* 用药人群内联单选胶囊 */
@@ -715,13 +723,13 @@
   background: #ffffff;
   border: 1px solid #e4e7f0;
   border-radius: 999px;
-  height: 26px;
+  height: 30px;
   padding: 0 2px;
 }
 
 .ma-stepper-btn {
-  width: 22px;
-  height: 22px;
+  width: 26px;
+  height: 26px;
   border: 0;
   border-radius: 999px;
   background: transparent;
@@ -1363,5 +1371,2392 @@
 
   .ma-side-col {
     padding: 0 12px;
+  }
+}
+
+
+/* ==========================================================================
+   视图 1：一码管医疗（严格还原第三方界面，仅嵌入缺药登记与 AI 药师入口）
+   ========================================================================== */
+
+.ma-screen.is-portal {
+  background: #f3f6fb;
+}
+
+.ma-status-icons.is-light {
+  color: #ffffff;
+}
+
+.ma-status-icons.is-light .ma-battery-body {
+  background: #ffffff;
+  color: #16181f;
+}
+
+.ma-status-icons.is-light .ma-battery-cap {
+  background: rgba(255, 255, 255, 0.55);
+}
+
+.ma-oc-root {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: #f2f5fa;
+}
+
+.ma-oc-wx-top {
+  flex-shrink: 0;
+  background: #141518;
+  color: #ffffff;
+  padding: 10px 14px 8px;
+  user-select: none;
+}
+
+.ma-oc-statusbar {
+  color: #ffffff;
+  padding: 0 8px 4px;
+  height: 24px;
+}
+
+.ma-oc-wx-bar {
+  height: 40px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ma-oc-wx-icon-btn {
+  width: 32px;
+  height: 32px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.92);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.ma-oc-wx-icon-btn:hover {
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.ma-oc-wx-title-wrap {
+  text-align: center;
+  line-height: 1.22;
+}
+
+.ma-oc-wx-title {
+  font-size: 15.5px;
+  font-weight: 500;
+  color: #ffffff;
+}
+
+.ma-oc-wx-host {
+  font-size: 10.5px;
+  color: rgba(255, 255, 255, 0.52);
+  letter-spacing: 0.01em;
+}
+
+.ma-oc-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: none;
+  background: #f2f5fa;
+}
+
+.ma-oc-scroll::-webkit-scrollbar {
+  width: 0;
+  height: 0;
+}
+
+.ma-oc-blue-hero {
+  height: 92px;
+  padding-top: 12px;
+  background:
+    radial-gradient(120% 90% at 50% 100%, rgba(164, 206, 255, 0.38) 0%, rgba(37, 116, 248, 0) 70%),
+    linear-gradient(180deg, #1f74f8 0%, #3b8bff 68%, #77b2ff 100%);
+  text-align: center;
+}
+
+.ma-oc-hero-title {
+  font-size: 19px;
+  font-weight: 500;
+  color: #ffffff;
+  letter-spacing: 0.04em;
+}
+
+.ma-oc-content {
+  margin-top: -40px;
+  padding: 0 12px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.ma-oc-card {
+  background: #ffffff;
+  border-radius: 14px;
+  box-shadow: 0 4px 16px rgba(24, 52, 108, 0.06);
+}
+
+.ma-oc-hosp-card {
+  padding: 15px 15px 12px;
+}
+
+.ma-oc-hosp-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.ma-oc-hosp-name-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  cursor: pointer;
+  min-width: 0;
+  text-align: left;
+}
+
+.ma-oc-hosp-name {
+  font-size: 16.5px;
+  font-weight: 700;
+  color: #1c222e;
+  line-height: 1.3;
+}
+
+.ma-oc-switch-org-btn {
+  flex-shrink: 0;
+  height: 22px;
+  padding: 0 8px;
+  border: 1px solid #d9e6ff;
+  border-radius: 999px;
+  background: #f2f7ff;
+  color: #2574f8;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.ma-oc-hosp-tags {
+  font-size: 12.5px;
+  color: #6b7280;
+  line-height: 1.5;
+  margin-bottom: 9px;
+}
+
+.ma-oc-info-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.ma-oc-info-row {
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: #5c6473;
+}
+
+.ma-oc-info-row.is-with-action {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ma-oc-info-row.is-top {
+  align-items: flex-end;
+}
+
+.ma-oc-info-main {
+  flex: 1;
+  min-width: 0;
+}
+
+.ma-oc-info-label {
+  color: #6c7382;
+}
+
+.ma-oc-info-val {
+  color: #3d4452;
+}
+
+.ma-oc-inline-link {
+  flex-shrink: 0;
+  border: 0;
+  background: transparent;
+  padding: 2px 0;
+  color: #2574f8;
+  font-size: 12.5px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  cursor: pointer;
+}
+
+.ma-oc-hosp-foot {
+  margin-top: 11px;
+  padding-top: 10px;
+  border-top: 1px solid #f0f2f6;
+  font-size: 12.5px;
+  color: #6c7382;
+}
+
+.ma-oc-section-card {
+  padding: 12px 12px 14px;
+}
+
+.ma-oc-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: linear-gradient(180deg, #eef4ff 0%, #f8fbff 100%);
+  margin-bottom: 12px;
+}
+
+.ma-oc-section-title {
+  position: relative;
+  padding-left: 9px;
+  font-size: 14.5px;
+  font-weight: 600;
+  color: #1f2430;
+}
+
+.ma-oc-section-title::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 3px;
+  height: 14px;
+  border-radius: 2px;
+  background: #2574f8;
+}
+
+.ma-oc-head-link {
+  border: 0;
+  background: transparent;
+  color: #2574f8;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  padding: 0;
+}
+
+.ma-oc-service-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  row-gap: 14px;
+  column-gap: 4px;
+  padding: 2px 2px 4px;
+}
+
+.ma-oc-service-item {
+  border: 0;
+  background: transparent;
+  padding: 2px 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  transition: transform 0.14s ease;
+}
+
+.ma-oc-service-item:active {
+  transform: scale(0.95);
+}
+
+.ma-oc-svc-circle {
+  position: relative;
+  width: 48px;
+  height: 48px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.ma-oc-svc-circle.is-blue {
+  background: #edf5ff;
+}
+
+.ma-oc-svc-circle.is-green {
+  background: #eafbf3;
+}
+
+.ma-oc-svc-circle.is-purple {
+  background: #f6edfd;
+}
+
+.ma-oc-svc-circle.is-gray {
+  background: #f4f5f8;
+}
+
+.ma-oc-svc-circle.is-rose {
+  background: #fff1f2;
+  box-shadow: 0 3px 10px rgba(244, 63, 94, 0.14);
+}
+
+.ma-oc-svc-circle.is-sky {
+  background: #ecf5ff;
+  box-shadow: 0 3px 10px rgba(37, 116, 248, 0.16);
+}
+
+.ma-oc-svc-img {
+  width: 30px;
+  height: 30px;
+  object-fit: contain;
+  display: block;
+}
+
+.ma-oc-entry-badge {
+  position: absolute;
+  top: -3px;
+  right: -6px;
+  height: 16px;
+  min-width: 18px;
+  padding: 0 4px;
+  border-radius: 7px 7px 7px 2px;
+  background: linear-gradient(135deg, #ff6b6b 0%, #f43f5e 100%);
+  color: #ffffff;
+  font-size: 9.5px;
+  font-weight: 700;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1.5px solid #ffffff;
+  box-shadow: 0 2px 6px rgba(244, 63, 94, 0.28);
+}
+
+.ma-oc-service-label {
+  font-size: 12.5px;
+  color: #2f3542;
+  font-weight: 400;
+  white-space: nowrap;
+}
+
+.ma-oc-service-item.is-featured .ma-oc-service-label {
+  color: #1c2434;
+  font-weight: 600;
+}
+
+.ma-oc-rating-body {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 2px 6px 4px;
+}
+
+.ma-oc-rating-left {
+  width: 112px;
+  flex-shrink: 0;
+  padding-right: 12px;
+  border-right: 1px solid #f0f2f6;
+}
+
+.ma-oc-rating-score {
+  font-size: 30px;
+  font-weight: 700;
+  color: #2574f8;
+  line-height: 1.1;
+}
+
+.ma-oc-stars {
+  display: flex;
+  gap: 3px;
+  margin: 5px 0 6px;
+}
+
+.ma-oc-rating-sub {
+  font-size: 11px;
+  color: #8c93a5;
+  line-height: 1.5;
+}
+
+.ma-oc-rating-bars {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ma-oc-rating-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11.5px;
+  color: #6b7280;
+}
+
+.ma-oc-rating-band {
+  width: 34px;
+  flex-shrink: 0;
+}
+
+.ma-oc-rating-track {
+  flex: 1;
+  height: 7px;
+  border-radius: 999px;
+  background: #edf0f5;
+}
+
+.ma-oc-rating-cnt {
+  width: 24px;
+  text-align: right;
+  flex-shrink: 0;
+}
+
+.ma-oc-org-maint-btn {
+  width: 100%;
+  height: 46px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 10px;
+  background: #f5f7fb;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 14px;
+  color: #2d3340;
+  cursor: pointer;
+}
+
+.ma-oc-maint-icon {
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  background: #1677ff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.ma-oc-chudafu {
+  position: absolute;
+  right: 8px;
+  bottom: 132px;
+  width: 68px;
+  height: 76px;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  cursor: pointer;
+  z-index: 8;
+  filter: drop-shadow(0 6px 12px rgba(31, 116, 248, 0.22));
+  transition: transform 0.14s ease;
+}
+
+.ma-oc-chudafu:active {
+  transform: scale(0.95);
+}
+
+.ma-oc-chudafu img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+}
+
+.ma-oc-wx-bottom {
+  flex-shrink: 0;
+  height: 44px;
+  background: #141518;
+  color: #ffffff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 84px;
+}
+
+/* ==========================================================================
+   视图 2 & 3：AI 数智人药师（对齐 Figma v3.0 5221:14409 & 5221:13377 & 附图 3/4）
+   ========================================================================== */
+
+.ma-ai-root {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: linear-gradient(
+    -58deg,
+    rgb(219, 233, 251) 6.69%,
+    rgb(234, 243, 255) 55.97%,
+    rgb(217, 226, 251) 95.6%
+  );
+}
+
+.ma-ai-topbar {
+  background: transparent;
+}
+
+.ma-ai-nav-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.ma-ai-center-tabs {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 18px;
+}
+
+.ma-ai-center-tab {
+  border: 0;
+  background: transparent;
+  padding: 4px 2px;
+  font-size: 17px;
+  font-weight: 500;
+  color: rgba(0, 0, 0, 0.45);
+  cursor: pointer;
+  transition: color 0.15s ease;
+}
+
+.ma-ai-center-tab.is-active {
+  color: rgba(0, 0, 0, 0.94);
+  font-weight: 600;
+}
+
+.ma-ai-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 6px 14px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  scrollbar-width: none;
+}
+
+.ma-ai-body::-webkit-scrollbar {
+  width: 0;
+  height: 0;
+}
+
+/* 头部医院胶囊 + AI药师清清横幅 + 重叠白卡 */
+.ma-ai-hero-stack {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+}
+
+.ma-ai-hosp-pill {
+  position: relative;
+  z-index: 2;
+  align-self: flex-start;
+  max-width: 238px;
+  height: 29px;
+  padding: 0 11px 0 8px;
+  border: 0;
+  border-radius: 13px 13px 0 0;
+  background: linear-gradient(173.6deg, rgb(134, 130, 251) 2.22%, rgb(80, 110, 255) 100%);
+  color: rgba(255, 255, 255, 0.95);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+
+.ma-ai-hosp-emblem {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+}
+
+.ma-ai-hosp-pill-name {
+  font-size: 13.5px;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ma-ai-hosp-pill-refresh {
+  width: 11px;
+  height: 11px;
+  flex-shrink: 0;
+  filter: brightness(0) invert(1);
+  opacity: 0.78;
+}
+
+.ma-ai-hero-card {
+  position: relative;
+  min-height: 122px;
+  padding: 16px 128px 26px 15px;
+  border-radius: 0 14px 14px 14px;
+  background: linear-gradient(
+    -37.48deg,
+    rgb(229, 240, 255) 0.83%,
+    rgb(213, 219, 255) 34.92%,
+    rgb(210, 225, 253) 100%
+  );
+  overflow: visible;
+}
+
+.ma-ai-hero-title {
+  font-size: 18px;
+  font-weight: 700;
+  color: #343481;
+  line-height: 1.3;
+}
+
+.ma-ai-hero-desc {
+  margin-top: 7px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: rgba(0, 0, 0, 0.72);
+}
+
+.ma-ai-hero-avatar {
+  position: absolute;
+  right: 8px;
+  bottom: -14px;
+  width: 116px;
+  height: auto;
+  max-height: 164px;
+  object-fit: contain;
+  object-position: bottom center;
+  pointer-events: none;
+  filter: drop-shadow(0 0 12px rgba(0, 63, 157, 0.08));
+  z-index: 2;
+}
+
+.ma-ai-main-card {
+  position: relative;
+  z-index: 3;
+  margin-top: -16px;
+  padding: 14px 14px 15px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.92);
+  border: 1px solid #ffffff;
+  box-shadow: 0 6px 20px rgba(40, 56, 128, 0.06);
+  backdrop-filter: blur(8px);
+}
+
+.ma-ai-pick-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-bottom: 13px;
+}
+
+.ma-ai-pick-title {
+  font-size: 17px;
+  font-weight: 600;
+  color: #222222;
+}
+
+.ma-ai-pick-count {
+  font-size: 12.5px;
+  color: rgba(0, 0, 0, 0.76);
+}
+
+.ma-ai-pick-count strong {
+  color: #4536ff;
+  font-weight: 600;
+}
+
+.ma-ai-action-grid {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.ma-ai-action-item {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  padding: 2px 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 7px;
+  font-size: 12.5px;
+  color: #161822;
+  cursor: pointer;
+  transition: transform 0.14s ease;
+}
+
+.ma-ai-action-item:active {
+  transform: scale(0.94);
+}
+
+.ma-ai-action-icon {
+  width: 50px;
+  height: 50px;
+  object-fit: contain;
+  display: block;
+  border-radius: 12px;
+}
+
+.ma-ai-action-divider {
+  width: 1px;
+  height: 30px;
+  background: rgba(15, 23, 42, 0.07);
+  flex-shrink: 0;
+}
+
+/* 附图 4：正在咨询的药品卡 */
+.ma-ai-drug-card {
+  padding: 13px 14px 12px;
+}
+
+.ma-ai-drug-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-bottom: 10px;
+  border-bottom: 1px solid #f0f2f9;
+  margin-bottom: 11px;
+}
+
+.ma-ai-drug-head-label {
+  font-size: 14.5px;
+  font-weight: 600;
+  color: #222222;
+}
+
+.ma-ai-change-drug-btn {
+  border: 0;
+  background: transparent;
+  padding: 2px 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 13px;
+  font-weight: 500;
+  color: #37445d;
+  cursor: pointer;
+}
+
+.ma-ai-drug-body {
+  display: flex;
+  align-items: flex-start;
+  gap: 11px;
+}
+
+.ma-ai-drug-thumb {
+  width: 68px;
+  height: 68px;
+  border-radius: 9px;
+  background: #ffffff;
+  border: 1px solid #eef0f7;
+  padding: 3px;
+  object-fit: contain;
+  flex-shrink: 0;
+}
+
+.ma-ai-drug-info {
+  flex: 1;
+  min-width: 0;
+}
+
+.ma-ai-drug-name {
+  font-size: 15px;
+  font-weight: 600;
+  color: #1c202c;
+  line-height: 1.35;
+}
+
+.ma-ai-drug-spec {
+  margin-top: 3px;
+  font-size: 12.5px;
+  color: #6b7280;
+}
+
+.ma-ai-drug-mfr {
+  margin-top: 2px;
+  font-size: 12px;
+  color: #8c93a5;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ma-ai-drug-tags {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.ma-ai-tag-blue {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 5px;
+  background: linear-gradient(159deg, #4493fc 11%, #2482ff 93%);
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.ma-ai-tag-peach {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 5px;
+  background: #fbeae5;
+  color: #ff5f3f;
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.ma-ai-mono-row {
+  margin-top: 12px;
+  width: 100%;
+  height: 36px;
+  padding: 0 11px;
+  border-radius: 8px;
+  border: 1px solid #eff0f9;
+  background: #f8f9fd;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  cursor: pointer;
+  transition: background-color 0.14s ease;
+}
+
+.ma-ai-mono-row:hover {
+  background: #f0f2fc;
+}
+
+.ma-ai-mono-row-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13.5px;
+  font-weight: 500;
+  color: #1f2430;
+}
+
+/* 推荐问法胶囊（附图 3 / 附图 4） */
+.ma-ai-prompts-block {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 2px;
+}
+
+.ma-ai-prompts-title {
+  font-size: 13.5px;
+  color: #8b91a0;
+}
+
+.ma-ai-prompts-list {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 9px;
+}
+
+.ma-ai-prompt-pill {
+  max-width: 100%;
+  min-height: 38px;
+  padding: 8px 14px;
+  border: 0;
+  border-radius: 11px;
+  background: rgba(255, 255, 255, 0.94);
+  box-shadow: 0 2px 10px rgba(34, 48, 108, 0.045);
+  color: #222222;
+  font-size: 14px;
+  text-align: left;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  transition: background-color 0.15s ease, transform 0.12s ease;
+}
+
+.ma-ai-prompt-pill:hover {
+  background: #ffffff;
+}
+
+.ma-ai-prompt-pill:active {
+  transform: scale(0.98);
+}
+
+.ma-ai-prompt-pill.is-compact {
+  min-height: 32px;
+  padding: 5px 11px;
+  font-size: 12.5px;
+  background: #f5f7ff;
+  box-shadow: none;
+}
+
+/* AI 药师实时对话流（对齐 Figma 5221:13377） */
+.ma-ai-chat-stream {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.ma-ai-user-row {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.ma-ai-user-bubble {
+  max-width: 84%;
+  padding: 9px 13px;
+  border-radius: 13px 4px 13px 13px;
+  background: #ccd9ff;
+  color: #11131a;
+  font-size: 14px;
+  line-height: 1.48;
+  word-break: break-word;
+}
+
+.ma-ai-reply-card {
+  background: #ffffff;
+  border-radius: 13px 13px 13px 4px;
+  padding: 13px 14px 11px;
+  box-shadow: 0 4px 14px rgba(36, 48, 104, 0.05);
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.ma-ai-reply-card.is-loading {
+  color: #6b7280;
+  font-size: 13px;
+}
+
+.ma-ai-reply-sec-title {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: #2b3280;
+  margin-bottom: 3px;
+}
+
+.ma-ai-reply-sec-body {
+  font-size: 13.5px;
+  line-height: 1.58;
+  color: #222222;
+  white-space: pre-line;
+}
+
+.ma-ai-reply-source {
+  font-size: 11.5px;
+  color: #9399a8;
+  padding-top: 2px;
+}
+
+.ma-ai-reply-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.ma-ai-reply-chip {
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid #dce1ff;
+  background: #f5f6ff;
+  color: #4b43e8;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.ma-ai-reply-chip.is-shortage {
+  border-color: #ffd7d7;
+  background: #fff5f5;
+  color: #d93848;
+}
+
+.ma-ai-reply-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-top: 4px;
+  border-top: 1px solid #f3f4f8;
+}
+
+.ma-ai-tool-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.ma-ai-tool-btn {
+  border: 0;
+  background: transparent;
+  padding: 3px;
+  border-radius: 6px;
+  cursor: pointer;
+  opacity: 0.72;
+  display: inline-flex;
+  align-items: center;
+}
+
+.ma-ai-tool-btn:hover,
+.ma-ai-tool-btn.is-liked {
+  opacity: 1;
+  background: #f2f4fc;
+}
+
+.ma-ai-followup-list {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  padding-top: 2px;
+}
+
+/* 科普 Tab（对齐 Figma 5221:14149） */
+.ma-sci-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.ma-sci-tabs {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.55);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.ma-sci-tab {
+  flex-shrink: 0;
+  height: 28px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: #4f5669;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.ma-sci-tab.is-active {
+  background: #ffffff;
+  color: #181c28;
+  font-weight: 600;
+  box-shadow: 0 2px 6px rgba(30, 44, 96, 0.08);
+}
+
+.ma-sci-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.ma-sci-card {
+  border: 0;
+  padding: 0;
+  background: #ffffff;
+  border-radius: 12px;
+  overflow: hidden;
+  text-align: left;
+  cursor: pointer;
+  box-shadow: 0 4px 12px rgba(34, 48, 104, 0.06);
+  display: flex;
+  flex-direction: column;
+}
+
+.ma-sci-cover {
+  height: 106px;
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+
+.ma-sci-cover-pill {
+  align-self: flex-start;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.85);
+  color: #343481;
+  font-size: 10.5px;
+  font-weight: 600;
+}
+
+.ma-sci-cover-summary {
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: #2c354c;
+}
+
+.ma-sci-card-body {
+  padding: 9px 10px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ma-sci-card-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: #1f2430;
+  line-height: 1.4;
+}
+
+.ma-sci-card-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.ma-sci-tag {
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-size: 11px;
+}
+
+.ma-sci-tag.is-green {
+  background: #e6f9f0;
+  color: #159960;
+}
+
+.ma-sci-tag.is-indigo {
+  background: #eceaff;
+  color: #554cf5;
+}
+
+.ma-sci-tag.is-amber {
+  background: #fff3e0;
+  color: #d97706;
+}
+
+.ma-sci-tag.is-blue {
+  background: #e8f3ff;
+  color: #2574f8;
+}
+
+.ma-sci-likes {
+  font-size: 11.5px;
+  color: #8c93a5;
+}
+
+/* 底部快捷芯片 + 圆角提问栏（附图 3 / 附图 4） */
+.ma-ai-dock {
+  flex-shrink: 0;
+  padding: 6px 14px 8px;
+  background: linear-gradient(180deg, rgba(224, 236, 253, 0) 0%, #e1edfd 24%, #e1edfd 100%);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ma-ai-chip-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding-bottom: 1px;
+}
+
+.ma-ai-chip-row::-webkit-scrollbar {
+  display: none;
+}
+
+.ma-ai-chip {
+  flex-shrink: 0;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid #ffffff;
+  background: rgba(255, 255, 255, 0.94);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.04);
+  color: #222222;
+  font-size: 13px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+
+.ma-ai-input-bar {
+  height: 46px;
+  padding: 0 10px 0 13px;
+  border-radius: 999px;
+  background: #ffffff;
+  border: 1px solid #ffffff;
+  box-shadow: 0 3px 12px rgba(24, 42, 108, 0.06);
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+
+.ma-ai-input-icon {
+  width: 28px;
+  height: 28px;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.ma-ai-input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  font-size: 14px;
+  color: #1c202c;
+  font-family: inherit;
+}
+
+.ma-ai-input::placeholder {
+  color: #9ba1b0;
+}
+
+.ma-ai-send-btn {
+  width: 30px;
+  height: 30px;
+  border: 0;
+  border-radius: 999px;
+  background: linear-gradient(155deg, #716af9 0%, #493bef 100%);
+  color: #ffffff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.ma-ai-disclaimer {
+  text-align: center;
+  font-size: 11px;
+  color: rgba(51, 51, 51, 0.56);
+  line-height: 1.2;
+}
+
+/* ==========================================================================
+   缺药登记拍处方解析弹窗 + DDI/提醒辅助抽屉样式
+   ========================================================================== */
+
+.ma-rx-entry-pill {
+  height: 27px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid #d5d7ff;
+  background: #f3f3ff;
+  color: #554cf5;
+  font-size: 12px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  transition: background-color 0.15s ease;
+}
+
+.ma-rx-entry-pill:hover {
+  background: #e9e9ff;
+}
+
+.ma-scan-pill.is-highlight {
+  background: #e9ebff;
+  color: #463ee6;
+  font-weight: 600;
+}
+
+.ma-rx-toolbar {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 16px 10px;
+}
+
+.ma-rx-sample-tabs {
+  display: inline-flex;
+  gap: 6px;
+}
+
+.ma-rx-sample-tab {
+  height: 29px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 1px solid #e4e7f2;
+  background: #f7f8fc;
+  color: #5b6275;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.ma-rx-sample-tab.is-active {
+  border-color: #5a52f7;
+  background: #efeefe;
+  color: #554cf5;
+  font-weight: 600;
+}
+
+.ma-rx-upload-btn {
+  height: 29px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px dashed #9da3f8;
+  background: #fafaff;
+  color: #554cf5;
+  font-size: 12px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+}
+
+.ma-rx-loading {
+  padding: 40px 16px;
+  text-align: center;
+  color: #6b7280;
+  font-size: 13px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+
+.ma-rx-paper {
+  padding: 11px 12px;
+  border-radius: 12px;
+  background: linear-gradient(135deg, #f3f6ff 0%, #f9faff 100%);
+  border: 1px solid #dfe5fa;
+  margin-bottom: 10px;
+}
+
+.ma-rx-paper-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ma-rx-paper-hosp {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: #1f2430;
+}
+
+.ma-rx-paper-meta {
+  margin-top: 2px;
+  font-size: 11.5px;
+  color: #7c8396;
+}
+
+.ma-rx-ocr-tag {
+  flex-shrink: 0;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: #e7f8ef;
+  color: #0e9668;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.ma-rx-paper-diag {
+  margin-top: 7px;
+  padding-top: 6px;
+  border-top: 1px dashed #d8dff5;
+  font-size: 12px;
+  color: #4b5266;
+}
+
+.ma-rx-uploaded-strip {
+  margin-top: 8px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11.5px;
+  color: #554cf5;
+}
+
+.ma-rx-uploaded-strip img {
+  width: 34px;
+  height: 34px;
+  border-radius: 6px;
+  object-fit: cover;
+  border: 1px solid #d5daf0;
+}
+
+.ma-rx-list-tip {
+  font-size: 12px;
+  color: #7c8292;
+  margin-bottom: 8px;
+}
+
+.ma-rx-items {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.ma-rx-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 10px;
+  border-radius: 12px;
+  border: 1px solid #eceef6;
+  background: #ffffff;
+}
+
+.ma-rx-item.is-checked {
+  border-color: #8b85fb;
+  background: #fafaff;
+}
+
+.ma-rx-checkbox {
+  flex-shrink: 0;
+  margin-top: 4px;
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+  border: 1.5px solid #c5cad8;
+  background: #ffffff;
+  color: #ffffff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.ma-rx-checkbox.is-checked {
+  border-color: #554cf5;
+  background: #554cf5;
+}
+
+.ma-rx-checkbox.is-disabled {
+  border-color: #e0e3ec;
+  background: #f2f3f7;
+  cursor: default;
+}
+
+.ma-rx-thumb {
+  width: 52px;
+  height: 52px;
+  border-radius: 8px;
+  border: 1px solid #f0f1f6;
+  background: #ffffff;
+  padding: 2px;
+  object-fit: contain;
+  flex-shrink: 0;
+}
+
+.ma-rx-item-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.ma-rx-item-title {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: #1d2129;
+}
+
+.ma-rx-item-spec {
+  margin-top: 2px;
+  font-size: 12px;
+  color: #7c8396;
+}
+
+.ma-rx-item-sig {
+  margin-top: 4px;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: #5b6275;
+}
+
+.ma-rx-consult-actions {
+  margin-top: 8px;
+  display: flex;
+  gap: 8px;
+}
+
+.ma-rx-btn-outline {
+  flex: 1;
+  height: 30px;
+  border-radius: 999px;
+  border: 1px solid #6b63f6;
+  background: #ffffff;
+  color: #554cf5;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.ma-rx-btn-primary {
+  flex: 1;
+  height: 30px;
+  border-radius: 999px;
+  border: 0;
+  background: linear-gradient(155deg, #716af9 0%, #493bef 100%);
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.ma-rx-shortage-meta {
+  margin-top: 6px;
+}
+
+.ma-rx-added-hint {
+  font-size: 11.5px;
+  color: #9ba1b0;
+}
+
+.ma-rx-sheet-foot {
+  flex-shrink: 0;
+  padding: 10px 16px 14px;
+  border-top: 1px solid #f0f2f7;
+  background: #ffffff;
+}
+
+.ma-rx-foot-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.ma-rx-foot-actions .ma-submit-btn {
+  flex: 1;
+  width: auto;
+  min-width: 0;
+  font-size: 15px;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
+.ma-rx-retake-btn {
+  height: 46px;
+  padding: 0 14px;
+  border-radius: 10px;
+  border: 1px solid #d4d8ff;
+  background: #f5f6ff;
+  color: #4b43e8;
+  font-size: 14px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: background-color 0.14s ease, border-color 0.14s ease, transform 0.12s ease;
+}
+
+.ma-rx-retake-btn:hover {
+  background: #eceeff;
+  border-color: #b7bfff;
+}
+
+.ma-rx-retake-btn:active {
+  transform: scale(0.98);
+}
+
+.ma-rx-retake-btn.is-full {
+  width: 100%;
+}
+
+/* DDI 警示 & 用药提醒抽屉 */
+.ma-ddi-card {
+  padding: 10px 12px;
+  border-radius: 11px;
+  border: 1px solid #eef0f7;
+  background: #fafbff;
+  margin-bottom: 8px;
+}
+
+.ma-ddi-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+  color: #1c202c;
+}
+
+.ma-ddi-level {
+  flex-shrink: 0;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.ma-ddi-level.is-high {
+  background: #ffe8e8;
+  color: #d93025;
+}
+
+.ma-ddi-level.is-mid {
+  background: #fff4e0;
+  color: #c26d06;
+}
+
+.ma-ddi-detail {
+  margin-top: 5px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: #4b5266;
+}
+
+.ma-ddi-basis {
+  margin-top: 4px;
+  font-size: 11px;
+  color: #8c93a5;
+}
+
+.ma-remind-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ma-remind-item {
+  padding: 11px 12px;
+  border-radius: 11px;
+  border: 1px solid #eef0f7;
+  background: #fafbff;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.ma-remind-time {
+  font-size: 13px;
+  font-weight: 600;
+  color: #1c202c;
+}
+
+.ma-remind-drug {
+  margin-top: 2px;
+  font-size: 12px;
+  color: #6b7280;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ma-oc-service-item,
+  .ma-oc-chudafu,
+  .ma-ai-action-item,
+  .ma-ai-prompt-pill,
+  .ma-rx-entry-pill {
+    transition: none;
+  }
+}
+
+
+/* 缺药登记卡片与回执页：统一「问 AI 药师」胶囊 + AI 药师引导卡 */
+.ma-ask-ai-pill {
+  height: 34px;
+  padding: 0 13px;
+  border-radius: 999px;
+  border: 1px solid #c2c9ff;
+  background: linear-gradient(135deg, #eff1ff 0%, #e4ecff 100%);
+  box-shadow: 0 2px 8px rgba(73, 59, 239, 0.12);
+  color: #4136e6;
+  font-size: 13px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease, transform 0.12s ease;
+}
+
+.ma-ask-ai-pill:hover {
+  border-color: #9ba5ff;
+  background: linear-gradient(135deg, #e7eaff 0%, #dbe6ff 100%);
+}
+
+.ma-ask-ai-pill:active {
+  transform: scale(0.96);
+}
+
+.ma-progress-batch {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ma-progress-batch + .ma-progress-batch {
+  margin-top: 6px;
+}
+
+.ma-progress-batch-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 2px 4px 0;
+}
+
+.ma-progress-batch-time {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #3d4459;
+  letter-spacing: 0.2px;
+}
+
+.ma-progress-batch-time::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: #5a52f7;
+  flex-shrink: 0;
+}
+
+.ma-progress-batch-count {
+  font-size: 12px;
+  color: #8c93a5;
+}
+
+.ma-progress-batch-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.ma-progress-foot {
+  margin-top: 10px;
+  padding-top: 9px;
+  border-top: 1px dashed #e9ecf5;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ma-ask-ai-pill,
+  .ma-rx-retake-btn {
+    transition: none;
+  }
+}
+
+/* ==========================================================================
+   缺药登记添加方式三选一弹窗（拍处方 / 拍药盒 / 药名搜索）
+   ========================================================================== */
+
+.ma-method-sheet {
+  padding-bottom: 6px;
+}
+
+.ma-method-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 2px 16px 14px;
+}
+
+.ma-method-item {
+  width: 100%;
+  padding: 13px 14px;
+  border-radius: 14px;
+  border: 1px solid #eceef8;
+  background: #fafbff;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease, transform 0.12s ease;
+}
+
+.ma-method-item:hover {
+  background: #f2f4ff;
+  border-color: #cfd5ff;
+}
+
+.ma-method-item:active {
+  transform: scale(0.985);
+}
+
+.ma-method-icon {
+  width: 44px;
+  height: 44px;
+  border-radius: 11px;
+  object-fit: contain;
+  flex-shrink: 0;
+  display: block;
+}
+
+.ma-method-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.ma-method-name {
+  font-size: 15px;
+  font-weight: 600;
+  color: #1c202c;
+  line-height: 1.3;
+}
+
+.ma-method-desc {
+  margin-top: 3px;
+  font-size: 12px;
+  color: #7c8396;
+  line-height: 1.4;
+}
+
+.ma-method-chevron {
+  font-size: 12px;
+  color: #a6adbf;
+  flex-shrink: 0;
+}
+
+/* ==========================================================================
+   全屏 AI 拍照识别页（还原 Figma 5221:12061 拍照 / 11988 扫码 / 11901 识别中）
+   ========================================================================== */
+
+.ma-cam-root {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: #1a1920;
+  overflow: hidden;
+}
+
+.ma-cam-topbar {
+  background: linear-gradient(180deg, #ebeefe 0%, #f0f1f7 100%);
+  z-index: 4;
+}
+
+.ma-cam-viewport {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 18px 20px 66px;
+  background: radial-gradient(circle at 50% 42%, #3a3744 0%, #1f1e26 70%, #141319 100%);
+  overflow: hidden;
+}
+
+.ma-cam-stage {
+  position: relative;
+  width: 100%;
+  max-width: 316px;
+  min-height: 312px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 18px 16px;
+}
+
+.ma-cam-uploaded-img {
+  width: 100%;
+  max-height: 296px;
+  object-fit: contain;
+  border-radius: 10px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+}
+
+/* 取景框内同济医院门诊处方笺 */
+.ma-cam-rx-sheet {
+  width: 100%;
+  background: #fdfdf9;
+  border-radius: 7px;
+  padding: 14px 13px 12px;
+  color: #202430;
+  box-shadow: 0 16px 38px rgba(0, 0, 0, 0.44);
+  border: 1px solid rgba(255, 255, 255, 0.72);
+  transform: rotate(-1.2deg);
+}
+
+.ma-cam-rx-head {
+  text-align: center;
+  padding-bottom: 7px;
+  border-bottom: 1.5px solid #2b3245;
+}
+
+.ma-cam-rx-hosp {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #1f2430;
+  letter-spacing: 0.3px;
+}
+
+.ma-cam-rx-sub {
+  margin-top: 2px;
+  font-size: 13px;
+  font-weight: 700;
+  color: #1f2430;
+  letter-spacing: 2px;
+}
+
+.ma-cam-rx-meta {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 7px;
+  font-size: 10.5px;
+  color: #5b6275;
+}
+
+.ma-cam-rx-diag {
+  margin-top: 5px;
+  padding-bottom: 6px;
+  border-bottom: 1px dashed #d5dae6;
+  font-size: 10.5px;
+  color: #363d4d;
+}
+
+.ma-cam-rx-rp {
+  margin-top: 6px;
+  font-family: Georgia, "Times New Roman", serif;
+  font-style: italic;
+  font-size: 15px;
+  font-weight: 700;
+  color: #1f2430;
+}
+
+.ma-cam-rx-lines {
+  margin-top: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.ma-cam-rx-line {
+  font-size: 11px;
+  line-height: 1.4;
+  color: #262c3a;
+}
+
+.ma-cam-rx-foot {
+  margin-top: 10px;
+  padding-top: 6px;
+  border-top: 1px solid #e4e7f0;
+  display: flex;
+  justify-content: space-between;
+  font-size: 10px;
+  color: #7c8396;
+}
+
+/* 取景框内药盒与 69 码条形码 */
+.ma-cam-box-card {
+  width: 244px;
+  background: #ffffff;
+  border-radius: 14px;
+  padding: 15px 15px 13px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 9px;
+  box-shadow: 0 16px 38px rgba(0, 0, 0, 0.44);
+}
+
+.ma-cam-box-img {
+  width: 132px;
+  height: 132px;
+  object-fit: contain;
+  display: block;
+}
+
+.ma-cam-box-caption {
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ma-cam-box-caption strong {
+  font-size: 13px;
+  color: #1c202c;
+}
+
+.ma-cam-box-caption span {
+  font-size: 11px;
+  color: #7c8396;
+}
+
+.ma-cam-barcode-strip {
+  width: 100%;
+  margin-top: 2px;
+  padding: 7px 10px 5px;
+  border-radius: 8px;
+  background: #f7f8fc;
+  border: 1px solid #e6e9f4;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+
+.ma-cam-barcode-bars {
+  width: 100%;
+  height: 30px;
+  background-image: repeating-linear-gradient(
+    90deg,
+    #181c28 0px,
+    #181c28 2px,
+    transparent 2px,
+    transparent 4px,
+    #181c28 4px,
+    #181c28 5px,
+    transparent 5px,
+    transparent 8px,
+    #181c28 8px,
+    #181c28 11px,
+    transparent 11px,
+    transparent 13px
+  );
+}
+
+.ma-cam-barcode-strip span {
+  font-size: 11px;
+  letter-spacing: 2.2px;
+  color: #2b3245;
+  font-weight: 600;
+}
+
+/* 四角取景框与扫码激光线 */
+.ma-cam-reticle {
+  position: absolute;
+  inset: 2px;
+  pointer-events: none;
+}
+
+.ma-cam-corner {
+  position: absolute;
+  width: 24px;
+  height: 24px;
+  border-color: rgba(255, 255, 255, 0.92);
+  border-style: solid;
+}
+
+.ma-cam-corner.tl {
+  top: 0;
+  left: 0;
+  border-width: 2.5px 0 0 2.5px;
+  border-top-left-radius: 6px;
+}
+
+.ma-cam-corner.tr {
+  top: 0;
+  right: 0;
+  border-width: 2.5px 2.5px 0 0;
+  border-top-right-radius: 6px;
+}
+
+.ma-cam-corner.bl {
+  bottom: 0;
+  left: 0;
+  border-width: 0 0 2.5px 2.5px;
+  border-bottom-left-radius: 6px;
+}
+
+.ma-cam-corner.br {
+  bottom: 0;
+  right: 0;
+  border-width: 0 2.5px 2.5px 0;
+  border-bottom-right-radius: 6px;
+}
+
+.ma-cam-laser {
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  top: 14%;
+  height: 2.5px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, transparent 0%, #7d77ff 20%, #ffffff 50%, #7d77ff 80%, transparent 100%);
+  box-shadow: 0 0 12px 2px rgba(98, 90, 255, 0.8);
+  animation: ma-cam-laser-sweep 2.1s ease-in-out infinite;
+}
+
+@keyframes ma-cam-laser-sweep {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(226px);
+  }
+}
+
+.ma-cam-tip {
+  position: absolute;
+  left: 16px;
+  right: 16px;
+  bottom: 24px;
+  text-align: center;
+  font-size: 13px;
+  line-height: 1.55;
+  color: rgba(255, 255, 255, 0.95);
+  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.65);
+  pointer-events: none;
+}
+
+/* 底部白色圆角控制区 */
+.ma-cam-deck {
+  position: relative;
+  z-index: 5;
+  margin-top: -14px;
+  min-height: 230px;
+  padding: 20px 18px 12px;
+  border-radius: 18px 18px 0 0;
+  background: linear-gradient(180deg, #f6f9fd 0%, #ffffff 34%, #ffffff 100%);
+  box-shadow: 0 -6px 24px rgba(15, 20, 42, 0.18);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 24px;
+  flex-shrink: 0;
+}
+
+.ma-cam-deck-top {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 34px;
+}
+
+.ma-cam-mode-tabs {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 36px;
+}
+
+.ma-cam-mode-tab {
+  position: relative;
+  border: 0;
+  background: transparent;
+  padding: 4px 2px 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 15px;
+  font-weight: 500;
+  color: #7c8396;
+  cursor: pointer;
+  transition: color 0.15s ease;
+}
+
+.ma-cam-mode-tab.is-active {
+  color: #483aff;
+  font-weight: 600;
+}
+
+.ma-cam-mode-tab.is-active::after {
+  content: "";
+  position: absolute;
+  left: 16%;
+  right: 16%;
+  bottom: 0;
+  height: 2.5px;
+  border-radius: 999px;
+  background: #483aff;
+}
+
+.ma-cam-close-btn {
+  position: absolute;
+  right: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.05);
+  color: #5b6275;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.ma-cam-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 20px 14px;
+}
+
+.ma-cam-side-btn {
+  width: 64px;
+  border: 0;
+  background: transparent;
+  padding: 4px 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 7px;
+  font-size: 12.5px;
+  color: #363c4c;
+  cursor: pointer;
+}
+
+.ma-cam-side-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.ma-cam-side-spacer {
+  width: 64px;
+  flex-shrink: 0;
+}
+
+.ma-cam-shutter {
+  position: relative;
+  width: 76px;
+  height: 76px;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform 0.12s ease;
+}
+
+.ma-cam-shutter:active {
+  transform: scale(0.93);
+}
+
+.ma-cam-shutter:disabled {
+  opacity: 0.7;
+  cursor: default;
+}
+
+.ma-cam-shutter-outer {
+  position: absolute;
+  inset: 0;
+  width: 76px;
+  height: 76px;
+  display: block;
+}
+
+.ma-cam-shutter-inner {
+  position: relative;
+  width: 62px;
+  height: 62px;
+  display: block;
+}
+
+/* 识别中居中白卡遮罩（Figma 5221:11901） */
+.ma-cam-loading-mask {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  background: rgba(0, 0, 0, 0.48);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.ma-cam-loading-box {
+  width: 152px;
+  height: 152px;
+  border-radius: 16px;
+  background: #ffffff;
+  box-shadow: 0 14px 40px rgba(15, 23, 42, 0.28);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+}
+
+.ma-cam-loading-spinner {
+  position: relative;
+  width: 64px;
+  height: 64px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.ma-cam-loading-ring {
+  position: absolute;
+  inset: 0;
+  border-radius: 999px;
+  background: conic-gradient(
+    from 90deg,
+    rgba(72, 58, 255, 0.04) 0deg,
+    #483aff 340deg,
+    rgba(72, 58, 255, 0.04) 360deg
+  );
+  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 4.5px), #000 calc(100% - 4px));
+  mask: radial-gradient(farthest-side, transparent calc(100% - 4.5px), #000 calc(100% - 4px));
+  animation: ma-cam-spin 0.9s linear infinite;
+}
+
+@keyframes ma-cam-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.ma-cam-loading-pill {
+  width: 30px;
+  height: 31px;
+  display: block;
+}
+
+.ma-cam-loading-text {
+  font-size: 14px;
+  font-weight: 500;
+  color: #363c4c;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ma-method-item,
+  .ma-cam-shutter,
+  .ma-cam-mode-tab {
+    transition: none;
+  }
+  .ma-cam-laser,
+  .ma-cam-loading-ring {
+    animation: none;
   }
 }
