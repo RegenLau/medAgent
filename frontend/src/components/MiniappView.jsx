@@ -1266,8 +1266,33 @@ export default function MiniappView({
 
                                         {req.resolution_note && (
                                           <div className="ma-reply-box">
-                                            <strong>药师回复：</strong>
-                                            {req.resolution_note}
+                                            <div className="ma-reply-head">
+                                              <svg
+                                                className="ma-reply-icon"
+                                                width="13"
+                                                height="13"
+                                                viewBox="0 0 16 16"
+                                                fill="none"
+                                                aria-hidden="true"
+                                              >
+                                                <path
+                                                  d="M3 4.25A1.75 1.75 0 0 1 4.75 2.5H11.25A1.75 1.75 0 0 1 13 4.25V9.25A1.75 1.75 0 0 1 11.25 11H6.4L3.55 13.15Q3 13.55 3 12.85Z"
+                                                  stroke="currentColor"
+                                                  strokeWidth="1.45"
+                                                  strokeLinejoin="round"
+                                                />
+                                                <path
+                                                  d="M5.75 5.65H10.25M5.75 8.1H8.5"
+                                                  stroke="currentColor"
+                                                  strokeWidth="1.35"
+                                                  strokeLinecap="round"
+                                                />
+                                              </svg>
+                                              <span>药师回复</span>
+                                            </div>
+                                            <div className="ma-reply-content">
+                                              {req.resolution_note}
+                                            </div>
                                           </div>
                                         )}
 

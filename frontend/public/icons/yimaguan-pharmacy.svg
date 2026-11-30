@@ -1,12 +1,22 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none">
   <defs>
-    <linearGradient id="ymg-bg" x1="2" y1="2" x2="22" y2="22" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#0A84FF" />
-      <stop offset="100%" stop-color="#0066CC" />
+    <linearGradient id="ymg-shield-bg" x1="12" y1="1.8" x2="12" y2="22.2" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1E8BFF" />
+      <stop offset="100%" stop-color="#0066D6" />
+    </linearGradient>
+    <linearGradient id="ymg-shield-facet" x1="12" y1="2" x2="20" y2="20" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.16" />
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0" />
     </linearGradient>
   </defs>
-  <rect x="1.5" y="1.5" width="21" height="21" rx="6" fill="url(#ymg-bg)" />
-  <rect x="6" y="10.2" width="12" height="3.6" rx="1.5" fill="#FFFFFF" />
-  <rect x="10.2" y="6" width="3.6" height="12" rx="1.5" fill="#FFFFFF" />
-  <rect x="15.1" y="15.1" width="3.6" height="3.6" rx="1.1" fill="#34D399" />
+  <path
+    d="M12 1.9C14.55 3.45 17.4 4.42 20.05 4.86C20.52 4.94 20.85 5.34 20.85 5.82V11.15C20.85 16.45 17.12 20.32 12.56 22.14C12.2 22.28 11.8 22.28 11.44 22.14C6.88 20.32 3.15 16.45 3.15 11.15V5.82C3.15 5.34 3.48 4.94 3.95 4.86C6.6 4.42 9.45 3.45 12 1.9Z"
+    fill="url(#ymg-shield-bg)"
+  />
+  <path
+    d="M12 1.9C14.55 3.45 17.4 4.42 20.05 4.86C20.52 4.94 20.85 5.34 20.85 5.82V11.15C20.85 16.45 17.12 20.32 12.56 22.14C12.38 22.21 12.19 22.25 12 22.25V1.9Z"
+    fill="url(#ymg-shield-facet)"
+  />
+  <rect x="7.5" y="10.05" width="9" height="3.1" rx="1.1" fill="#FFFFFF" />
+  <rect x="10.45" y="7.1" width="3.1" height="9" rx="1.1" fill="#FFFFFF" />
 </svg>
