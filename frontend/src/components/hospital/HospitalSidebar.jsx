@@ -3,18 +3,14 @@ import { Dropdown, Tooltip } from "antd";
 
 function BrandMark() {
   return (
-    <svg width="21" height="21" viewBox="0 0 24 24" fill="none" aria-hidden="true" style={{ flexShrink: 0 }}>
-      <defs>
-        <linearGradient id="ha-ymg-bg" x1="2" y1="2" x2="22" y2="22" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor="#0A84FF" />
-          <stop offset="100%" stopColor="#0066CC" />
-        </linearGradient>
-      </defs>
-      <rect x="1.5" y="1.5" width="21" height="21" rx="6" fill="url(#ha-ymg-bg)" />
-      <rect x="6" y="10.2" width="12" height="3.6" rx="1.5" fill="#FFFFFF" />
-      <rect x="10.2" y="6" width="3.6" height="12" rx="1.5" fill="#FFFFFF" />
-      <rect x="15.1" y="15.1" width="3.6" height="3.6" rx="1.1" fill="#34D399" />
-    </svg>
+    <img
+      src="/icons/yimaguan-pharmacy.svg"
+      alt=""
+      width={22}
+      height={22}
+      className="ha-brand-logo"
+      draggable={false}
+    />
   );
 }
 
@@ -39,6 +35,31 @@ function SearchIcon({ size = 15 }) {
     <svg width={size} height={size} viewBox="0 0 16 16" fill="none" aria-hidden="true">
       <circle cx="7.25" cy="7.25" r="4.75" stroke="currentColor" strokeWidth="1.5" />
       <path d="M10.8 10.8L13.75 13.75" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+function HomeNavIcon({ active }) {
+  if (active) {
+    return (
+      <svg width="17" height="17" viewBox="0 0 18 18" fill="none" aria-hidden="true">
+        <path
+          d="M2.6 8.3L8.25 3.25C8.68 2.86 9.32 2.86 9.75 3.25L15.4 8.3C15.72 8.59 15.52 9.12 15.09 9.12H14.2V14.2C14.2 14.92 13.62 15.5 12.9 15.5H10.5V11.8C10.5 11.41 10.19 11.1 9.8 11.1H8.2C7.81 11.1 7.5 11.41 7.5 11.8V15.5H5.1C4.38 15.5 3.8 14.92 3.8 14.2V9.12H2.91C2.48 9.12 2.28 8.59 2.6 8.3Z"
+          fill="currentColor"
+        />
+      </svg>
+    );
+  }
+  return (
+    <svg width="17" height="17" viewBox="0 0 18 18" fill="none" aria-hidden="true">
+      <path
+        d="M3 8.15L9 2.9L15 8.15M4.5 7.4V14C4.5 14.55 4.95 15 5.5 15H12.5C13.05 15 13.5 14.55 13.5 14V7.4"
+        stroke="currentColor"
+        strokeWidth="1.4"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <path d="M7.5 15V11.3C7.5 10.86 7.86 10.5 8.3 10.5H9.7C10.14 10.5 10.5 10.86 10.5 11.3V15" stroke="currentColor" strokeWidth="1.4" />
     </svg>
   );
 }
@@ -126,6 +147,12 @@ export default function HospitalSidebar({
 }) {
   const navItems = [
     {
+      key: "home",
+      label: "工作台",
+      count: 0,
+      renderIcon: (active) => <HomeNavIcon active={active} />,
+    },
+    {
       key: "shortages",
       label: "缺药审批",
       count: shortageCount,
@@ -207,7 +234,7 @@ export default function HospitalSidebar({
         {collapsed ? (
           <>
             <Tooltip title="一码管药事台" placement="right">
-              <button type="button" className="ha-icon-btn" onClick={() => onSelectNav("shortages")} aria-label="返回缺药审批">
+              <button type="button" className="ha-icon-btn" onClick={() => onSelectNav("home")} aria-label="返回工作台">
                 <BrandMark />
               </button>
             </Tooltip>
@@ -219,7 +246,7 @@ export default function HospitalSidebar({
           </>
         ) : (
           <>
-            <button type="button" className="ha-brand" onClick={() => onSelectNav("shortages")}>
+            <button type="button" className="ha-brand" onClick={() => onSelectNav("home")}>
               <BrandMark />
               <span>一码管药事台</span>
             </button>
@@ -305,7 +332,7 @@ export default function HospitalSidebar({
                 <span className="ha-org-meta">
                   <div className="ha-org-name">{currentOrg?.dept_name || "通城县人民医院"}</div>
                   <div className="ha-org-role">
-                    {currentOrg?.is_ld_org === "0" ? "成员院 · 仅查看发药" : "中心药房 · 医共体"}
+                    {currentOrg?.is_ld_org === "0" ? "成员院 · 发药确认" : "中心药房 · 医共体"}
                   </div>
                 </span>
               </button>

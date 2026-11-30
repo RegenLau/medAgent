@@ -20,18 +20,23 @@ import {
   theme,
 } from "antd";
 import {
+  BarChartOutlined,
   CheckOutlined,
   DownOutlined,
   EditOutlined,
+  FileTextOutlined,
   FilterOutlined,
   LeftOutlined,
   PlusOutlined,
   RightOutlined,
   SearchOutlined,
   UndoOutlined,
+  UnorderedListOutlined,
 } from "@ant-design/icons";
 import { api } from "../api";
+import HospitalHomeView from "./hospital/HospitalHomeView";
 import HospitalSidebar from "./hospital/HospitalSidebar";
+import InventoryAnalyticsBoard from "./hospital/InventoryAnalyticsBoard";
 import ProjectionSparkChart from "./hospital/ProjectionSparkChart";
 import "./hospital-apple.css";
 
@@ -204,7 +209,7 @@ export default function HospitalView({
   const canApprove = Boolean(boot?.actor?.permissions?.includes("approve_shortage"));
 
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
-  const [activeNav, setActiveNav] = useState("shortages");
+  const [activeNav, setActiveNav] = useState("home");
   const [shortageTab, setShortageTab] = useState("patient");
   const [quickSearchOpen, setQuickSearchOpen] = useState(false);
   const [quickSearchQuery, setQuickSearchQuery] = useState("");
@@ -222,7 +227,8 @@ export default function HospitalView({
   const [drugCatalog, setDrugCatalog] = useState([]);
   const [orgInventoryBase, setOrgInventoryBase] = useState([]);
 
-  // 智能库管情景数据
+  // 智能库管情景数据与视图模式（默认展示分析看板，支持切换明细列表）
+  const [invViewMode, setInvViewMode] = useState("analytics");
   const [scenario, setScenario] = useState("baseline");
   const [surgePct, setSurgePct] = useState(0);
   const [invData, setInvData] = useState(null);
@@ -244,6 +250,7 @@ export default function HospitalView({
   const [invRiskFilter, setInvRiskFilter] = useState("all");
   const [invQuery, setInvQuery] = useState("");
   const [invPage, setInvPage] = useState(1);
+  const [invFilterPlacement, setInvFilterPlacement] = useState("bottom");
   const [pageSize, setPageSize] = useState(10);
 
   // 右侧详情选中态（默认 null -> 展示右侧概览大数字卡，点击任意行切换为详情检查器）
@@ -284,6 +291,14 @@ export default function HospitalView({
   });
 
   const quickInputRef = useRef(null);
+  const invFilterBtnRef = useRef(null);
+  const syncInvFilterPlacement = () => {
+    const btn = invFilterBtnRef.current;
+    const card = btn?.closest(".ha-card");
+    if (!btn || !card) return;
+    const leftSpace = btn.getBoundingClientRect().left - card.getBoundingClientRect().left;
+    setInvFilterPlacement(leftSpace < 190 ? "bottomLeft" : "bottom");
+  };
   const currentOrg = orgs.find((o) => o.std_org_id === orgId);
   const isMemberDispenseOnly =
     shortageMeta.reviewMode === "member_dispense_only" ||
@@ -901,6 +916,9 @@ export default function HospitalView({
     }
 
     const categories = Array.from(catMap.values()).sort((a, b) => b.total - a.total || b.low - a.low);
+    const topUrgent = [...invItems]
+      .sort((a, b) => (a.estimated_cover_days ?? 999) - (b.estimated_cover_days ?? 999))
+      .slice(0, 5);
     return {
       total: invItems.length,
       totalUnits: Math.round(totalUnits),
@@ -910,6 +928,7 @@ export default function HospitalView({
       nearExpiry,
       restockCount,
       categories,
+      topUrgent,
     };
   }, [invItems]);
 
@@ -1183,7 +1202,7 @@ export default function HospitalView({
   );
 
   const invFilterContent = (
-    <div className={popClass}>
+    <div className={`${popClass} ha-filter-pop--wide`}>
       <div className="ha-filter-section-title">风险与状态</div>
       <div className="ha-filter-chips">
         {[
@@ -1278,7 +1297,17 @@ export default function HospitalView({
       <main className="ha-main">
         {/* 悬浮页头：左侧简洁粗体标题，右侧极简药丸次操作 + 唯一蓝色主操作 */}
         <header className="ha-topbar">
-          <h1 className="ha-page-title">{activeNav === "shortages" ? "缺药审批" : "智能库管"}</h1>
+          <div className="ha-title-group">
+            <h1 className="ha-page-title">
+              {activeNav === "home" ? "工作台" : activeNav === "shortages" ? "缺药审批" : "智能库管"}
+            </h1>
+            {activeNav === "home" && currentOrg?.dept_name && (
+              <span className="ha-page-subtitle">
+                {currentOrg.ygt_name ? `${currentOrg.ygt_name} · ` : ""}
+                {isMemberDispenseOnly ? `${currentOrg.dept_name}（成员院）` : `${currentOrg.dept_name}（中心药房）`}
+              </span>
+            )}
+          </div>
 
           <div className="ha-topbar-actions">
             {boot?.actor?.is_simulated_account && serviceMode !== "shortage" && (
@@ -1291,7 +1320,7 @@ export default function HospitalView({
               </button>
             )}
 
-            {activeNav === "shortages" && months.length > 0 && (
+            {(activeNav === "home" || activeNav === "shortages") && months.length > 0 && (
               <Dropdown
                 menu={{ items: monthMenuItems, onClick: ({ key }) => onChangeMonth?.(key) }}
                 trigger={["click"]}
@@ -1321,6 +1350,34 @@ export default function HospitalView({
                 >
                   回到基线
                 </button>
+              </>
+            )}
+
+            {activeNav === "inventory" && (
+              <>
+                <div className="ha-view-switch" role="tablist" aria-label="智能库管视图切换">
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={invViewMode === "analytics"}
+                    className={`ha-view-switch-btn ${invViewMode === "analytics" ? "is-active" : ""}`}
+                    onClick={() => setInvViewMode("analytics")}
+                  >
+                    <BarChartOutlined className="ha-view-switch-icon" style={{ fontSize: 12.5 }} />
+                    <span>分析看板</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={invViewMode === "list"}
+                    className={`ha-view-switch-btn ${invViewMode === "list" ? "is-active" : ""}`}
+                    onClick={() => setInvViewMode("list")}
+                  >
+                    <UnorderedListOutlined className="ha-view-switch-icon" style={{ fontSize: 12.5 }} />
+                    <span>明细列表</span>
+                  </button>
+                </div>
+                <span className="ha-topbar-divider" aria-hidden="true" />
               </>
             )}
 
@@ -1366,8 +1423,66 @@ export default function HospitalView({
           </div>
         )}
 
+        {/* 视图 0：工作台首页（今日优先处理行动流 + 医共体协同概览） */}
+        {canView && activeNav === "home" && (
+          <HospitalHomeView
+            orgId={orgId}
+            currentOrg={currentOrg}
+            month={month}
+            isLeadReview={isLeadReview}
+            isMemberDispenseOnly={isMemberDispenseOnly}
+            leadOrgName={leadOrgName}
+            shortages={shortages}
+            patientStats={patientStats}
+            surplusStats={surplusStats}
+            invItems={invItems}
+            invStats={invStats}
+            invSummary={invSummary}
+            onJumpShortages={({ tab = "patient", status = "all", org = "all" } = {}) => {
+              setActiveNav("shortages");
+              setShortageTab(tab);
+              setSelectedReqId(null);
+              setSelectedSurplusId(null);
+              setPatientStatusFilter(status);
+              setPatientOrgFilter(org);
+              setPatientVerifyFilter("all");
+              setPatientQuery("");
+              setPatientPage(1);
+            }}
+            onOpenShortageItem={(item) => {
+              setActiveNav("shortages");
+              setShortageTab("patient");
+              setPatientStatusFilter("all");
+              setPatientOrgFilter("all");
+              setPatientVerifyFilter("all");
+              setPatientQuery("");
+              setPatientPage(1);
+              syncFormFromReq(item);
+            }}
+            onJumpInventory={({ viewMode = "analytics", risk = "all", category = "all" } = {}) => {
+              setActiveNav("inventory");
+              setInvViewMode(viewMode);
+              setSelectedInvId(null);
+              setInvRiskFilter(risk);
+              setInvCategoryFilter(category);
+              setInvQuery("");
+              setInvPage(1);
+            }}
+            onOpenInventoryItem={(id) => {
+              setActiveNav("inventory");
+              setInvViewMode("list");
+              setInvRiskFilter("all");
+              setInvCategoryFilter("all");
+              setInvQuery("");
+              setInvPage(1);
+              setSelectedInvId(id);
+            }}
+            onOpenSurplusFromRow={openSurplusModalFromInventory}
+          />
+        )}
+
         {/* 双浮卡工作区：左主表白卡 (~70%) + 右概览/详情白卡 (~30%) */}
-        {canView && (
+        {canView && activeNav !== "home" && (
           <div className="ha-workspace">
             {/* ==================== 左侧主表白卡 ==================== */}
             <section className="ha-card" aria-label={activeNav === "shortages" ? "缺药记录列表" : "医院库存列表"}>
@@ -1472,10 +1587,23 @@ export default function HospitalView({
                     </>
                   )}
 
-                  {activeNav === "inventory" && (
+                  {activeNav === "inventory" && invViewMode === "list" && (
                     <>
-                      <Popover content={invFilterContent} trigger="click" placement="bottomRight">
-                        <button type="button" className={`ha-pill-btn ha-pill-btn--sm ${hasInvFilter ? "is-active" : ""}`}>
+                      <Popover
+                        content={invFilterContent}
+                        trigger="click"
+                        placement={invFilterPlacement}
+                        onOpenChange={(open) => {
+                          if (open) syncInvFilterPlacement();
+                        }}
+                      >
+                        <button
+                          ref={invFilterBtnRef}
+                          type="button"
+                          className={`ha-pill-btn ha-pill-btn--sm ${hasInvFilter ? "is-active" : ""}`}
+                          onMouseDown={syncInvFilterPlacement}
+                          onFocus={syncInvFilterPlacement}
+                        >
                           <FilterOutlined style={{ fontSize: 12 }} />
                           <span>筛选</span>
                           {hasInvFilter && <span className="ha-filter-dot" />}
@@ -1500,6 +1628,12 @@ export default function HospitalView({
                         )}
                       </div>
                     </>
+                  )}
+
+                  {activeNav === "inventory" && invViewMode === "analytics" && (
+                    <span className="ha-overview-meta">
+                      快照截至 {invData?.as_of || "2026-11-28"} · {invItems.length} 种在库
+                    </span>
                   )}
                 </div>
               </div>
@@ -1741,8 +1875,37 @@ export default function HospitalView({
                   )
                 )}
 
-                {/* 表格 3：智能库管（高度贴合图 1 & 图 2 的极简 5 列布局） */}
-                {activeNav === "inventory" && (
+                {/* 视图 3：智能库管（支持「明细列表」智能决策列 与「分析看板」全院可视化切换） */}
+                {activeNav === "inventory" && invViewMode === "analytics" && (
+                  invLoading && invItems.length === 0 ? (
+                    <div className="ha-empty-state">
+                      <Spin />
+                      <span>正在生成全院 14 天库存趋势分析…</span>
+                    </div>
+                  ) : (
+                    <InventoryAnalyticsBoard
+                      items={invItems}
+                      summary={invSummary}
+                      isSimulated={isSimulated}
+                      surgePct={surgePct}
+                      isDark={isDark}
+                      selectedInvId={selectedInvId}
+                      onSelectDrug={(id) => setSelectedInvId(id)}
+                      onFilterCategory={(cat) => {
+                        setInvCategoryFilter(cat);
+                        setInvPage(1);
+                        setInvViewMode("list");
+                      }}
+                      onFilterExpiry={() => {
+                        setInvRiskFilter("near_expiry");
+                        setInvPage(1);
+                        setInvViewMode("list");
+                      }}
+                    />
+                  )
+                )}
+
+                {activeNav === "inventory" && invViewMode === "list" && (
                   invLoading && invItems.length === 0 ? (
                     <div className="ha-empty-state">
                       <Spin />
@@ -1766,19 +1929,23 @@ export default function HospitalView({
                       )}
                     </div>
                   ) : (
-                    <table className="ha-table">
+                    <table className="ha-table ha-table--inv">
                       <colgroup>
                         <col />
-                        <col style={{ width: 98 }} />
-                        <col style={{ width: 108 }} />
-                        <col style={{ width: 108 }} />
-                        <col style={{ width: 84 }} />
+                        <col style={{ width: 78 }} />
+                        <col style={{ width: 78 }} />
+                        <col style={{ width: 92 }} />
+                        <col style={{ width: 88 }} />
+                        <col style={{ width: 80 }} />
+                        <col style={{ width: 68 }} />
                       </colgroup>
                       <thead>
                         <tr>
                           <th>药品</th>
-                          <th className="is-right">库存</th>
+                          <th className="is-right">现存</th>
                           <th className="is-right">预计可撑</th>
+                          <th className="is-right">14天预测</th>
+                          <th className="is-right">建议备药</th>
                           <th>效期</th>
                           <th className="is-right" />
                         </tr>
@@ -1787,6 +1954,11 @@ export default function HospitalView({
                         {pagedInv.map((row) => {
                           const isSelected = selectedInvId === row.id;
                           const isShortageRisk = row.risk_level === "high" || row.risk_level === "medium";
+                          const trendVal = Number(row.trend_pct) || 0;
+                          const showBaseCover =
+                            row.is_scenario_affected &&
+                            row.baseline_cover_days !== row.estimated_cover_days &&
+                            row.baseline_cover_days < 999;
                           return (
                             <tr
                               key={row.id}
@@ -1799,7 +1971,7 @@ export default function HospitalView({
                                     {row.common_name} {row.spec}
                                   </span>
                                   {row.storage_mode === "cold_chain" && <span className="ha-chip">冷链</span>}
-                                  {row.is_risk_escalated && <span className="ha-chip ha-chip--amber">风险升级</span>}
+                                  {row.is_risk_escalated && <span className="ha-chip ha-chip--amber">升级</span>}
                                 </div>
                                 <div className="ha-cell-sub">
                                   {row.category_l1} · {row.batch_no || "默认批次"}
@@ -1831,20 +2003,57 @@ export default function HospitalView({
                                     ? "充裕"
                                     : row.estimated_cover_days <= 0
                                       ? "已断货"
-                                      : `剩 ${row.estimated_cover_days} 天`}
+                                      : `${row.estimated_cover_days} 天`}
                                 </div>
                                 <div className="ha-cell-sub">
-                                  14天需 {row.forecast_14d_qty}{row.pkg_unit}
+                                  {showBaseCover
+                                    ? `基线 ${row.baseline_cover_days}天`
+                                    : `日均 ${row.daily_demand ?? "—"}`}
                                 </div>
+                              </td>
+                              <td className="is-right tabular-nums">
+                                <div className="ha-num-strong">
+                                  {row.forecast_14d_qty}
+                                  <span
+                                    style={{ marginLeft: 4, fontSize: 11, fontWeight: 500 }}
+                                    className={trendVal > 10 ? "ha-text-amber" : trendVal < 0 ? "ha-text-green" : "ha-text-muted"}
+                                  >
+                                    {trendVal > 0 ? `↑${trendVal}%` : trendVal < 0 ? `↓${Math.abs(trendVal)}%` : "0%"}
+                                  </span>
+                                </div>
+                                <div className="ha-cell-sub">
+                                  {row.is_scenario_affected
+                                    ? `基线 ${row.baseline_forecast_14d_qty}`
+                                    : `30天耗 ${row.expend_30d}`}
+                                </div>
+                              </td>
+                              <td className="is-right tabular-nums">
+                                {row.recommended_restock_qty > 0 ? (
+                                  <>
+                                    <div className="ha-num-strong">+{row.recommended_restock_qty}</div>
+                                    <div className="ha-cell-sub">
+                                      调{row.transfer_cover_qty || 0} ·{" "}
+                                      <span className={row.net_procure_qty > 0 ? "ha-text-amber" : ""}>
+                                        采{row.net_procure_qty || 0}
+                                      </span>
+                                    </div>
+                                  </>
+                                ) : (
+                                  <>
+                                    <div className="ha-text-muted" style={{ fontSize: 12 }}>无需补</div>
+                                    <div className="ha-cell-sub">库存平稳</div>
+                                  </>
+                                )}
                               </td>
                               <td className="tabular-nums">
                                 <div className={row.near_expiry ? "ha-text-amber" : ""}>{formatExpiryShort(row)}</div>
-                                <div className="ha-cell-sub">{row.expire_date || "—"}</div>
+                                <div className="ha-cell-sub">{String(row.expire_date || "—").slice(2)}</div>
                               </td>
                               <td className="is-right">
                                 <button
                                   type="button"
                                   className="ha-row-action"
+                                  style={{ padding: "0 10px" }}
                                   onClick={(e) => {
                                     e.stopPropagation();
                                     openSurplusModalFromInventory(row);
@@ -1889,7 +2098,7 @@ export default function HospitalView({
                   }}
                 />
               )}
-              {activeNav === "inventory" && (
+              {activeNav === "inventory" && invViewMode === "list" && (
                 <TablePagination
                   total={filteredInv.length}
                   unitLabel="种"
@@ -2079,15 +2288,21 @@ export default function HospitalView({
                       <LeftOutlined style={{ fontSize: 11 }} />
                       <span>{isLeadReview ? "医共体全部缺药" : "本院患者缺药"}</span>
                     </button>
-                    <button type="button" className="ha-link-btn" onClick={() => onOpenMonograph?.(selectedReq.std_drug_id)}>
-                      <span>说明书</span>
-                      <RightOutlined style={{ fontSize: 10 }} />
-                    </button>
                   </div>
 
                   <div className="ha-inspector-body">
-                    <div className="ha-detail-title">
-                      {selectedReq.common_name} {selectedReq.spec}
+                    <div className="ha-detail-title-row">
+                      <div className="ha-detail-title">
+                        {selectedReq.common_name} {selectedReq.spec}
+                      </div>
+                      <button
+                        type="button"
+                        className="ha-doc-pill"
+                        onClick={() => onOpenMonograph?.(selectedReq.std_drug_id)}
+                      >
+                        <FileTextOutlined style={{ fontSize: 11.5 }} />
+                        <span>说明书</span>
+                      </button>
                     </div>
                     <div className="ha-detail-meta">
                       <span>{selectedReq.dept_name}</span>
@@ -2538,15 +2753,21 @@ export default function HospitalView({
                       <LeftOutlined style={{ fontSize: 11 }} />
                       <span>全部院内余缺</span>
                     </button>
-                    <button type="button" className="ha-link-btn" onClick={() => onOpenMonograph?.(selectedSurplus.std_drug_id)}>
-                      <span>说明书</span>
-                      <RightOutlined style={{ fontSize: 10 }} />
-                    </button>
                   </div>
 
                   <div className="ha-inspector-body">
-                    <div className="ha-detail-title">
-                      {selectedSurplus.common_name} {selectedSurplus.spec}
+                    <div className="ha-detail-title-row">
+                      <div className="ha-detail-title">
+                        {selectedSurplus.common_name} {selectedSurplus.spec}
+                      </div>
+                      <button
+                        type="button"
+                        className="ha-doc-pill"
+                        onClick={() => onOpenMonograph?.(selectedSurplus.std_drug_id)}
+                      >
+                        <FileTextOutlined style={{ fontSize: 11.5 }} />
+                        <span>说明书</span>
+                      </button>
                     </div>
                     <div className="ha-detail-meta">
                       <span>{selectedSurplus.apply_no}</span>
@@ -2736,21 +2957,108 @@ export default function HospitalView({
                       )}
                     </div>
 
-                    {invSummary && (invSummary.total_restock_qty > 0 || isSimulated) && (
-                      <div className="ha-subcard" style={{ marginTop: 14, padding: "10px 12px" }}>
+                    {/* 14 天备药分流分段条（跨院可调 vs 净需采购） */}
+                    {invSummary && (
+                      <div className="ha-subcard" style={{ marginTop: 14, padding: "11px 13px" }}>
                         <div className="ha-subcard-row" style={{ marginTop: 0 }}>
-                          <span>14天建议备药</span>
+                          <span style={{ fontWeight: 500, color: "var(--ha-text)" }}>14天建议备药</span>
                           <strong className="tabular-nums" style={{ color: "var(--ha-text)" }}>
-                            +{invSummary.total_restock_qty || 0} 单位
+                            {invSummary.total_restock_qty > 0 ? `+${invSummary.total_restock_qty} 单位` : "库存充裕"}
                           </strong>
                         </div>
-                        <div className="ha-subcard-row">
-                          <span>跨院可调 / 需采购</span>
-                          <span className="tabular-nums">
-                            {invSummary.total_transfer_cover_qty || 0} / {invSummary.total_net_procure_qty || 0}
-                          </span>
-                        </div>
+                        {(() => {
+                          const total = invSummary.total_restock_qty || 0;
+                          const trans = invSummary.total_transfer_cover_qty || 0;
+                          const proc = invSummary.total_net_procure_qty || 0;
+                          const transPct = total > 0 ? Math.round((trans / total) * 100) : 0;
+                          const procPct = total > 0 ? Math.max(0, 100 - transPct) : 0;
+                          return (
+                            <>
+                              <div className="ha-split-bar" aria-label="备药分流比例条">
+                                {total <= 0 ? (
+                                  <div className="ha-split-seg ha-split-seg--ok" style={{ width: "100%" }} />
+                                ) : (
+                                  <>
+                                    {transPct > 0 && (
+                                      <div className="ha-split-seg ha-split-seg--transfer" style={{ width: `${transPct}%` }} />
+                                    )}
+                                    {procPct > 0 && (
+                                      <div className="ha-split-seg ha-split-seg--procure" style={{ width: `${procPct}%` }} />
+                                    )}
+                                  </>
+                                )}
+                              </div>
+                              <div className="ha-split-legend">
+                                <span>
+                                  <span className="ha-dot-inline" style={{ background: "var(--ha-blue)" }} />
+                                  跨院可调 {trans}
+                                </span>
+                                <span>
+                                  <span className="ha-dot-inline" style={{ background: "var(--ha-amber)" }} />
+                                  需采购 {proc}
+                                </span>
+                              </div>
+                            </>
+                          );
+                        })()}
                       </div>
+                    )}
+
+                    {/* Top 5 紧缺预警：预计可撑天数微横条图（点柱条直达单品 14 天曲线） */}
+                    {invStats.topUrgent.length > 0 && (
+                      <>
+                        <div className="ha-hr" />
+                        <div className="ha-section-title">
+                          <span>预计可撑最短 Top 5</span>
+                          <span>虚线 14 天</span>
+                        </div>
+                        <div className="ha-cover-mini-list">
+                          {(() => {
+                            const maxDays = Math.max(
+                              30,
+                              ...invStats.topUrgent.map((r) => Math.min(60, Number(r.estimated_cover_days) || 0))
+                            );
+                            const safePct = Math.min(92, Math.round((14 / maxDays) * 100));
+                            return invStats.topUrgent.map((row) => {
+                              const days = Number(row.estimated_cover_days) || 0;
+                              const barPct = days >= 999 ? 100 : Math.max(4, Math.min(100, Math.round((days / maxDays) * 100)));
+                              const barTone =
+                                row.risk_level === "high"
+                                  ? "is-red"
+                                  : row.risk_level === "medium" || days < 14
+                                    ? "is-amber"
+                                    : "is-blue";
+                              return (
+                                <button
+                                  key={row.id}
+                                  type="button"
+                                  className="ha-cover-mini-row"
+                                  onClick={() => setSelectedInvId(row.id)}
+                                >
+                                  <div className="ha-hbar-top">
+                                    <span className="ha-hbar-name">{row.common_name}</span>
+                                    <span
+                                      className={`ha-hbar-val tabular-nums ${
+                                        row.risk_level === "high"
+                                          ? "ha-text-red"
+                                          : row.risk_level === "medium" || days < 14
+                                            ? "ha-text-amber"
+                                            : ""
+                                      }`}
+                                    >
+                                      {days >= 999 ? "充裕" : days <= 0 ? "断货" : `${days} 天`}
+                                    </span>
+                                  </div>
+                                  <div className="ha-cover-mini-track">
+                                    <div className={`ha-hbar-fill ${barTone}`} style={{ width: `${barPct}%` }} />
+                                    <span className="ha-cover-safe-line" style={{ left: `${safePct}%` }} title="14天安全线" />
+                                  </div>
+                                </button>
+                              );
+                            });
+                          })()}
+                        </div>
+                      </>
                     )}
 
                     <div className="ha-hr" />
@@ -2781,6 +3089,7 @@ export default function HospitalView({
                             onClick={() => {
                               setInvCategoryFilter(active ? "all" : cat.name);
                               setInvPage(1);
+                              if (invViewMode === "analytics") setInvViewMode("list");
                             }}
                           >
                             <span className="ha-cat-left">
@@ -2795,7 +3104,7 @@ export default function HospitalView({
                     </div>
                   </div>
                   <div className="ha-inspector-footer">
-                    <span>点击左侧药品查看 14 天走势与批次</span>
+                    <span>点击柱条或列表查看 14 天走势</span>
                     <span className="ha-kbd">⌘K 搜索</span>
                   </div>
                 </>
@@ -2809,15 +3118,21 @@ export default function HospitalView({
                       <LeftOutlined style={{ fontSize: 11 }} />
                       <span>全部库存</span>
                     </button>
-                    <button type="button" className="ha-link-btn" onClick={() => onOpenMonograph?.(selectedInv.std_drug_id)}>
-                      <span>说明书</span>
-                      <RightOutlined style={{ fontSize: 10 }} />
-                    </button>
                   </div>
 
                   <div className="ha-inspector-body">
-                    <div className="ha-detail-title">
-                      {selectedInv.common_name} {selectedInv.spec}
+                    <div className="ha-detail-title-row">
+                      <div className="ha-detail-title">
+                        {selectedInv.common_name} {selectedInv.spec}
+                      </div>
+                      <button
+                        type="button"
+                        className="ha-doc-pill"
+                        onClick={() => onOpenMonograph?.(selectedInv.std_drug_id)}
+                      >
+                        <FileTextOutlined style={{ fontSize: 11.5 }} />
+                        <span>说明书</span>
+                      </button>
                     </div>
                     <div className="ha-detail-meta">
                       <span>{selectedInv.category_l1}</span>
