@@ -1,0 +1,1584 @@
+/* ==========================================================================
+   缺药登记与智能库管后台 · Apple / macOS 极简双白卡工作台
+   画布统一冷灰 (#f5f6f8)，双独立纯白浮卡 (左 70% 列表 / 右 30% 概览与详情)
+   色板高度克制：仅侧栏选中图标与右上主操作按钮使用 Apple Blue (#0071e3)
+   ========================================================================== */
+
+.ha-shell {
+  --ha-canvas: #f5f6f8;
+  --ha-surface: #ffffff;
+  --ha-surface-sub: #f6f7f9;
+  --ha-pill-bg: #eff0f3;
+  --ha-pill-hover: #e5e7ec;
+  --ha-nav-active: #e8eaee;
+  --ha-row-hover: #f8f9fb;
+  --ha-row-selected: #eceef3;
+  --ha-border: rgba(15, 23, 42, 0.065);
+  --ha-divider: #f0f1f5;
+  --ha-shadow: 0 1px 2px rgba(15, 23, 42, 0.03), 0 4px 16px rgba(15, 23, 42, 0.02);
+  --ha-text: #111827;
+  --ha-text-2: #4b5563;
+  --ha-text-3: #8b92a2;
+  --ha-blue: #0071e3;
+  --ha-blue-hover: #0062c4;
+  --ha-blue-soft: rgba(0, 113, 227, 0.08);
+  --ha-amber: #d97706;
+  --ha-amber-soft: rgba(217, 119, 6, 0.1);
+  --ha-red: #dc2626;
+  --ha-red-soft: rgba(220, 38, 38, 0.09);
+  --ha-green: #059669;
+  --ha-green-soft: rgba(5, 150, 105, 0.1);
+
+  display: flex;
+  width: 100%;
+  height: 100vh;
+  overflow: hidden;
+  background: var(--ha-canvas);
+  color: var(--ha-text);
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+}
+
+.ha-shell.ha-dark {
+  --ha-canvas: #141518;
+  --ha-surface: #1c1e23;
+  --ha-surface-sub: #23262d;
+  --ha-pill-bg: #252830;
+  --ha-pill-hover: #2e323c;
+  --ha-nav-active: #272a33;
+  --ha-row-hover: #22252c;
+  --ha-row-selected: #2a2e38;
+  --ha-border: rgba(255, 255, 255, 0.08);
+  --ha-divider: rgba(255, 255, 255, 0.07);
+  --ha-shadow: 0 1px 2px rgba(0, 0, 0, 0.25), 0 6px 20px rgba(0, 0, 0, 0.18);
+  --ha-text: #f3f4f6;
+  --ha-text-2: #a1a8b5;
+  --ha-text-3: #6e7585;
+  --ha-blue: #2997ff;
+  --ha-blue-hover: #4ba8ff;
+  --ha-blue-soft: rgba(41, 151, 255, 0.14);
+  --ha-amber: #f59e0b;
+  --ha-amber-soft: rgba(245, 158, 11, 0.14);
+  --ha-red: #f87171;
+  --ha-red-soft: rgba(248, 113, 113, 0.14);
+  --ha-green: #34d399;
+  --ha-green-soft: rgba(52, 211, 153, 0.14);
+}
+
+/* ==========================================================================
+   左侧导航栏（融入外层冷灰画布，支持 220px 展开 / 56px 图标窄轨）
+   ========================================================================== */
+.ha-sidebar {
+  width: 218px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  padding: 12px 10px 14px;
+  background: var(--ha-canvas);
+  transition: width 0.2s cubic-bezier(0.2, 0, 0, 1), padding 0.2s cubic-bezier(0.2, 0, 0, 1);
+  user-select: none;
+}
+
+.ha-sidebar.is-collapsed {
+  width: 58px;
+  padding: 12px 8px 14px;
+  align-items: center;
+}
+
+.ha-sidebar-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  height: 38px;
+  padding: 0 0 0 4px;
+  margin-bottom: 12px;
+}
+
+.ha-sidebar-top-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.ha-sidebar.is-collapsed .ha-sidebar-top {
+  flex-direction: column;
+  justify-content: flex-start;
+  height: auto;
+  gap: 10px;
+  padding: 2px 0 0;
+  margin-bottom: 14px;
+}
+
+.ha-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ha-text-2);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+.ha-icon-btn--sm {
+  width: 28px;
+  height: 28px;
+}
+
+.ha-icon-btn--xs {
+  width: 26px;
+  height: 26px;
+}
+
+.ha-icon-btn:hover {
+  background: var(--ha-nav-active);
+  color: var(--ha-text);
+}
+
+.ha-icon-btn:focus-visible,
+.ha-nav-item:focus-visible,
+.ha-search-trigger:focus-visible,
+.ha-seg-btn:focus-visible,
+.ha-pill-btn:focus-visible,
+.ha-primary-btn:focus-visible,
+.ha-back-btn:focus-visible,
+.ha-cat-row:focus-visible,
+.ha-org-btn:focus-visible {
+  outline: 2px solid var(--ha-blue);
+  outline-offset: 2px;
+}
+
+.ha-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  border: 0;
+  background: transparent;
+  padding: 4px 4px 4px 6px;
+  border-radius: 8px;
+  color: var(--ha-text);
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  cursor: pointer;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ha-brand:hover {
+  background: rgba(15, 23, 42, 0.04);
+}
+
+.ha-dark .ha-brand:hover {
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.ha-search-trigger {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  height: 36px;
+  padding: 0 11px 0 10px;
+  margin-bottom: 12px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--ha-pill-bg);
+  color: var(--ha-text-3);
+  font-size: 13px;
+  cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+.ha-search-trigger:hover {
+  background: var(--ha-pill-hover);
+  color: var(--ha-text-2);
+}
+
+.ha-search-trigger-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ha-kbd {
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
+  font-size: 11.5px;
+  color: var(--ha-text-3);
+  letter-spacing: 0.02em;
+}
+
+.ha-nav-list {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  width: 100%;
+}
+
+.ha-nav-item {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  height: 38px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--ha-text-2);
+  font-size: 14px;
+  font-weight: 400;
+  cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+.ha-sidebar.is-collapsed .ha-nav-item {
+  width: 38px;
+  height: 38px;
+  padding: 0;
+  justify-content: center;
+}
+
+.ha-nav-item:hover {
+  background: rgba(15, 23, 42, 0.045);
+  color: var(--ha-text);
+}
+
+.ha-dark .ha-nav-item:hover {
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.ha-nav-item.is-active {
+  background: var(--ha-nav-active);
+  color: var(--ha-text);
+  font-weight: 600;
+}
+
+.ha-nav-item-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.ha-nav-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  color: var(--ha-text-2);
+  flex-shrink: 0;
+}
+
+.ha-nav-item.is-active .ha-nav-icon {
+  color: var(--ha-blue);
+}
+
+.ha-nav-count {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--ha-text-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.ha-nav-item.is-active .ha-nav-count {
+  color: var(--ha-text-2);
+}
+
+.ha-nav-dot {
+  position: absolute;
+  top: 7px;
+  right: 7px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--ha-red);
+  box-shadow: 0 0 0 1.5px var(--ha-canvas);
+}
+
+.ha-sidebar-spacer {
+  flex: 1;
+}
+
+.ha-sidebar-footer {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  padding-top: 10px;
+  border-top: 1px solid var(--ha-border);
+}
+
+.ha-sidebar.is-collapsed .ha-sidebar-footer {
+  align-items: center;
+  gap: 4px;
+}
+
+.ha-util-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  height: 34px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--ha-text-2);
+  font-size: 13px;
+  text-decoration: none;
+  cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+.ha-sidebar.is-collapsed .ha-util-item {
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  justify-content: center;
+}
+
+.ha-util-item:hover {
+  background: rgba(15, 23, 42, 0.045);
+  color: var(--ha-text);
+}
+
+.ha-dark .ha-util-item:hover {
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.ha-util-ext {
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--ha-text-3);
+}
+
+.ha-org-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  width: 100%;
+}
+
+.ha-org-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  flex-shrink: 0;
+}
+
+.ha-org-btn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+  padding: 6px 4px 6px 6px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.14s ease;
+}
+
+.ha-sidebar.is-collapsed .ha-org-btn {
+  flex: 0 0 auto;
+  width: 38px;
+  height: 38px;
+  margin-top: 4px;
+  padding: 0;
+  justify-content: center;
+}
+
+.ha-org-btn:hover {
+  background: var(--ha-nav-active);
+}
+
+.ha-org-avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: var(--ha-nav-active);
+  color: var(--ha-text);
+  font-size: 12px;
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+.ha-org-meta {
+  min-width: 0;
+  flex: 1;
+}
+
+.ha-org-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ha-text);
+  line-height: 1.25;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ha-org-role {
+  font-size: 11.5px;
+  color: var(--ha-text-3);
+  line-height: 1.3;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ==========================================================================
+   右侧主区：悬浮页头 + 双纯白浮卡 (左主表 / 右概览或详情)
+   ========================================================================== */
+.ha-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  overflow: hidden;
+  padding: 0 20px 18px 8px;
+}
+
+.ha-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-height: 62px;
+  padding: 10px 4px 12px;
+  flex-shrink: 0;
+}
+
+.ha-page-title {
+  margin: 0;
+  font-size: 26px;
+  font-weight: 700;
+  line-height: 1.2;
+  letter-spacing: -0.025em;
+  color: var(--ha-text);
+}
+
+.ha-topbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ha-pill-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--ha-pill-bg);
+  color: var(--ha-text);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+.ha-pill-btn:hover {
+  background: var(--ha-pill-hover);
+}
+
+.ha-pill-btn.is-active {
+  background: var(--ha-blue-soft);
+  color: var(--ha-blue);
+}
+
+.ha-pill-btn--sm {
+  height: 32px;
+  padding: 0 12px;
+  font-size: 12.5px;
+}
+
+.ha-primary-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--ha-blue);
+  color: #ffffff;
+  font-size: 13.5px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  box-shadow: 0 1px 2px rgba(0, 113, 227, 0.25);
+  transition: background-color 0.14s ease, opacity 0.14s ease, transform 0.1s ease;
+}
+
+.ha-primary-btn:hover:not(:disabled) {
+  background: var(--ha-blue-hover);
+}
+
+.ha-primary-btn:active:not(:disabled) {
+  transform: scale(0.985);
+}
+
+.ha-primary-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.ha-rbac-banner {
+  margin-bottom: 12px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: var(--ha-amber-soft);
+  color: var(--ha-amber);
+  font-size: 12.5px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+.ha-workspace {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 364px;
+  gap: 16px;
+}
+
+@media (min-width: 1440px) {
+  .ha-workspace {
+    grid-template-columns: minmax(0, 1fr) 392px;
+  }
+}
+
+.ha-card {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--ha-surface);
+  border-radius: 16px;
+  border: 1px solid var(--ha-border);
+  box-shadow: var(--ha-shadow);
+  overflow: hidden;
+}
+
+/* ==========================================================================
+   左侧主表白卡：工具栏 + 无框呼吸感表格 + 底部简洁分页
+   ========================================================================== */
+.ha-card-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 15px 18px 12px;
+  flex-wrap: wrap;
+  flex-shrink: 0;
+}
+
+.ha-seg-group {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px;
+  border-radius: 999px;
+  background: var(--ha-pill-bg);
+  gap: 1px;
+  flex-shrink: 0;
+}
+
+.ha-seg-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 11px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ha-text-2);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.14s ease, color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.ha-seg-btn:hover {
+  color: var(--ha-text);
+}
+
+.ha-seg-btn.is-active {
+  background: var(--ha-surface);
+  color: var(--ha-text);
+  font-weight: 600;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.09);
+}
+
+.ha-toolbar-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.ha-search-box {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  height: 34px;
+  width: 176px;
+  padding: 0 9px 0 11px;
+  border-radius: 999px;
+  background: var(--ha-pill-bg);
+  transition: box-shadow 0.14s ease, background-color 0.14s ease;
+}
+
+@media (min-width: 1400px) {
+  .ha-search-box {
+    width: 214px;
+  }
+}
+
+.ha-search-box:focus-within {
+  background: var(--ha-surface);
+  box-shadow: 0 0 0 2px var(--ha-blue-soft), inset 0 0 0 1px var(--ha-blue);
+}
+
+.ha-search-box input {
+  width: 100%;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--ha-text);
+  font-size: 13px;
+  padding: 0 6px;
+}
+
+.ha-search-box input::placeholder {
+  color: var(--ha-text-3);
+}
+
+.ha-search-clear {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--ha-pill-hover);
+  color: var(--ha-text-2);
+  font-size: 11px;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.ha-filter-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--ha-blue);
+}
+
+.ha-table-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: auto;
+}
+
+.ha-table-scroll::-webkit-scrollbar,
+.ha-inspector-body::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+
+.ha-table-scroll::-webkit-scrollbar-thumb,
+.ha-inspector-body::-webkit-scrollbar-thumb {
+  background: rgba(100, 116, 139, 0.22);
+  border-radius: 99px;
+}
+
+.ha-table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  table-layout: fixed;
+}
+
+.ha-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--ha-surface);
+  padding: 8px 12px 10px;
+  border-bottom: 1px solid var(--ha-divider);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ha-text-3);
+  text-align: left;
+  white-space: nowrap;
+}
+
+.ha-table thead th:first-child {
+  padding-left: 20px;
+}
+
+.ha-table thead th:last-child {
+  padding-right: 20px;
+}
+
+.ha-table thead th.is-right,
+.ha-table tbody td.is-right {
+  text-align: right;
+}
+
+.ha-table tbody tr {
+  cursor: pointer;
+  transition: background-color 0.12s ease;
+}
+
+.ha-table tbody td {
+  padding: 13px 12px;
+  border-bottom: 1px solid var(--ha-divider);
+  vertical-align: middle;
+  font-size: 13px;
+  color: var(--ha-text-2);
+}
+
+.ha-table tbody td:first-child {
+  padding-left: 20px;
+}
+
+.ha-table tbody td:last-child {
+  padding-right: 20px;
+}
+
+.ha-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.ha-table tbody tr:hover td {
+  background: var(--ha-row-hover);
+}
+
+.ha-table tbody tr.is-selected td {
+  background: var(--ha-row-selected);
+}
+
+.ha-cell-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.ha-cell-name {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--ha-text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ha-cell-sub {
+  margin-top: 3px;
+  font-size: 12px;
+  color: var(--ha-text-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
+}
+
+.ha-chip {
+  display: inline-flex;
+  align-items: center;
+  height: 19px;
+  padding: 0 6px;
+  border-radius: 5px;
+  background: var(--ha-pill-bg);
+  color: var(--ha-text-2);
+  font-size: 11px;
+  font-weight: 500;
+  flex-shrink: 0;
+}
+
+.ha-chip--amber {
+  background: var(--ha-amber-soft);
+  color: var(--ha-amber);
+}
+
+.ha-chip--red {
+  background: var(--ha-red-soft);
+  color: var(--ha-red);
+}
+
+.ha-chip--green {
+  background: var(--ha-green-soft);
+  color: var(--ha-green);
+}
+
+.ha-chip--blue {
+  background: var(--ha-blue-soft);
+  color: var(--ha-blue);
+}
+
+.ha-num-strong {
+  font-weight: 600;
+  color: var(--ha-text);
+  font-variant-numeric: tabular-nums;
+}
+
+.ha-text-amber {
+  color: var(--ha-amber) !important;
+  font-weight: 500;
+}
+
+.ha-text-red {
+  color: var(--ha-red) !important;
+  font-weight: 600;
+}
+
+.ha-text-green {
+  color: var(--ha-green) !important;
+  font-weight: 500;
+}
+
+.ha-text-blue {
+  color: var(--ha-blue) !important;
+  font-weight: 500;
+}
+
+.ha-text-muted {
+  color: var(--ha-text-3);
+}
+
+.ha-row-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 30px;
+  padding: 0 13px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--ha-pill-bg);
+  color: var(--ha-text);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+.ha-row-action:hover:not(:disabled) {
+  background: var(--ha-pill-hover);
+}
+
+.ha-table tbody tr.is-selected .ha-row-action {
+  background: var(--ha-surface);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.06);
+}
+
+.ha-row-action:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.ha-table-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 11px 20px;
+  border-top: 1px solid var(--ha-divider);
+  font-size: 12.5px;
+  color: var(--ha-text-3);
+  flex-shrink: 0;
+}
+
+.ha-footer-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.ha-pagesize-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 11px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--ha-pill-bg);
+  color: var(--ha-text-2);
+  font-size: 12px;
+  cursor: pointer;
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
+
+.ha-pagesize-btn:hover {
+  background: var(--ha-pill-hover);
+  color: var(--ha-text);
+}
+
+.ha-pagination {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.ha-page-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 28px;
+  height: 28px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--ha-text-2);
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
+
+.ha-page-btn:hover:not(:disabled) {
+  background: var(--ha-pill-bg);
+  color: var(--ha-text);
+}
+
+.ha-page-btn.is-active {
+  background: var(--ha-pill-bg);
+  color: var(--ha-text);
+  font-weight: 600;
+}
+
+.ha-page-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+/* ==========================================================================
+   右侧动态白卡：默认概览态（图 1）与选中详情态（图 2）
+   ========================================================================== */
+.ha-overview-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 20px 22px 18px;
+}
+
+.ha-overview-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ha-overview-label {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--ha-text);
+}
+
+.ha-overview-meta {
+  font-size: 12.5px;
+  color: var(--ha-text-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.ha-hero-metric {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.ha-hero-num {
+  font-size: 40px;
+  font-weight: 700;
+  line-height: 1.05;
+  letter-spacing: -0.03em;
+  color: var(--ha-text);
+  font-variant-numeric: tabular-nums;
+}
+
+.ha-hero-unit {
+  font-size: 14px;
+  color: var(--ha-text-3);
+}
+
+.ha-hero-substats {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+  font-size: 13px;
+  color: var(--ha-text-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.ha-sep-dot {
+  color: var(--ha-text-3);
+}
+
+.ha-hr {
+  height: 1px;
+  background: var(--ha-divider);
+  margin: 18px 0 16px;
+}
+
+.ha-section-title {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--ha-text-3);
+  margin-bottom: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.ha-cat-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ha-cat-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  padding: 9px 10px;
+  margin: 0 -10px;
+  width: calc(100% + 20px);
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.12s ease;
+}
+
+.ha-cat-row:hover {
+  background: var(--ha-row-hover);
+}
+
+.ha-cat-row.is-active {
+  background: var(--ha-row-selected);
+}
+
+.ha-cat-left {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+
+.ha-cat-name {
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--ha-text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ha-cat-warn {
+  font-size: 12px;
+  color: var(--ha-amber);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.ha-cat-count {
+  font-size: 13.5px;
+  color: var(--ha-text-2);
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+
+/* 右卡详情态头部与底部 */
+.ha-inspector-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 15px 20px 10px;
+  flex-shrink: 0;
+}
+
+.ha-back-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 8px;
+  margin-left: -8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ha-text-2);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
+
+.ha-back-btn:hover {
+  background: var(--ha-pill-bg);
+  color: var(--ha-text);
+}
+
+.ha-link-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px 6px;
+  margin-right: -6px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--ha-blue);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 0.12s ease;
+}
+
+.ha-link-btn:hover {
+  background: var(--ha-blue-soft);
+}
+
+.ha-inspector-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 4px 20px 18px;
+}
+
+.ha-detail-title {
+  font-size: 17px;
+  font-weight: 700;
+  line-height: 1.3;
+  letter-spacing: -0.015em;
+  color: var(--ha-text);
+}
+
+.ha-detail-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+  font-size: 12px;
+  color: var(--ha-text-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.ha-detail-kpi-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 14px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--ha-divider);
+}
+
+.ha-detail-kpi-main {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+}
+
+.ha-detail-kpi-num {
+  font-size: 28px;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: -0.025em;
+  color: var(--ha-text);
+  font-variant-numeric: tabular-nums;
+}
+
+.ha-detail-kpi-unit {
+  font-size: 13px;
+  color: var(--ha-text-3);
+}
+
+.ha-detail-kpi-side {
+  text-align: right;
+  font-size: 12.5px;
+  color: var(--ha-text-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.ha-subcard {
+  margin-top: 12px;
+  padding: 13px 14px;
+  border-radius: 13px;
+  background: var(--ha-surface-sub);
+}
+
+.ha-subcard-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.ha-subcard-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ha-text);
+}
+
+.ha-subcard-meta {
+  font-size: 12px;
+  color: var(--ha-text-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.ha-subcard-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--ha-text-2);
+  margin-top: 6px;
+}
+
+.ha-check-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.ha-check-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--ha-text-2);
+}
+
+.ha-check-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  margin-top: 5px;
+  flex-shrink: 0;
+}
+
+.ha-check-dot--ok {
+  background: var(--ha-green);
+}
+
+.ha-check-dot--warn {
+  background: var(--ha-amber);
+}
+
+.ha-check-dot--err {
+  background: var(--ha-red);
+}
+
+.ha-cand-item {
+  padding: 9px 10px;
+  margin-top: 7px;
+  border-radius: 10px;
+  background: var(--ha-surface);
+  border: 1px solid var(--ha-border);
+  transition: border-color 0.14s ease;
+}
+
+.ha-cand-item.is-picked {
+  border-color: var(--ha-blue);
+  background: var(--ha-blue-soft);
+}
+
+.ha-form-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.ha-field-label {
+  display: block;
+  margin-bottom: 4px;
+  font-size: 12px;
+  color: var(--ha-text-2);
+  font-weight: 500;
+}
+
+.ha-confirm-box {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-top: 12px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--ha-text-2);
+  cursor: pointer;
+  user-select: none;
+}
+
+.ha-confirm-box input {
+  margin-top: 2px;
+  accent-color: var(--ha-blue);
+}
+
+.ha-mini-stats-3 {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--ha-border);
+}
+
+.ha-mini-stat-label {
+  font-size: 11px;
+  color: var(--ha-text-3);
+}
+
+.ha-mini-stat-val {
+  margin-top: 2px;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--ha-text);
+  font-variant-numeric: tabular-nums;
+}
+
+.ha-inspector-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 11px 20px;
+  border-top: 1px solid var(--ha-divider);
+  font-size: 12px;
+  color: var(--ha-text-3);
+  flex-shrink: 0;
+}
+
+.ha-esc-btn {
+  border: 0;
+  background: transparent;
+  padding: 2px 4px;
+  color: var(--ha-text-3);
+  font-size: 12px;
+  cursor: pointer;
+  border-radius: 5px;
+}
+
+.ha-esc-btn:hover {
+  background: var(--ha-pill-bg);
+  color: var(--ha-text-2);
+}
+
+/* 14 天 SVG 折线图样式 */
+.ha-chart-wrap {
+  width: 100%;
+  margin-top: 6px;
+}
+
+.ha-chart-readout {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11.5px;
+  color: var(--ha-text-2);
+  margin-bottom: 6px;
+  min-height: 18px;
+  font-variant-numeric: tabular-nums;
+}
+
+.ha-chart-legend {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  margin-top: 6px;
+  font-size: 11px;
+  color: var(--ha-text-3);
+}
+
+.ha-chart-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.ha-legend-line {
+  display: inline-block;
+  width: 14px;
+  height: 2px;
+  border-radius: 2px;
+}
+
+.ha-legend-line--plan {
+  background: var(--ha-blue);
+}
+
+.ha-legend-line--noact {
+  border-top: 2px dashed var(--ha-red);
+}
+
+.ha-legend-line--thresh {
+  border-top: 1.5px dotted var(--ha-text-3);
+}
+
+/* 筛选气泡内部样式（Popover 渲染在 body 下，自带明确配色） */
+.ha-filter-pop {
+  width: 248px;
+}
+
+.ha-filter-section-title {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: #8b92a2;
+  margin-bottom: 6px;
+}
+
+.ha-filter-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.ha-filter-chip {
+  height: 27px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 999px;
+  background: #f1f2f5;
+  color: #374151;
+  font-size: 12px;
+  cursor: pointer;
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
+
+.ha-filter-chip:hover {
+  background: #e5e7ec;
+}
+
+.ha-filter-chip.is-active {
+  background: #0071e3;
+  color: #ffffff;
+  font-weight: 500;
+}
+
+.ha-filter-pop.ha-dark-pop .ha-filter-chip {
+  background: #252830;
+  color: #d1d5db;
+}
+
+.ha-filter-pop.ha-dark-pop .ha-filter-chip:hover {
+  background: #2e323c;
+}
+
+.ha-filter-pop.ha-dark-pop .ha-filter-chip.is-active {
+  background: #2997ff;
+  color: #ffffff;
+}
+
+/* 空状态 */
+.ha-empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 56px 20px;
+  color: var(--ha-text-3);
+  font-size: 13px;
+  text-align: center;
+}
+
+/* ⌘K 快速搜索列表 */
+.ha-quick-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  padding: 9px 12px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.12s ease;
+}
+
+.ha-quick-item:hover {
+  background: rgba(15, 23, 42, 0.05);
+}
+
+.ha-dark-pop .ha-quick-item:hover {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+/* 响应式回退（窄屏上下堆叠） */
+@media (max-width: 1080px) {
+  .ha-workspace {
+    grid-template-columns: 1fr;
+    overflow-y: auto;
+  }
+
+  .ha-card {
+    min-height: 360px;
+  }
+}
+
+/* 尊重系统“减少动态效果”设置 */
+@media (prefers-reduced-motion: reduce) {
+  .ha-sidebar,
+  .ha-icon-btn,
+  .ha-nav-item,
+  .ha-search-trigger,
+  .ha-util-item,
+  .ha-org-btn,
+  .ha-pill-btn,
+  .ha-primary-btn,
+  .ha-seg-btn,
+  .ha-table tbody tr,
+  .ha-row-action,
+  .ha-cat-row,
+  .ha-back-btn,
+  .ha-link-btn {
+    transition: none !important;
+  }
+}

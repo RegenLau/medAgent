@@ -119,7 +119,11 @@ function ShortageShell({ isDark, onToggleTheme }) {
   const months = boot?.months || ["2026-11", "2026-10", "2026-09"];
   const peerUrls = boot?.peer_urls || null;
 
-  const waiting = <p role="status">正在打开缺药登记与医院服务…</p>;
+  useEffect(() => {
+    document.title = route === "miniapp" ? "一码管医疗 · 缺药登记" : "一码管药事台 · 缺药与智能库管";
+  }, [route]);
+
+  const waiting = <p role="status">正在打开一码管药事台…</p>;
   if (route === "hospital" && boot?.current_scope !== hospitalId) {
     return bootError ? (
       <p role="alert">
