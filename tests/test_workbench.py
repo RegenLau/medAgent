@@ -429,7 +429,7 @@ class PharmacyWorkbenchTests(unittest.TestCase):
             ov = client.get("/api/admin/overview", headers=admin_hdr)
             self.assertEqual(ov.status_code, 200)
             self.assertGreaterEqual(ov.json()["kpi"]["accounts_active"], 12)
-            self.assertEqual(ov.json()["kpi"]["skills_enabled"], 6)
+            self.assertEqual(ov.json()["kpi"]["skills_enabled"], 10)
 
             # 创建自定义医院药师账号并模拟登录
             created = client.post(
@@ -2479,6 +2479,149 @@ class PharmacyWorkbenchTests(unittest.TestCase):
                 self.assertEqual(mcp_anm["scope_name"], "恩施州卫健委")
                 self.assertGreater(mcp_dlv["kpi"]["order_count"], 0)
                 self.assertGreater(mcp_anm["summary"]["total_categories"], 0)
+            finally:
+                mcp_server.SCOPE = orig_scope
+
+    def test_52_governance_dual_audit_rules_syndrome_and_essential(self):
+        """验证目录治理、处方双轨抽查、省级自定义规则库实时启停/新增生效、五大症候群预警、基本药物分析与小程序适老字段。"""
+        from backend import agent_app, dsh_agent, mcp_server, shortage_app
+
+        self.addCleanup(seed_data.seed_all, force_reset=True)
+        with TestClient(agent_app.app) as prov_client, TestClient(agent_app.app) as city_client, TestClient(
+            shortage_app.app
+        ) as s_client:
+            self.assertEqual(prov_client.post("/api/session", json={"scope": "hubei"}).status_code, 200)
+            self.assertEqual(city_client.post("/api/session", json={"scope": "CITY_4228"}).status_code, 200)
+            self.assertEqual(s_client.post("/api/session", json={"scope": "tc_lead"}).status_code, 200)
+
+            # 1. 服务隔离：8916 外网缺药服务不暴露内网 5 个药政新端点，但 /api/drugs 返回老年人核对字段
+            for path in (
+                "/api/catalog-governance",
+                "/api/prescription-audit",
+                "/api/audit-rules",
+                "/api/syndrome-warning",
+                "/api/essential-drugs",
+            ):
+                self.assertEqual(s_client.get(path).status_code, 404)
+
+            drugs_resp = s_client.get("/api/drugs").json()
+            self.assertGreaterEqual(len(drugs_resp["items"]), 19)
+            sample_drug = drugs_resp["items"][0]
+            self.assertTrue(sample_drug.get("image_url"))
+            self.assertTrue(sample_drug.get("indication_short"))
+            self.assertTrue(sample_drug.get("storage_note"))
+            self.assertIn("is_essential_drug", sample_drug)
+
+            # 2. 1.1 数据治理：目录清洗标注与异常对照
+            gov = prov_client.get("/api/catalog-governance?scope=hubei").json()
+            self.assertGreater(gov["summary"]["total_records"], 50)
+            self.assertGreater(gov["summary"]["issue_records"], 10)
+            self.assertGreater(gov["summary"]["clean_rate_pct"], 80.0)
+            self.assertEqual(len(gov["by_org"]), 6)
+            self.assertTrue(any(it["issue_type"] == "假医保码占位" for it in gov["items"]))
+            self.assertEqual(city_client.get("/api/catalog-governance?scope=CITY_4212").status_code, 403)
+
+            # 3. 2.1 + 2.2 双轨处方抽查 + 省级自定义规则库现场新增与启停即时生效
+            aud_before = prov_client.get("/api/prescription-audit?scope=hubei&month=2026-11").json()
+            self.assertGreater(aud_before["summary"]["sampled_prescriptions"], 0)
+            self.assertGreater(aud_before["summary"]["monograph_issue_count"], 0)
+            self.assertGreater(aud_before["summary"]["grassroots_gap_types"], 0)
+            self.assertEqual(aud_before["summary"]["enabled_rules_count"], 6)
+            hits_before = aud_before["summary"]["provincial_rule_hits"]
+
+            # 仅省级管理员可增改省级规则，市级越权应 403
+            self.assertEqual(
+                city_client.post(
+                    "/api/audit-rules",
+                    json={
+                        "rule_name": "越权测试规则",
+                        "category": "儿科安全",
+                        "severity": "警示",
+                        "target_drug_keyword": "布洛芬",
+                        "condition_desc": "测试市州越权新增省级规则",
+                    },
+                ).status_code,
+                403,
+            )
+
+            created_rule = prov_client.post(
+                "/api/audit-rules",
+                json={
+                    "rule_name": "儿童布洛芬重点抽查规则",
+                    "category": "儿科安全",
+                    "severity": "重度",
+                    "target_drug_keyword": "布洛芬",
+                    "target_age_group": "儿童",
+                    "condition_desc": "抽查冬季儿童退热布洛芬处方剂量与间隔",
+                    "action_advice": "推送中心药房复核",
+                },
+            )
+            self.assertEqual(created_rule.status_code, 201)
+            new_rule_id = created_rule.json()["item"]["id"]
+
+            aud_after_add = prov_client.get("/api/prescription-audit?scope=hubei&month=2026-11").json()
+            self.assertEqual(aud_after_add["summary"]["enabled_rules_count"], 7)
+            self.assertGreater(aud_after_add["summary"]["provincial_rule_hits"], hits_before)
+
+            toggled = prov_client.patch(f"/api/audit-rules/{new_rule_id}", json={"enabled": False})
+            self.assertEqual(toggled.status_code, 200)
+            self.assertFalse(toggled.json()["item"]["enabled"])
+
+            aud_after_off = prov_client.get("/api/prescription-audit?scope=hubei&month=2026-11").json()
+            self.assertEqual(aud_after_off["summary"]["enabled_rules_count"], 6)
+            self.assertEqual(aud_after_off["summary"]["provincial_rule_hits"], hits_before)
+
+            # 4. 2.3.1 五大症候群预警
+            syn = prov_client.get("/api/syndrome-warning?scope=hubei&month=2026-11").json()
+            self.assertEqual(len(syn["syndromes"]), 5)
+            self.assertEqual(syn["syndromes"][0]["syndrome_code"], "respiratory_fever")
+            self.assertEqual(syn["syndromes"][0]["alert_level"], "red")
+            self.assertGreater(len(syn["top_driver_drugs"]), 0)
+            self.assertEqual([t["month"] for t in syn["monthly_trend"]], ["2026-09", "2026-10", "2026-11"])
+
+            # 5. 2.3.3 基本药物配备使用分析
+            ess = prov_client.get("/api/essential-drugs?scope=hubei&month=2026-11").json()
+            self.assertGreater(ess["summary"]["equipping_rate_pct"], 50.0)
+            self.assertGreater(ess["summary"]["qty_share_pct"], 0.0)
+            self.assertEqual(len(ess["by_hospital"]), 6)
+            self.assertGreater(len(ess["non_essential_top_drugs"]), 0)
+
+            # 6. 核对 4 个新固定模板 Skill 同步与 4 个新 MCP 只读工具直调
+            boot = prov_client.get("/api/bootstrap").json()
+            enabled_ids = {s["id"] for s in boot["enabled_skills"]}
+            for sid in (
+                "catalog-governance-check",
+                "prescription-audit-check",
+                "syndrome-warning-report",
+                "essential-drug-report",
+            ):
+                self.assertIn(sid, enabled_ids)
+
+            with tempfile.TemporaryDirectory() as tmp:
+                ws = dsh_agent._prepare_workspace(
+                    Path(tmp),
+                    (
+                        "catalog-governance-check",
+                        "prescription-audit-check",
+                        "syndrome-warning-report",
+                        "essential-drug-report",
+                    ),
+                )
+                for sid in (
+                    "catalog-governance-check",
+                    "prescription-audit-check",
+                    "syndrome-warning-report",
+                    "essential-drug-report",
+                ):
+                    self.assertTrue((ws / ".dsh" / "skills" / sid / "SKILL.md").is_file())
+
+            orig_scope = mcp_server.SCOPE
+            try:
+                mcp_server.SCOPE = "hubei"
+                self.assertGreater(mcp_server.query_catalog_governance()["summary"]["total_records"], 50)
+                self.assertGreater(mcp_server.query_prescription_audit_sample(month="2026-11")["summary"]["sampled_prescriptions"], 0)
+                self.assertEqual(len(mcp_server.query_syndrome_warning(month="2026-11")["syndromes"]), 5)
+                self.assertEqual(len(mcp_server.query_essential_drug_analysis(month="2026-11")["by_hospital"]), 6)
             finally:
                 mcp_server.SCOPE = orig_scope
 

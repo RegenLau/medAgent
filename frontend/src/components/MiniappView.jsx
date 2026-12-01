@@ -17,6 +17,7 @@ import {
   RightOutlined,
   SearchOutlined,
   SunOutlined,
+  ZoomInOutlined,
 } from "@ant-design/icons";
 import { api } from "../api";
 import OneCodePortalScreen from "./miniapp/OneCodePortalScreen";
@@ -264,8 +265,35 @@ export default function MiniappView({
 
   const [progress, setProgress] = useState(null);
   const [innerToast, setInnerToast] = useState("");
+  const [elderlyMode, setElderlyMode] = useState(false);
+  const [zoomDrug, setZoomDrug] = useState(null);
   const toastTimerRef = useRef(null);
   const mountedRef = useRef(true);
+
+  const resolveFullDrug = (item) => {
+    if (!item) return null;
+    const matched = allDrugs.find((d) => d.std_drug_id === item.std_drug_id);
+    const merged = matched
+      ? {
+          ...matched,
+          ...item,
+          indication_short: item.indication_short || matched.indication_short,
+          dosage_short: item.dosage_short || matched.dosage_short,
+          storage_note: item.storage_note || matched.storage_note,
+          storage_mode: item.storage_mode || matched.storage_mode,
+          license_info: item.license_info || matched.license_info,
+          manufacturer: item.manufacturer || matched.manufacturer,
+          spec: item.spec || matched.spec,
+          pkg_spec: item.pkg_spec || matched.pkg_spec,
+          image_url: item.image_url || matched.image_url,
+          is_essential_drug: item.is_essential_drug ?? matched.is_essential_drug,
+        }
+      : item;
+    return {
+      ...merged,
+      is_cold_chain: merged.storage_mode === "cold_chain" || Boolean(merged.cold_chain),
+    };
+  };
 
   const receiptReady = progress?.org === selectedOrg;
   const myRequests = receiptReady ? progress.items : [];
@@ -360,11 +388,15 @@ export default function MiniappView({
   }, [selectedOrg, refreshKey]);
 
   useEffect(() => {
-    if (!addMethodSheetOpen && !drugSheetOpen && !orgSheetOpen && !rxSheetOpen && phoneView !== "camera") {
+    if (!zoomDrug && !addMethodSheetOpen && !drugSheetOpen && !orgSheetOpen && !rxSheetOpen && phoneView !== "camera") {
       return;
     }
     const onKeyDown = (e) => {
       if (e.key === "Escape") {
+        if (zoomDrug) {
+          setZoomDrug(null);
+          return;
+        }
         setAddMethodSheetOpen(false);
         setDrugSheetOpen(false);
         setOrgSheetOpen(false);
@@ -376,7 +408,7 @@ export default function MiniappView({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [addMethodSheetOpen, drugSheetOpen, orgSheetOpen, rxSheetOpen, phoneView, cameraConfig.returnView]);
+  }, [zoomDrug, addMethodSheetOpen, drugSheetOpen, orgSheetOpen, rxSheetOpen, phoneView, cameraConfig.returnView]);
 
   const openAiDrugConsult = (drug, returnTo = "ai_home") => {
     if (drug) setConsultDrug(drug);
@@ -416,7 +448,7 @@ export default function MiniappView({
     setAddMethodSheetOpen(true);
   };
 
-  const addDrugEntry = (drug, { sourceChannel, qty = 1, recNote = "", closeSheet = true } = {}) => {
+  const addDrugEntry = (drug, { sourceChannel, qty = 1, recNote = "", rxSig = "", closeSheet = true } = {}) => {
     if (!drug) return false;
     const exists = selectedDrugs.some((item) => item.drug.std_drug_id === drug.std_drug_id);
     if (exists) {
@@ -438,6 +470,7 @@ export default function MiniappView({
       qty: Math.max(1, Math.min(20, Number(qty || 1))),
       sourceChannel: sourceChannel || "搜索选药",
       recNote,
+      rxSig,
     };
     setSelectedDrugs((prev) => [...prev, nextEntry]);
     if (closeSheet) setDrugSheetOpen(false);
@@ -527,6 +560,7 @@ export default function MiniappView({
           qty: Math.max(1, Math.min(20, Number(entry.qty || 1))),
           sourceChannel: sourceChannel || "拍处方解析",
           recNote: entry.sig || "",
+          rxSig: entry.sig || "",
         });
       }
       return next;
@@ -548,6 +582,7 @@ export default function MiniappView({
     const added = addDrugEntry(drug, {
       sourceChannel: extra.sourceChannel || "搜索选药",
       qty: extra.qty || 1,
+      rxSig: extra.sig || "",
       briefCard: extra.briefCard || null,
       closeSheet: true,
     });
@@ -791,7 +826,7 @@ export default function MiniappView({
                 }
               }}
             >
-              {serviceMode === "shortage" ? "数字药政智能体 ↗" : "卫健委智能体端"}
+              {serviceMode === "shortage" ? "数智药政智能体 ↗" : "卫健委智能体端"}
             </Button>
           )}
           <Tooltip title={isDark ? "切换浅色模式" : "切换深色模式"}>
@@ -816,7 +851,7 @@ export default function MiniappView({
                   transform: `scale(${phoneScale})`,
                 }}
               >
-                <div className={`ma-screen ${phoneView === "portal" ? "is-portal" : ""}`}>
+                <div className={`ma-screen ${phoneView === "portal" ? "is-portal" : ""} ${elderlyMode ? "is-elderly" : ""}`}>
                   {/* 视图 1：一码管医疗原生首页（附图 1 & 附图 2） */}
                   {phoneView === "portal" && (
                     <OneCodePortalScreen
@@ -890,21 +925,38 @@ export default function MiniappView({
                         </div>
 
                         <div className="ma-navbar">
-                          <button
-                            type="button"
-                            className="ma-nav-back"
-                            aria-label={phoneView === "progress" ? "返回缺药登记" : "返回一码管医疗"}
-                            title={phoneView === "progress" ? "返回缺药登记" : "返回一码管医疗"}
-                            onClick={() => {
-                              if (phoneView === "progress") {
-                                setPhoneView("register");
-                              } else {
-                                setPhoneView("portal");
-                              }
-                            }}
-                          >
-                            <LeftOutlined style={{ fontSize: 17 }} />
-                          </button>
+                          <div className="ma-nav-left">
+                            <button
+                              type="button"
+                              className="ma-nav-back"
+                              aria-label={phoneView === "progress" ? "返回缺药登记" : "返回一码管医疗"}
+                              title={phoneView === "progress" ? "返回缺药登记" : "返回一码管医疗"}
+                              onClick={() => {
+                                if (phoneView === "progress") {
+                                  setPhoneView("register");
+                                } else {
+                                  setPhoneView("portal");
+                                }
+                              }}
+                            >
+                              <LeftOutlined style={{ fontSize: 17 }} />
+                            </button>
+
+                            <button
+                              type="button"
+                              className={`ma-elderly-toggle ${elderlyMode ? "is-active" : ""}`}
+                              aria-pressed={elderlyMode}
+                              onClick={() => {
+                                setElderlyMode((v) => {
+                                  const next = !v;
+                                  showInnerToast(next ? "已开启老年人关怀大字版" : "已切回标准字号");
+                                  return next;
+                                });
+                              }}
+                            >
+                              {elderlyMode ? "标准字" : "大字版"}
+                            </button>
+                          </div>
 
                           <span className="ma-nav-title">
                             {phoneView === "register" ? "缺药登记" : "办理进度"}
@@ -1073,30 +1125,50 @@ export default function MiniappView({
                                 {selectedDrugs.length > 0 && (
                                 <div className="ma-selected-list">
                                   {selectedDrugs.map((entry) => {
-                                    const { drug, qty } = entry;
+                                    const { qty } = entry;
+                                    const drug = resolveFullDrug(entry.drug) || entry.drug;
+                                    const isCold = drug.storage_mode === "cold_chain" || Boolean(drug.cold_chain);
                                     return (
                                       <div key={drug.std_drug_id} className="ma-selected-item">
                                         <div className="ma-selected-top">
-                                          {drug.image_url ? (
-                                            <img
-                                              src={drug.image_url}
-                                              alt={drug.common_name}
-                                              className="ma-drug-thumb"
-                                            />
-                                          ) : (
-                                            <div className="ma-drug-thumb-fallback">
-                                              <MedicineBoxOutlined />
-                                            </div>
-                                          )}
+                                          <button
+                                            type="button"
+                                            className="ma-thumb-zoom-btn"
+                                            aria-label={`放大查看${drug.common_name}药盒大图与信息`}
+                                            title="点图放大核对药盒信息"
+                                            onClick={() => setZoomDrug(drug)}
+                                          >
+                                            {drug.image_url ? (
+                                              <img
+                                                src={drug.image_url}
+                                                alt={drug.common_name}
+                                                className="ma-drug-thumb"
+                                              />
+                                            ) : (
+                                              <div className="ma-drug-thumb-fallback">
+                                                <MedicineBoxOutlined />
+                                              </div>
+                                            )}
+                                            <span className="ma-thumb-zoom-badge" aria-hidden="true">
+                                              <ZoomInOutlined />
+                                            </span>
+                                          </button>
 
                                           <div className="ma-drug-meta">
                                             <div className="ma-drug-title-line">
+                                              {isCold ? (
+                                                <span className="ma-cold-tag">冷链</span>
+                                              ) : null}
                                               <span className="ma-drug-name">{formatDrugTitle(drug)}</span>
                                             </div>
                                             <div className="ma-drug-sub">
-                                              {drug.spec} · {drug.pkg_spec}
+                                              {drug.spec}
+                                              {drug.pkg_spec ? ` · ${drug.pkg_spec}` : ""}
                                             </div>
                                             <div className="ma-drug-sub">{drug.manufacturer}</div>
+                                            {entry.rxSig && (
+                                              <div className="ma-rx-sig-line">处方：{entry.rxSig}</div>
+                                            )}
                                           </div>
 
                                           <button
@@ -1225,104 +1297,112 @@ export default function MiniappView({
                                   </div>
 
                                   <div className="ma-progress-batch-list">
-                                    {batch.items.map((req) => (
-                                      <div key={req.id} className="ma-progress-card">
-                                        <div className="ma-progress-top">
-                                          {req.image_url ? (
-                                            <img
-                                              src={req.image_url}
-                                              alt={req.common_name}
-                                              className="ma-drug-thumb"
-                                            />
-                                          ) : (
-                                            <div className="ma-drug-thumb-fallback">
-                                              <MedicineBoxOutlined />
+                                    {batch.items.map((req) => {
+                                      const full = resolveFullDrug(req) || req;
+                                      const isCold = full.storage_mode === "cold_chain" || Boolean(full.cold_chain);
+                                      return (
+                                        <div key={req.id} className="ma-progress-card">
+                                          <div className="ma-progress-top">
+                                            <button
+                                              type="button"
+                                              className="ma-thumb-zoom-btn"
+                                              aria-label={`放大查看${full.common_name}药盒信息`}
+                                              title="点图放大核对药盒信息"
+                                              onClick={() => setZoomDrug(full)}
+                                            >
+                                              {full.image_url ? (
+                                                <img
+                                                  src={full.image_url}
+                                                  alt={full.common_name}
+                                                  className="ma-drug-thumb"
+                                                />
+                                              ) : (
+                                                <div className="ma-drug-thumb-fallback">
+                                                  <MedicineBoxOutlined />
+                                                </div>
+                                              )}
+                                              <span className="ma-thumb-zoom-badge" aria-hidden="true">
+                                                <ZoomInOutlined />
+                                              </span>
+                                            </button>
+
+                                            <div className="ma-drug-meta">
+                                              <Flex justify="space-between" align="flex-start" gap={8}>
+                                                <div className="ma-drug-title-line">
+                                                  {isCold ? <span className="ma-cold-tag">冷链</span> : null}
+                                                  <span className="ma-drug-name">{formatDrugTitle(full)}</span>
+                                                </div>
+                                                <span className={statusPillClass(req.status)}>
+                                                  {req.status}
+                                                </span>
+                                              </Flex>
+                                              <div className="ma-drug-sub">
+                                                {full.spec}
+                                                {full.pkg_spec ? ` · ${full.pkg_spec}` : ""}
+                                              </div>
+                                              {full.manufacturer && (
+                                                <div className="ma-drug-sub">{full.manufacturer}</div>
+                                              )}
+                                            </div>
+                                          </div>
+
+                                          {req.resolution_note && (
+                                            <div className="ma-reply-box">
+                                              <div className="ma-reply-head">
+                                                <svg
+                                                  className="ma-reply-icon"
+                                                  width="13"
+                                                  height="13"
+                                                  viewBox="0 0 16 16"
+                                                  fill="none"
+                                                  aria-hidden="true"
+                                                >
+                                                  <path
+                                                    d="M3 4.25A1.75 1.75 0 0 1 4.75 2.5H11.25A1.75 1.75 0 0 1 13 4.25V9.25A1.75 1.75 0 0 1 11.25 11H6.4L3.55 13.15Q3 13.55 3 12.85Z"
+                                                    stroke="currentColor"
+                                                    strokeWidth="1.45"
+                                                    strokeLinejoin="round"
+                                                  />
+                                                  <path
+                                                    d="M5.75 5.65H10.25M5.75 8.1H8.5"
+                                                    stroke="currentColor"
+                                                    strokeWidth="1.35"
+                                                    strokeLinecap="round"
+                                                  />
+                                                </svg>
+                                                <span>药师回复</span>
+                                              </div>
+                                              <div className="ma-reply-content">
+                                                {req.resolution_note}
+                                              </div>
                                             </div>
                                           )}
 
-                                          <div className="ma-drug-meta">
-                                            <Flex justify="space-between" align="flex-start" gap={8}>
-                                              <span className="ma-drug-name">{formatDrugTitle(req)}</span>
-                                              <span className={statusPillClass(req.status)}>
-                                                {req.status}
-                                              </span>
-                                            </Flex>
-                                            <div className="ma-drug-sub tabular-nums">
-                                              {req.pkg_spec && `${req.pkg_spec} · `}
+                                          <div className="ma-progress-foot">
+                                            <span className="ma-progress-qty tabular-nums">
                                               需求 {req.requested_qty}
-                                              {req.requested_unit} · {req.source_channel}
-                                              {contactByReqNo[req.request_no]
-                                                ? ` · ${contactByReqNo[req.request_no]}`
-                                                : ""}
-                                            </div>
-                                            <div
-                                              className="ma-drug-sub tabular-nums"
-                                              style={{ marginTop: 3 }}
-                                            >
-                                              {req.request_no}
-                                            </div>
+                                              {req.requested_unit}
+                                            </span>
+                                            {req.std_drug_id && (
+                                              <button
+                                                type="button"
+                                                className="ma-ask-ai-pill"
+                                                onClick={() => openAiDrugConsult(full, "progress")}
+                                              >
+                                                <img
+                                                  src="/icons/figma/sparkle.svg"
+                                                  alt=""
+                                                  width={14}
+                                                  height={14}
+                                                />
+                                                <span>问 AI 药师</span>
+                                                <RightOutlined style={{ fontSize: 10 }} />
+                                              </button>
+                                            )}
                                           </div>
                                         </div>
-
-                                        {req.resolution_note && (
-                                          <div className="ma-reply-box">
-                                            <div className="ma-reply-head">
-                                              <svg
-                                                className="ma-reply-icon"
-                                                width="13"
-                                                height="13"
-                                                viewBox="0 0 16 16"
-                                                fill="none"
-                                                aria-hidden="true"
-                                              >
-                                                <path
-                                                  d="M3 4.25A1.75 1.75 0 0 1 4.75 2.5H11.25A1.75 1.75 0 0 1 13 4.25V9.25A1.75 1.75 0 0 1 11.25 11H6.4L3.55 13.15Q3 13.55 3 12.85Z"
-                                                  stroke="currentColor"
-                                                  strokeWidth="1.45"
-                                                  strokeLinejoin="round"
-                                                />
-                                                <path
-                                                  d="M5.75 5.65H10.25M5.75 8.1H8.5"
-                                                  stroke="currentColor"
-                                                  strokeWidth="1.35"
-                                                  strokeLinecap="round"
-                                                />
-                                              </svg>
-                                              <span>药师回复</span>
-                                            </div>
-                                            <div className="ma-reply-content">
-                                              {req.resolution_note}
-                                            </div>
-                                          </div>
-                                        )}
-
-                                        {req.std_drug_id && (
-                                          <div className="ma-progress-foot">
-                                            <button
-                                              type="button"
-                                              className="ma-ask-ai-pill"
-                                              onClick={() => {
-                                                const found = allDrugs.find(
-                                                  (d) => d.std_drug_id === req.std_drug_id
-                                                );
-                                                if (found) {
-                                                  openAiDrugConsult(found, "progress");
-                                                }
-                                              }}
-                                            >
-                                              <img
-                                                src="/icons/figma/sparkle.svg"
-                                                alt=""
-                                                width={14}
-                                                height={14}
-                                              />
-                                              <span>问 AI 药师</span>
-                                              <RightOutlined style={{ fontSize: 10 }} />
-                                            </button>
-                                          </div>
-                                        )}
-                                      </div>
-                                    ))}
+                                      );
+                                    })}
                                   </div>
                                 </section>
                               ))
@@ -1572,30 +1652,45 @@ export default function MiniappView({
                                   : consultDrug?.std_drug_id === drug.std_drug_id;
                               return (
                                 <div key={drug.std_drug_id} className="ma-drug-option">
-                                  {drug.image_url ? (
-                                    <img
-                                      src={drug.image_url}
-                                      alt={drug.common_name}
-                                      className="ma-drug-option-img"
-                                    />
-                                  ) : (
-                                    <div
-                                      className="ma-drug-thumb-fallback"
-                                      style={{ width: 60, height: 60 }}
-                                    >
-                                      <MedicineBoxOutlined />
-                                    </div>
-                                  )}
+                                  <button
+                                    type="button"
+                                    className="ma-thumb-zoom-btn is-option"
+                                    aria-label={`放大查看${drug.common_name}药盒大图`}
+                                    title="点图放大核对药盒"
+                                    onClick={() => setZoomDrug(resolveFullDrug(drug))}
+                                  >
+                                    {drug.image_url ? (
+                                      <img
+                                        src={drug.image_url}
+                                        alt={drug.common_name}
+                                        className="ma-drug-option-img"
+                                      />
+                                    ) : (
+                                      <div
+                                        className="ma-drug-thumb-fallback"
+                                        style={{ width: 60, height: 60 }}
+                                      >
+                                        <MedicineBoxOutlined />
+                                      </div>
+                                    )}
+                                    <span className="ma-thumb-zoom-badge" aria-hidden="true">
+                                      <ZoomInOutlined />
+                                    </span>
+                                  </button>
 
                                   <div className="ma-drug-option-body">
                                     <div className="ma-drug-option-title">
                                       {drugSheetPurpose === "consult" && (
                                         <span className="ma-in-hosp-tag">院内药</span>
                                       )}
+                                      {drug.storage_mode === "cold_chain" || drug.cold_chain ? (
+                                        <span className="ma-cold-tag">冷链</span>
+                                      ) : null}
                                       <span className="ma-drug-option-name">{formatDrugTitle(drug)}</span>
                                     </div>
                                     <div className="ma-drug-option-spec">
-                                      {drug.spec} · {drug.pkg_spec}
+                                      {drug.spec}
+                                      {drug.pkg_spec ? ` · ${drug.pkg_spec}` : ""}
                                     </div>
                                     <div className="ma-drug-option-mfr">{drug.manufacturer}</div>
                                   </div>
@@ -1661,10 +1756,12 @@ export default function MiniappView({
                       handleJumpToShortageWithDrug(entry.drug, {
                         sourceChannel: "拍处方解析",
                         qty: entry.qty,
+                        sig: entry.sig,
                         briefCard: entry.brief_card,
                       });
                     }}
                     onOpenMonograph={onOpenMonograph}
+                    onPreviewDrug={(drug) => setZoomDrug(resolveFullDrug(drug))}
                     onToast={onToast}
                   />
 
@@ -1735,6 +1832,125 @@ export default function MiniappView({
                       </div>
                     </div>
                   )}
+
+                  {/* 老年人适老高清药盒大图核对弹层 */}
+                  {zoomDrug && (
+                    <div
+                      className="ma-zoom-backdrop"
+                      role="dialog"
+                      aria-modal="true"
+                      aria-label={`核对药品：${zoomDrug.common_name}`}
+                      onClick={(e) => {
+                        if (e.target === e.currentTarget) setZoomDrug(null);
+                      }}
+                    >
+                      <div className="ma-zoom-card">
+                        <div className="ma-zoom-head">
+                          <span className="ma-zoom-head-title">核对药盒与药品信息</span>
+                          <button
+                            type="button"
+                            className="ma-sheet-close"
+                            aria-label="关闭药盒大图"
+                            onClick={() => setZoomDrug(null)}
+                          >
+                            <CloseOutlined />
+                          </button>
+                        </div>
+
+                        <div className="ma-zoom-body">
+                          <div className="ma-zoom-photo-stage">
+                            {zoomDrug.image_url ? (
+                              <img
+                                src={zoomDrug.image_url}
+                                alt={zoomDrug.common_name}
+                                className="ma-zoom-photo"
+                              />
+                            ) : (
+                              <div className="ma-zoom-photo-empty">
+                                <MedicineBoxOutlined style={{ fontSize: 48, color: "#6962ff" }} />
+                              </div>
+                            )}
+                            <div className="ma-zoom-badges">
+                              {zoomDrug.is_essential_drug ? (
+                                <span className="ma-zoom-badge is-edl">国家基药</span>
+                              ) : null}
+                              {zoomDrug.is_cold_chain || zoomDrug.storage_mode === "cold_chain" ? (
+                                <span className="ma-zoom-badge is-cold">冷链 2–8℃</span>
+                              ) : null}
+                            </div>
+                          </div>
+
+                          <div className="ma-zoom-drug-title">{formatDrugTitle(zoomDrug)}</div>
+                          {zoomDrug.trade_name && (
+                            <div className="ma-zoom-drug-sub">通用名：{zoomDrug.common_name}</div>
+                          )}
+
+                          <div className="ma-zoom-grid">
+                            <div className="ma-zoom-row">
+                              <span className="ma-zoom-k">规格包装</span>
+                              <span className="ma-zoom-v">
+                                {zoomDrug.spec || "—"}
+                                {zoomDrug.pkg_spec ? ` · ${zoomDrug.pkg_spec}` : ""}
+                              </span>
+                            </div>
+                            <div className="ma-zoom-row">
+                              <span className="ma-zoom-k">生产企业</span>
+                              <span className="ma-zoom-v">{zoomDrug.manufacturer || "—"}</span>
+                            </div>
+                            {zoomDrug.license_info && (
+                              <div className="ma-zoom-row">
+                                <span className="ma-zoom-k">批准文号</span>
+                                <span className="ma-zoom-v tabular-nums">{zoomDrug.license_info}</span>
+                              </div>
+                            )}
+                            {zoomDrug.indication_short && (
+                              <div className="ma-zoom-row">
+                                <span className="ma-zoom-k">适应症</span>
+                                <span className="ma-zoom-v">{zoomDrug.indication_short}</span>
+                              </div>
+                            )}
+                            {zoomDrug.dosage_short && (
+                              <div className="ma-zoom-row">
+                                <span className="ma-zoom-k">用法提示</span>
+                                <span className="ma-zoom-v">{zoomDrug.dosage_short}</span>
+                              </div>
+                            )}
+                            {zoomDrug.storage_note && (
+                              <div
+                                className={`ma-zoom-row ${zoomDrug.is_cold_chain || zoomDrug.storage_mode === "cold_chain" ? "is-cold-row" : ""}`}
+                              >
+                                <span className="ma-zoom-k">贮藏条件</span>
+                                <span className="ma-zoom-v">{zoomDrug.storage_note}</span>
+                              </div>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="ma-zoom-foot">
+                          <button
+                            type="button"
+                            className="ma-zoom-ai-btn"
+                            onClick={() => {
+                              const target = zoomDrug;
+                              setZoomDrug(null);
+                              setDrugSheetOpen(false);
+                              setRxSheetOpen(false);
+                              openAiDrugConsult(target, phoneView === "progress" ? "progress" : "register");
+                            }}
+                          >
+                            问 AI 药师
+                          </button>
+                          <button
+                            type="button"
+                            className="ma-zoom-confirm-btn"
+                            onClick={() => setZoomDrug(null)}
+                          >
+                            确认无误
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  )}
                 </div>
               </div>
             </div>
@@ -1747,9 +1963,18 @@ export default function MiniappView({
                   <Title level={4} style={{ margin: 0 }}>
                     {currentOrgObj?.dept_name || "互联网端联动演示"}
                   </Title>
-                  <Button size="small" onClick={() => setOrgSheetOpen(true)}>
-                    切换医院
-                  </Button>
+                  <Space size={6}>
+                    <Button
+                      size="small"
+                      type={elderlyMode ? "primary" : "default"}
+                      onClick={() => setElderlyMode((v) => !v)}
+                    >
+                      {elderlyMode ? "大字版：开" : "大字版"}
+                    </Button>
+                    <Button size="small" onClick={() => setOrgSheetOpen(true)}>
+                      切换医院
+                    </Button>
+                  </Space>
                 </Flex>
 
                 <Space size={6} wrap style={{ marginBottom: 14 }}>
@@ -1830,7 +2055,7 @@ export default function MiniappView({
                         }
                       }}
                     >
-                      {serviceMode === "shortage" ? "打开数字药政智能体 ↗" : "进入卫健委智能体端"}
+                      {serviceMode === "shortage" ? "打开数智药政智能体 ↗" : "进入卫健委智能体端"}
                     </Button>
                   )}
                 </Space>

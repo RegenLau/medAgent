@@ -556,13 +556,23 @@ function AgentShell({ isDark, onToggleTheme }) {
     if (turn.exportedDoc?.id) return { doc: turn.exportedDoc, scope: docScope };
     const skillUsed = res.skills_used || turn.skillsUsed || [];
     const monthLabel = (res.month || month).replace("-", "年");
-    const defaultTitle = skillUsed.includes("delivery-performance-report")
-      ? `${monthLabel}月药品企业配送履约考核报告`
-      : skillUsed.includes("usage-anomaly-report")
-        ? `${monthLabel}月药品用量同环比异动监测报告`
-        : skillUsed.includes("monthly-redhead-report")
-          ? `${monthLabel}月药品供需监测月度分析报告`
-          : `${monthLabel}月数字药政专题分析报告`;
+    const defaultTitle = skillUsed.includes("catalog-governance-check")
+      ? `${monthLabel}月医疗机构药品目录数据治理报告`
+      : skillUsed.includes("prescription-audit-check")
+        ? `${monthLabel}月医共体处方双轨抽查与审方探查报告`
+        : skillUsed.includes("syndrome-warning-report")
+          ? `${monthLabel}月五大症候群药品异动预警报告`
+          : skillUsed.includes("delivery-performance-report")
+            ? `${monthLabel}月供应商监测分析报告`
+            : skillUsed.includes("essential-drug-report")
+              ? `${monthLabel}月基本药物配备使用情况分析报告`
+              : skillUsed.includes("restock-dispatch")
+                ? `${monthLabel}月重点药品库存预警与调剂建议单`
+                : skillUsed.includes("usage-anomaly-report")
+                  ? `${monthLabel}月药品用量同环比异动监测报告`
+                  : skillUsed.includes("monthly-redhead-report")
+                    ? `${monthLabel}月药品供需监测月度分析报告`
+                    : `${monthLabel}月数智药政自定主题分析报告`;
     const out = await api.exportTopicBrief({
       turn_id: res.turn_id,
       scope: docScope,
@@ -641,7 +651,7 @@ function AgentShell({ isDark, onToggleTheme }) {
     );
   };
 
-  const waiting = <p role="status">正在打开数字药政智能体…</p>;
+  const waiting = <p role="status">正在打开数智药政智能体…</p>;
   if (boot?.current_scope !== visibleScope) {
     return bootError ? (
       <p role="alert">

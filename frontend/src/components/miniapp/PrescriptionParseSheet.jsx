@@ -4,6 +4,7 @@ import {
   CheckOutlined,
   CloseOutlined,
   MedicineBoxOutlined,
+  ZoomInOutlined,
 } from "@ant-design/icons";
 import { api } from "../../api";
 
@@ -29,6 +30,7 @@ export default function PrescriptionParseSheet({
   onConfirmShortage,
   onConsultDrug,
   onRegisterSingleDrug,
+  onPreviewDrug,
   onToast,
 }) {
   const [loading, setLoading] = useState(false);
@@ -40,11 +42,8 @@ export default function PrescriptionParseSheet({
     try {
       const res = await api.miniappParsePrescription(nextSample, filename);
       setParsed(res);
-      const selectable = (res.items || [])
-        .map((it) => it.drug.std_drug_id)
-        .filter((id) => !existingDrugIds.has(id));
-      // 缺药登记默认预选前 2 个常缺品规，方便患者直接微调确认
-      setCheckedIds(selectable.slice(0, Math.min(2, maxSelect)));
+      // 处方解析后不默认勾选药品，交由患者自主核对勾选缺货项
+      setCheckedIds([]);
     } catch (e) {
       onToast?.(e.message, "error");
     } finally {
@@ -161,13 +160,24 @@ export default function PrescriptionParseSheet({
                         </button>
                       )}
 
-                      {drug.image_url ? (
-                        <img src={drug.image_url} alt={drug.common_name} className="ma-rx-thumb" />
-                      ) : (
-                        <div className="ma-drug-thumb-fallback">
-                          <MedicineBoxOutlined />
-                        </div>
-                      )}
+                      <button
+                        type="button"
+                        className="ma-thumb-zoom-btn is-rx"
+                        aria-label={`放大查看${drug.common_name}药盒大图`}
+                        title="点图放大核对药盒"
+                        onClick={() => onPreviewDrug?.(drug)}
+                      >
+                        {drug.image_url ? (
+                          <img src={drug.image_url} alt={drug.common_name} className="ma-rx-thumb" />
+                        ) : (
+                          <div className="ma-drug-thumb-fallback">
+                            <MedicineBoxOutlined />
+                          </div>
+                        )}
+                        <span className="ma-thumb-zoom-badge" aria-hidden="true">
+                          <ZoomInOutlined />
+                        </span>
+                      </button>
 
                       <div className="ma-rx-item-body">
                         <div className="ma-rx-item-title">
@@ -177,6 +187,9 @@ export default function PrescriptionParseSheet({
                           {drug.spec} · {drug.pkg_spec} · 处方量 {qty}
                           {drug.pkg_unit}
                         </div>
+                        {drug.manufacturer && (
+                          <div className="ma-rx-item-mfr">{drug.manufacturer}</div>
+                        )}
                         <div className="ma-rx-item-sig">{sig}</div>
 
                         {mode === "consult" ? (

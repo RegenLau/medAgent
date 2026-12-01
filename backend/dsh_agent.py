@@ -53,7 +53,11 @@ DISABLED_BUILTIN_PLUGINS = (
 )
 
 SKILL_LIST = (
+    "catalog-governance-check",
+    "prescription-audit-check",
+    "syndrome-warning-report",
     "delivery-performance-report",
+    "essential-drug-report",
     "usage-anomaly-report",
     "monthly-redhead-report",
     "adhoc-topic-report",

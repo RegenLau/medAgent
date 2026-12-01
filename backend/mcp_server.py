@@ -21,12 +21,16 @@ if str(ROOT) not in sys.path:
 
 from backend.analytics import (
     build_monthly_facts,
+    get_catalog_governance,
     get_delivery_performance,
+    get_essential_drug_analysis,
     get_inventory_and_forecast,
     get_monograph_detail,
+    get_prescription_audit_sample,
     get_prescription_demand_summary,
     get_shortage_substitution_check,
     get_surplus_matching,
+    get_syndrome_warning,
     get_usage_anomaly_analysis,
     month_bounds,
     list_drugs,
@@ -48,10 +52,14 @@ if LOCKED_FACTS_FILE and LOCKED_FACTS_FILE.is_file():
 
 TOOL_LABELS = {
     "get_locked_monthly_facts": "读取本期锁定月度事实快照",
-    "query_delivery_performance": "核查企业配送完成率、时效与市州对比",
+    "query_catalog_governance": "核查医疗机构药品目录清洗与数字人标注",
+    "query_prescription_audit_sample": "双轨抽查处方（说明书+省自定义规则库）",
+    "query_syndrome_warning": "监测公卫五大症候群药品异动预警",
+    "query_delivery_performance": "核查供应商配送完成率、时效与市州对比",
+    "query_essential_drug_analysis": "分析国家基本药物配备率与使用占比",
     "query_usage_anomaly": "监测说明书药理分类用量同比与环比异动",
     "query_supply_shortage": "查询患者缺药登记与处置台账",
-    "query_inventory_forecast": "测算库存效期、14天需求与余缺撮合",
+    "query_inventory_forecast": "测算重点药品库存预警、14天需求与余缺撮合",
     "query_prescription_demand": "汇总脱敏门急诊处方消耗与人群需求",
     "lookup_drug_monograph": "检索 AI 数智人药师说明书与 DDI",
 }
@@ -102,6 +110,65 @@ def get_locked_monthly_facts() -> dict[str, Any]:
         facts,
     )
     return facts
+
+
+@_register_tool
+def query_catalog_governance(issue_filter: str = "") -> dict[str, Any]:
+    """数据治理 1.1：查询基于 AI 数字人知识库的医疗机构药品目录清洗、假医保码/重复建档检出与多维标签标注情况。"""
+    res = get_catalog_governance(SCOPE, issue_filter=issue_filter)
+    sm = res["summary"]
+    _record_trace(
+        "query_catalog_governance",
+        {"issue_filter": issue_filter},
+        f"核查 {res['scope_name']} 目录 {sm['total_records']} 条（检出异常 {sm['issue_records']} 条，已清洗标注 {sm['clean_rate_pct']}%）",
+        res,
+    )
+    return res
+
+
+@_register_tool
+def query_prescription_audit_sample(month: str = DEFAULT_MONTH, rule_id: str = "") -> dict[str, Any]:
+    """智能体 2.1+2.2：按药品说明书与湖北省自定义审核规则库双轨抽查医共体处方，探查基层审方中心规则漏拦或映射问题。"""
+    m = month if month in MONTHS else DEFAULT_MONTH
+    res = get_prescription_audit_sample(SCOPE, month=m, rule_id=rule_id)
+    sm = res["summary"]
+    _record_trace(
+        "query_prescription_audit_sample",
+        {"month": m, "rule_id": rule_id},
+        f"抽查 {res['scope_name']} {m} 处方 {sm['sampled_prescriptions']} 条（说明书检出 {sm['monograph_issue_count']}、省规则命中 {sm['provincial_rule_hits']}、基层规则缺陷 {sm['grassroots_gap_types']} 类）",
+        res,
+    )
+    return res
+
+
+@_register_tool
+def query_syndrome_warning(month: str = DEFAULT_MONTH) -> dict[str, Any]:
+    """药政管理 2.3.1：基于药品销量同环比异动开展公卫五大症候群预警与疾病趋势研判。"""
+    m = month if month in MONTHS else DEFAULT_MONTH
+    res = get_syndrome_warning(SCOPE, month=m)
+    sm = res["summary"]
+    _record_trace(
+        "query_syndrome_warning",
+        {"month": m},
+        f"监测 {res['scope_name']} {m} 五大症候群（红牌高预警 {sm['red_count']}、橙牌关注 {sm['amber_count']}，领涨：{sm['lead_syndrome']}）",
+        res,
+    )
+    return res
+
+
+@_register_tool
+def query_essential_drug_analysis(month: str = DEFAULT_MONTH) -> dict[str, Any]:
+    """药政管理 2.3.3：统计各级医疗机构国家基本药物配备率、处方量占比、金额占比及政策达标考核情况。"""
+    m = month if month in MONTHS else DEFAULT_MONTH
+    res = get_essential_drug_analysis(SCOPE, month=m)
+    sm = res["summary"]
+    _record_trace(
+        "query_essential_drug_analysis",
+        {"month": m},
+        f"核算 {res['scope_name']} {m} 基药配备率 {sm['equipping_rate_pct']}%、数量占比 {sm['qty_share_pct']}%、金额占比 {sm['amount_share_pct']}%（达标 {sm['compliant_hospitals']}/{sm['total_hospitals']} 家）",
+        res,
+    )
+    return res
 
 
 @_register_tool

@@ -192,7 +192,7 @@ export default function AdminLayout({
         items.push({
           key: "peer-agent",
           icon: <BankOutlined />,
-          label: "数字药政智能体（独立服务） ↗",
+          label: "数智药政智能体（独立服务） ↗",
           onClick: () => openExternal(`${peerUrls.agent}/commission`),
         });
       }

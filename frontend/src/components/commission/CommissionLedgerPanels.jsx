@@ -445,7 +445,7 @@ export function DeliveryLedgerPanel({ data, loading, onAskReport }) {
               </Button>
             )}
             <Button type="primary" size="small" icon={<FileTextOutlined />} onClick={onAskReport}>
-              让智能体生成配送履约报告
+              让智能体生成供应商监测报告
             </Button>
           </Space>
         }

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Button,
   Card,
@@ -18,16 +18,25 @@ import {
 } from "antd";
 import {
   AlertOutlined,
+  AuditOutlined,
   CheckCircleOutlined,
-  DatabaseOutlined,
   FileTextOutlined,
   MedicineBoxOutlined,
+  RadarChartOutlined,
+  SafetyCertificateOutlined,
   SearchOutlined,
+  TruckOutlined,
 } from "@ant-design/icons";
 import { api } from "../api";
 import AdminLayout from "./AdminLayout";
 import AgentChatPane from "./AgentChatPane";
-import { DeliveryLedgerPanel, UsageAnomalyLedgerPanel } from "./commission/CommissionLedgerPanels";
+import { DeliveryLedgerPanel } from "./commission/CommissionLedgerPanels";
+import {
+  CatalogGovernancePanel,
+  EssentialDrugPanel,
+  PrescriptionAuditRulesPanel,
+  SyndromeWarningPanel,
+} from "./commission/CommissionGovernancePanels";
 
 const { Text } = Typography;
 
@@ -40,6 +49,12 @@ const SURPLUS_STATE_META = {
   "5": { label: "已完成", color: "success" },
 };
 
+const RISK_META = {
+  high: { label: "14天断货高危", color: "error" },
+  medium: { label: "库存偏紧关注", color: "warning" },
+  safe: { label: "库存平稳", color: "success" },
+};
+
 const FALLBACK_COMMISSION_SCOPES = [
   { id: "hubei", label: "湖北省卫健委药政处（全省试点）", short_label: "省卫健委", tier: "province", tier_label: "省级", area_prefix: "", parent_id: "" },
   { id: "CITY_4212", label: "咸宁市卫健委", short_label: "咸宁市", tier: "city", tier_label: "市州级", area_prefix: "4212", parent_id: "hubei" },
@@ -48,11 +63,23 @@ const FALLBACK_COMMISSION_SCOPES = [
   { id: "COUNTY_422828", label: "鹤峰县卫健局", short_label: "鹤峰县", tier: "county", tier_label: "区县级", area_prefix: "422828", parent_id: "CITY_4228" },
 ];
 
+const GOV_AUDIT_SUBTABS = [
+  { key: "governance", label: "目录治理" },
+  { key: "audit", label: "处方抽查与规则" },
+];
+
+const MODULE_TITLES = {
+  syndrome: "五大症候群预警",
+  delivery: "供应商监测分析",
+  essential: "基本药物配备使用分析",
+  inventory: "重点药品库存预警",
+};
+
 /**
- * 卫健委数字药政智能体工作台（方案 A）：
- * - 默认首页：数字药政智能体（对话问数 + 固定格式报告 Skill + Word/PDF 预览下载）；
- * - 辅助页签：数据台账（只读核对表：配送履约 / 用量异动 / 供需缺药），与智能体 MCP 工具共用同一数据源。
- * - 仅面向省卫健委 → 市州卫健委 → 区县卫健局三级监管层级，不包含数据驾驶舱、独立说明书库和医院智能库管。
+ * 湖北省数智药政智能体工作台：
+ * - 默认首页：数智药政智能体（覆盖 5 大药政模块快捷问数与自然语言自定主题报告）；
+ * - 侧边栏 5 个独立业务入口：目录与处方抽查（目录治理 / 处方抽查与规则）、五大症候群预警、供应商监测、基本药物分析、库存预警，
+ *   与智能体 MCP 只读工具共用同一数据源，并支持省级自定义审核规则现场启停与新增即时生效。
  */
 export default function CommissionView({
   orgs = [],
@@ -95,18 +122,25 @@ export default function CommissionView({
   peerUrls = null,
 }) {
   const [requestedNav, setActiveNav] = useState("chat");
-  const [ledgerTab, setLedgerTab] = useState("delivery");
+  const [govSubTab, setGovSubTab] = useState("governance");
   const canView = Boolean(boot?.actor?.permissions?.includes("view_overview"));
   const activeNav = canView ? requestedNav : "chat";
 
+  const [governanceData, setGovernanceData] = useState(null);
+  const [auditData, setAuditData] = useState(null);
+  const [syndromeData, setSyndromeData] = useState(null);
   const [deliveryData, setDeliveryData] = useState(null);
-  const [anomalyData, setAnomalyData] = useState(null);
+  const [essentialData, setEssentialData] = useState(null);
+  const [inventoryData, setInventoryData] = useState(null);
   const [overview, setOverview] = useState(null);
   const [shortages, setShortages] = useState([]);
   const [surplusReports, setSurplusReports] = useState([]);
   const [ledgerLoading, setLedgerLoading] = useState(false);
+  const [mutatingRuleId, setMutatingRuleId] = useState("");
 
-  const [shortageSource, setShortageSource] = useState("patient");
+  const [inventorySubTab, setInventorySubTab] = useState("alerts");
+  const [invRiskFilter, setInvRiskFilter] = useState("alert");
+  const [invQuery, setInvQuery] = useState("");
   const [shortageOrgFilter, setShortageOrgFilter] = useState("all");
   const [shortageStatusFilter, setShortageStatusFilter] = useState("all");
   const [shortageQuery, setShortageQuery] = useState("");
@@ -120,22 +154,30 @@ export default function CommissionView({
     [boot?.commission_scopes]
   );
 
-  // 拉取数据台账只读数据（仅在查看数据台账或已切换范围/月份时同步，保证智能体首屏轻快）
+  // 拉取 6 大台账与智能体同源数据
   useEffect(() => {
     let active = true;
     if (!canView) return;
     setLedgerLoading(true);
     Promise.all([
+      api.catalogGovernance(scope),
+      api.prescriptionAudit(scope, month),
+      api.syndromeWarning(scope, month),
       api.deliveryPerformance(scope, month),
-      api.usageAnomaly(scope, month),
+      api.essentialDrugs(scope, month),
+      api.inventory(scope, { month }),
       api.overview(scope, month),
       api.shortages(scope, month),
       api.surplus(scope, month),
     ])
-      .then(([dlv, anm, ov, sh, sp]) => {
+      .then(([gov, aud, syn, dlv, ess, inv, ov, sh, sp]) => {
         if (!active) return;
+        setGovernanceData(gov);
+        setAuditData(aud);
+        setSyndromeData(syn);
         setDeliveryData(dlv);
-        setAnomalyData(anm);
+        setEssentialData(ess);
+        setInventoryData(inv);
         setOverview(ov);
         setShortages(sh?.items || []);
         setSurplusReports(sp?.items || []);
@@ -148,6 +190,51 @@ export default function CommissionView({
       active = false;
     };
   }, [scope, month, refreshKey, canView]);
+
+  const refreshAuditNow = useCallback(async () => {
+    try {
+      const aud = await api.prescriptionAudit(scope, month);
+      setAuditData(aud);
+    } catch (e) {
+      onToast?.(e.message, "error");
+    }
+  }, [scope, month, onToast]);
+
+  const handleToggleAuditRule = useCallback(
+    async (ruleId, enabled) => {
+      setMutatingRuleId(ruleId);
+      try {
+        const res = await api.toggleAuditRule(ruleId, enabled);
+        await refreshAuditNow();
+        onToast?.(
+          `规则 ${res?.item?.rule_code || ""} 已${enabled ? "启用" : "停用"}，处方抽查命中数已实时重算。`,
+          "success"
+        );
+      } catch (e) {
+        onToast?.(e.message, "error");
+      } finally {
+        setMutatingRuleId("");
+      }
+    },
+    [refreshAuditNow, onToast]
+  );
+
+  const handleCreateAuditRule = useCallback(
+    async (payload) => {
+      try {
+        const res = await api.createAuditRule(payload);
+        await refreshAuditNow();
+        onToast?.(
+          `已新增省级规则「${res?.item?.rule_code || ""} ${res?.item?.rule_name || ""}」，处方抽查与智能体工具已同步生效。`,
+          "success"
+        );
+      } catch (e) {
+        onToast?.(e.message, "error");
+        throw e;
+      }
+    },
+    [refreshAuditNow, onToast]
+  );
 
   const scopedOrgs = useMemo(() => {
     if (scope === "hubei") return orgs;
@@ -168,20 +255,11 @@ export default function CommissionView({
     }
   }, [scopedOrgs, shortageOrgFilter, surplusOrgFilter]);
 
-  // 严格按当前登录卫健委层级构造智能体可切换的监管视角（省 -> 市州 -> 区县）
   const chatScopeOptions = useMemo(() => {
     const actorScope = boot?.actor?.is_simulated_account ? boot.actor.scope : scope;
     const isSimulated = Boolean(boot?.actor?.is_simulated_account);
 
-    if (!isSimulated) {
-      return commissionScopes.map((s) => ({
-        value: s.id,
-        label: s.label,
-        tag: s.tier_label,
-      }));
-    }
-
-    if (actorScope === "hubei") {
+    if (!isSimulated || actorScope === "hubei") {
       return commissionScopes.map((s) => ({
         value: s.id,
         label: s.label,
@@ -217,20 +295,65 @@ export default function CommissionView({
     return foundOrg ? foundOrg.dept_name : "湖北省卫健委药政处";
   }, [commissionScopes, orgs, scope]);
 
+  const currentScopeShort = useMemo(() => {
+    const adminMeta = commissionScopes.find((s) => s.id === scope);
+    if (adminMeta?.short_label) return adminMeta.short_label;
+    return currentScopeLabel.replace(/（.*?）/g, "");
+  }, [commissionScopes, scope, currentScopeLabel]);
+
   const triggerAgentReport = (skillId, question) => {
     setActiveNav("chat");
     onSubmitChat?.(question, [skillId], { startNewThread: true });
   };
 
+  const kpi = overview?.shortage_kpi;
+  const invSummary = inventoryData?.summary || {};
+  const invItems = inventoryData?.items || [];
+
   const navItems = [
     {
-      key: "ledger",
-      label: "数据台账",
-      icon: <DatabaseOutlined />,
+      key: "gov-audit",
+      label: "目录与处方抽查",
+      icon: <AuditOutlined />,
+    },
+    {
+      key: "syndrome",
+      label: "五大症候群预警",
+      icon: <RadarChartOutlined />,
+    },
+    {
+      key: "delivery",
+      label: "供应商监测",
+      icon: <TruckOutlined />,
+    },
+    {
+      key: "essential",
+      label: "基本药物分析",
+      icon: <SafetyCertificateOutlined />,
+    },
+    {
+      key: "inventory",
+      label: "库存预警",
+      icon: <AlertOutlined />,
+      badge: invSummary.high_risk_count || 0,
+      urgent: true,
     },
   ];
 
-  const kpi = overview?.shortage_kpi;
+  const filteredInvItems = useMemo(() => {
+    const q = invQuery.trim().toLowerCase();
+    return invItems.filter((r) => {
+      if (invRiskFilter === "alert" && r.risk_level === "safe" && !r.near_expiry) return false;
+      if (invRiskFilter === "high" && r.risk_level !== "high") return false;
+      if (invRiskFilter === "near_expiry" && !r.near_expiry) return false;
+      if (invRiskFilter === "cold_chain" && r.storage_mode !== "cold_chain") return false;
+      if (q) {
+        const hay = `${r.dept_name || ""} ${r.common_name || ""} ${r.spec || ""} ${r.category_l1 || ""}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [invItems, invRiskFilter, invQuery]);
 
   const filteredShortages = useMemo(() => {
     const q = shortageQuery.trim().toLowerCase();
@@ -258,6 +381,92 @@ export default function CommissionView({
       return true;
     });
   }, [surplusReports, surplusOrgFilter, surplusTypeFilter, surplusQuery]);
+
+  const inventoryColumns = [
+    {
+      title: "医疗机构",
+      key: "org",
+      width: 175,
+      render: (_, r) => (
+        <div>
+          <Text strong style={{ fontSize: 12.5 }}>{r.dept_name}</Text>
+          <div style={{ fontSize: 11, color: token.colorTextTertiary }}>{r.ygt_name}</div>
+        </div>
+      ),
+    },
+    {
+      title: "预警药品（点药名查说明书）",
+      key: "drug",
+      width: 215,
+      render: (_, r) => (
+        <div>
+          <Space size={4} wrap>
+            <Button
+              type="link"
+              style={{ padding: 0, height: "auto", fontWeight: 600, fontSize: 13 }}
+              onClick={() => onOpenMonograph?.(r.std_drug_id)}
+            >
+              {r.common_name}
+            </Button>
+            {r.storage_mode === "cold_chain" && <Tag color="error" style={{ marginInlineEnd: 0, fontSize: 11 }}>冷链</Tag>}
+            {r.near_expiry && <Tag color="warning" style={{ marginInlineEnd: 0, fontSize: 11 }}>近效期</Tag>}
+          </Space>
+          <div style={{ fontSize: 11, color: token.colorTextTertiary }}>{r.spec} · {r.category_l1}</div>
+        </div>
+      ),
+    },
+    {
+      title: "预警级别",
+      dataIndex: "risk_level",
+      key: "risk_level",
+      width: 118,
+      render: (v) => {
+        const meta = RISK_META[v] || { label: v, color: "default" };
+        return <Tag color={meta.color} variant="filled" style={{ marginInlineEnd: 0 }}>{meta.label}</Tag>;
+      },
+    },
+    {
+      title: "现存 / 安全阈值",
+      key: "stock",
+      width: 128,
+      align: "right",
+      render: (_, r) => (
+        <span className="tabular-nums">
+          <Text strong style={{ color: r.risk_level === "high" ? token.colorError : token.colorText }}>
+            {r.inventory_num}
+          </Text>
+          <Text type="secondary"> / {r.threshold_num} {r.pkg_unit}</Text>
+        </span>
+      ),
+    },
+    {
+      title: "预计可撑",
+      dataIndex: "estimated_cover_days",
+      key: "cover",
+      width: 90,
+      align: "right",
+      render: (v) => (
+        <Text strong className="tabular-nums" style={{ color: v <= 7 ? token.colorError : v <= 14 ? token.colorWarning : token.colorText }}>
+          {v >= 999 ? "充裕" : `${v} 天`}
+        </Text>
+      ),
+    },
+    {
+      title: "建议补货 / 调剂",
+      key: "action",
+      width: 185,
+      render: (_, r) => (
+        <div className="tabular-nums" style={{ fontSize: 12 }}>
+          <div>建议备药 <strong>{r.recommended_restock_qty}</strong> {r.pkg_unit}</div>
+          {r.transfer_cover_qty > 0 && (
+            <div style={{ fontSize: 11, color: token.colorPrimary }}>
+              可从 {r.suggested_donor_org} 调入 {r.transfer_cover_qty}{r.pkg_unit}
+            </div>
+          )}
+        </div>
+      ),
+    },
+  ];
 
   const shortageColumns = [
     {
@@ -407,44 +616,35 @@ export default function CommissionView({
   const isChatView = activeNav === "chat";
   const isNewChatActive = isChatView && (!activeThread || activeThread.turns.length === 0);
 
-  const ledgerTopbarTitle = (
-    <div className="wb-header-tabs" role="tablist" aria-label="卫健委只读数据台账切换">
-      <button
-        type="button"
-        role="tab"
-        aria-selected={ledgerTab === "delivery"}
-        className={`wb-header-tab ${ledgerTab === "delivery" ? "is-active" : ""}`}
-        onClick={() => setLedgerTab("delivery")}
-      >
-        配送履约
-      </button>
-      <button
-        type="button"
-        role="tab"
-        aria-selected={ledgerTab === "anomaly"}
-        className={`wb-header-tab ${ledgerTab === "anomaly" ? "is-active" : ""}`}
-        onClick={() => setLedgerTab("anomaly")}
-      >
-        用量异动
-      </button>
-      <button
-        type="button"
-        role="tab"
-        aria-selected={ledgerTab === "shortages"}
-        className={`wb-header-tab ${ledgerTab === "shortages" ? "is-active" : ""}`}
-        onClick={() => setLedgerTab("shortages")}
-      >
-        供需缺药
-      </button>
+  const govSubTabBar = (
+    <div className="wb-header-tabs" role="tablist" aria-label="目录与处方抽查切换">
+      {GOV_AUDIT_SUBTABS.map((t) => (
+        <button
+          key={t.key}
+          type="button"
+          role="tab"
+          aria-selected={govSubTab === t.key}
+          className={`wb-header-tab ${govSubTab === t.key ? "is-active" : ""}`}
+          onClick={() => setGovSubTab(t.key)}
+        >
+          {t.label}
+        </button>
+      ))}
     </div>
   );
+
+  const resolvedPageTitle = isChatView
+    ? (canView && activeThread?.title) || "数智药政智能体"
+    : activeNav === "gov-audit"
+      ? govSubTabBar
+      : MODULE_TITLES[activeNav] || "数智药政智能体";
 
   return (
     <AdminLayout
       portal="commission"
       serviceMode={serviceMode}
       peerUrls={peerUrls}
-      brandTitle="湖北省数字药政智能体"
+      brandTitle="湖北省数智药政智能体"
       actorLabel={currentScopeLabel}
       orgs={orgs}
       activeScopeKey={scope}
@@ -466,7 +666,7 @@ export default function CommissionView({
       month={month}
       months={months}
       onChangeMonth={onChangeMonth}
-      showMonthFilter={activeNav === "ledger"}
+      showMonthFilter={!isChatView}
       onSwitchPortal={onSwitchPortal}
       onSwitchOrganization={onSwitchOrganization}
       onQuickSearchDrugs={null}
@@ -476,17 +676,13 @@ export default function CommissionView({
       isDark={isDark}
       onToggleTheme={onToggleTheme}
       isChatView={isChatView}
-      scrollResetKey={ledgerTab}
-      pageTitle={
-        isChatView
-          ? (canView && activeThread?.title) || "数字药政智能体"
-          : ledgerTopbarTitle
-      }
+      scrollResetKey={`${activeNav}-${govSubTab}`}
+      pageTitle={resolvedPageTitle}
       headerExtra={
         <Space size={8}>
-          {activeNav === "ledger" && (
+          {!isChatView && (
             <Tag variant="filled" style={{ margin: 0 }}>
-              {currentScopeLabel}
+              {currentScopeShort}
             </Tag>
           )}
           {boot?.actor?.is_simulated_account && (
@@ -504,7 +700,7 @@ export default function CommissionView({
     >
       {boot?.actor && !canView && <Empty description="当前角色没有查看药政监测数据的权限" />}
 
-      {/* 视图 0：数字药政智能体主工作台 */}
+      {/* 视图 0：数智药政智能体主工作台 */}
       {isChatView && canView && (
         <AgentChatPane
           thread={activeThread}
@@ -537,37 +733,100 @@ export default function CommissionView({
         />
       )}
 
-      {/* 视图 1：只读数据台账（配送履约 / 用量异动 / 供需缺药） */}
-      {activeNav === "ledger" && canView && ledgerTab === "delivery" && (
+      {/* 模块 1：目录与处方抽查（目录治理 / 处方抽查与规则） */}
+      {activeNav === "gov-audit" && canView && govSubTab === "governance" && (
+        <CatalogGovernancePanel
+          data={governanceData}
+          loading={ledgerLoading && !governanceData}
+          onOpenMonograph={onOpenMonograph}
+          onAskReport={() =>
+            triggerAgentReport(
+              "catalog-governance-check",
+              `核查${currentScopeLabel}医疗机构药品目录数据治理情况，列出各院清洗率、典型脏数据对照与待复核项。`
+            )
+          }
+        />
+      )}
+
+      {activeNav === "gov-audit" && canView && govSubTab === "audit" && (
+        <PrescriptionAuditRulesPanel
+          data={auditData}
+          loading={ledgerLoading && !auditData}
+          mutatingRuleId={mutatingRuleId}
+          canManageRules={!boot?.actor?.scope || boot.actor.scope === "hubei"}
+          onToggleRule={handleToggleAuditRule}
+          onCreateRule={handleCreateAuditRule}
+          onOpenMonograph={onOpenMonograph}
+          onAskReport={() =>
+            triggerAgentReport(
+              "prescription-audit-check",
+              `结合药品说明书与湖北省自定义审核规则库，抽查${currentScopeLabel} ${month} 月医共体处方问题并探查基层审方中心规则缺陷。`
+            )
+          }
+        />
+      )}
+
+      {/* 模块 2：五大症候群预警 */}
+      {activeNav === "syndrome" && canView && (
+        <SyndromeWarningPanel
+          data={syndromeData}
+          loading={ledgerLoading && !syndromeData}
+          onOpenMonograph={onOpenMonograph}
+          onAskReport={() =>
+            triggerAgentReport(
+              "syndrome-warning-report",
+              `根据${currentScopeLabel} ${month} 月药品异动编制五大症候群预警报告，列出各症候群预警等级、核心驱动药品、区域分化与下月预测。`
+            )
+          }
+        />
+      )}
+
+      {/* 模块 3：供应商监测 */}
+      {activeNav === "delivery" && canView && (
         <DeliveryLedgerPanel
           data={deliveryData}
           loading={ledgerLoading && !deliveryData}
           onAskReport={() =>
             triggerAgentReport(
               "delivery-performance-report",
-              `按固定报告模板编制${currentScopeLabel} ${month} 月企业配送履约考核报告，给出企业排名、区域对比、近三月走势及重点超期督办清单。`
+              `按固定模板编制${currentScopeLabel} ${month} 月供应商监测分析报告，给出企业排名、区域对比、近三月走势及重点超期督办清单。`
             )
           }
         />
       )}
 
-      {activeNav === "ledger" && canView && ledgerTab === "anomaly" && (
-        <UsageAnomalyLedgerPanel
-          data={anomalyData}
-          loading={ledgerLoading && !anomalyData}
+      {/* 模块 4：基本药物分析 */}
+      {activeNav === "essential" && canView && (
+        <EssentialDrugPanel
+          data={essentialData}
+          loading={ledgerLoading && !essentialData}
           onOpenMonograph={onOpenMonograph}
           onAskReport={() =>
             triggerAgentReport(
-              "usage-anomaly-report",
-              `按固定报告模板编制${currentScopeLabel} ${month} 月药品用量同环比异动监测报告，结合药品说明书药理分类列出飙升大类、单品解读及下月预测。`
+              "essential-drug-report",
+              `按固定模板编制${currentScopeLabel} ${month} 月基本药物配备使用情况分析报告，核查各级别医院配备率、处方量与金额占比达标情况。`
             )
           }
         />
       )}
 
-      {activeNav === "ledger" && canView && ledgerTab === "shortages" && (
+      {/* 模块 5：库存预警 */}
+      {activeNav === "inventory" && canView && (
         <Space orientation="vertical" size={14} style={{ width: "100%" }}>
           <Row gutter={[14, 14]}>
+            <Col xs={24} sm={12} lg={6}>
+              <Card className="dsh-kpi-card dsh-kpi-card--danger" size="small">
+                <Flex align="flex-start" justify="space-between" gap={8}>
+                  <Statistic title="14天断货高危品规" value={invSummary.high_risk_count ?? 0} suffix="项" />
+                  <span className="dsh-kpi-icon" aria-hidden="true">
+                    <AlertOutlined />
+                  </span>
+                </Flex>
+                <div style={{ marginTop: 8, fontSize: 12, color: token.colorTextTertiary }}>
+                  库存偏紧关注 {invSummary.medium_risk_count ?? 0} 项 · 监测 {invSummary.total_records ?? 0} 项
+                </div>
+              </Card>
+            </Col>
             <Col xs={24} sm={12} lg={6}>
               <Card className="dsh-kpi-card dsh-kpi-card--blue" size="small">
                 <Flex align="flex-start" justify="space-between" gap={8}>
@@ -577,20 +836,7 @@ export default function CommissionView({
                   </span>
                 </Flex>
                 <div style={{ marginTop: 8, fontSize: 12, color: token.colorTextTertiary }}>
-                  涉及 {kpi?.varieties ?? 0} 个品规
-                </div>
-              </Card>
-            </Col>
-            <Col xs={24} sm={12} lg={6}>
-              <Card className="dsh-kpi-card dsh-kpi-card--danger" size="small">
-                <Flex align="flex-start" justify="space-between" gap={8}>
-                  <Statistic title="待处理 / 未满足" value={kpi?.pending ?? 0} suffix="笔" />
-                  <span className="dsh-kpi-icon" aria-hidden="true">
-                    <AlertOutlined />
-                  </span>
-                </Flex>
-                <div style={{ marginTop: 8, fontSize: 12, color: token.colorTextTertiary }}>
-                  儿童 {kpi?.pediatric_requests ?? 0} · 老年 {kpi?.elderly_requests ?? 0}
+                  未满足 {kpi?.pending ?? 0} 笔 · 涉及 {kpi?.varieties ?? 0} 个品规
                 </div>
               </Card>
             </Col>
@@ -603,7 +849,7 @@ export default function CommissionView({
                   </span>
                 </Flex>
                 <div style={{ marginTop: 8, fontSize: 12, color: token.colorTextTertiary }}>
-                  已满足 {kpi?.resolved ?? 0} 笔
+                  已满足 {kpi?.resolved ?? 0} 笔（儿童 {kpi?.pediatric_requests ?? 0} · 老年 {kpi?.elderly_requests ?? 0}）
                 </div>
               </Card>
             </Col>
@@ -628,9 +874,10 @@ export default function CommissionView({
               <Flex align="center" gap={12} wrap="wrap">
                 <Segmented
                   size="small"
-                  value={shortageSource}
-                  onChange={setShortageSource}
+                  value={inventorySubTab}
+                  onChange={setInventorySubTab}
                   options={[
+                    { value: "alerts", label: `重点药品库存预警 (${invSummary.alert_count ?? 0})` },
                     { value: "patient", label: `患者缺药登记 (${shortages.length})` },
                     { value: "surplus", label: `医院余缺上报 (${surplusReports.length})` },
                   ]}
@@ -638,22 +885,60 @@ export default function CommissionView({
               </Flex>
             }
             extra={
-              <Button
-                type="primary"
-                size="small"
-                icon={<FileTextOutlined />}
-                onClick={() =>
-                  triggerAgentReport(
-                    "monthly-redhead-report",
-                    `编制${currentScopeLabel} ${month} 月药品供需监测、断货预警与患者缺药保供月度分析报告。`
-                  )
-                }
-              >
-                让智能体生成供需月报
-              </Button>
+              <Space size={8}>
+                <Button
+                  type="primary"
+                  size="small"
+                  icon={<AlertOutlined />}
+                  onClick={() =>
+                    triggerAgentReport(
+                      "restock-dispatch",
+                      `生成${currentScopeLabel} ${month} 月重点药品库存预警与跨院余缺调剂建议单，重点标注 14 天断货高危品规、冷链与临期批次。`
+                    )
+                  }
+                >
+                  让智能体生成库存预警报告
+                </Button>
+              </Space>
             }
           >
-            {shortageSource === "patient" ? (
+            {inventorySubTab === "alerts" ? (
+              <Space orientation="vertical" size={12} style={{ width: "100%" }}>
+                <Flex gap={8} wrap="wrap" align="center">
+                  <Select
+                    size="small"
+                    style={{ width: 150 }}
+                    value={invRiskFilter}
+                    onChange={setInvRiskFilter}
+                    options={[
+                      { value: "alert", label: "全部预警（高危/偏紧/临期）" },
+                      { value: "high", label: "仅看 14 天断货高危" },
+                      { value: "cold_chain", label: "仅看冷链药品" },
+                      { value: "near_expiry", label: "仅看近效期（90天内）" },
+                      { value: "all", label: "全部库存台账" },
+                    ]}
+                  />
+                  <Input
+                    size="small"
+                    allowClear
+                    prefix={<SearchOutlined style={{ color: token.colorTextQuaternary }} />}
+                    placeholder="搜医院 / 药品 / 药理大类"
+                    style={{ width: 220 }}
+                    value={invQuery}
+                    onChange={(e) => setInvQuery(e.target.value)}
+                  />
+                </Flex>
+                <Table
+                  size="small"
+                  rowKey={(r) => `${r.std_org_id}-${r.std_drug_id}`}
+                  columns={inventoryColumns}
+                  dataSource={filteredInvItems}
+                  loading={ledgerLoading && invItems.length === 0}
+                  pagination={{ pageSize: 10, hideOnSinglePage: true }}
+                  scroll={{ x: 920 }}
+                />
+              </Space>
+            ) : inventorySubTab === "patient" ? (
               <Space orientation="vertical" size={12} style={{ width: "100%" }}>
                 <Flex gap={8} wrap="wrap" align="center">
                   <Select

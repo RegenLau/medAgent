@@ -387,19 +387,28 @@ body,
 .wb-header-tabs {
   display: inline-flex;
   align-items: center;
-  gap: 22px;
+  gap: 15px;
   height: 52px;
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.wb-header-tabs::-webkit-scrollbar {
+  display: none;
 }
 
 .wb-header-tab {
   position: relative;
+  flex-shrink: 0;
   height: 52px;
   padding: 0 2px;
   border: 0;
   background: transparent;
-  font-size: 15px;
+  font-size: 14px;
   line-height: 52px;
   font-weight: 500;
+  white-space: nowrap;
   color: #8a8f98;
   cursor: pointer;
   transition: color 0.15s ease;

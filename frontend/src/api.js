@@ -202,6 +202,26 @@ export const api = {
     request(
       `/api/usage-anomaly?scope=${encodeURIComponent(scope)}&month=${encodeURIComponent(month)}&category=${encodeURIComponent(category)}`
     ),
+  catalogGovernance: (scope, issueFilter = "") =>
+    request(
+      `/api/catalog-governance?scope=${encodeURIComponent(scope)}&issue_filter=${encodeURIComponent(issueFilter)}`
+    ),
+  prescriptionAudit: (scope, month, ruleId = "") =>
+    request(
+      `/api/prescription-audit?scope=${encodeURIComponent(scope)}&month=${encodeURIComponent(month)}&rule_id=${encodeURIComponent(ruleId)}`
+    ),
+  auditRules: () => request("/api/audit-rules"),
+  createAuditRule: (payload) =>
+    request("/api/audit-rules", { method: "POST", body: JSON.stringify(payload) }),
+  toggleAuditRule: (ruleId, enabled) =>
+    request(`/api/audit-rules/${encodeURIComponent(ruleId)}`, {
+      method: "PATCH",
+      body: JSON.stringify({ enabled: Boolean(enabled) }),
+    }),
+  syndromeWarning: (scope, month) =>
+    request(`/api/syndrome-warning?scope=${encodeURIComponent(scope)}&month=${encodeURIComponent(month)}`),
+  essentialDrugs: (scope, month) =>
+    request(`/api/essential-drugs?scope=${encodeURIComponent(scope)}&month=${encodeURIComponent(month)}`),
   inventory: (scope, queryOrOpts = "", riskFilter = "", category = "") => {
     if (queryOrOpts && typeof queryOrOpts === "object") {
       const {

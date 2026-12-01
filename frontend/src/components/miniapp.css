@@ -3184,7 +3184,33 @@
   border-top: 1px dashed #e9ecf5;
   display: flex;
   align-items: center;
-  justify-content: flex-end;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ma-progress-qty {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: #667085;
+}
+
+.ma-rx-item-mfr {
+  margin-top: 2px;
+  font-size: 11.5px;
+  color: #7c8292;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ma-rx-sig-line {
+  margin-top: 4px;
+  font-size: 11.5px;
+  line-height: 1.42;
+  color: #4f46e5;
+  background: #f5f5ff;
+  border-radius: 5px;
+  padding: 2px 6px;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -3772,11 +3798,585 @@
 @media (prefers-reduced-motion: reduce) {
   .ma-method-item,
   .ma-cam-shutter,
-  .ma-cam-mode-tab {
+  .ma-cam-mode-tab,
+  .ma-elderly-toggle,
+  .ma-thumb-zoom-btn,
+  .ma-zoom-confirm-btn {
     transition: none;
   }
   .ma-cam-laser,
   .ma-cam-loading-ring {
     animation: none;
   }
+}
+
+/* =====================================================================
+ * 老年人关怀大字版 + 高清药盒大图核对弹层
+ * ===================================================================== */
+
+.ma-nav-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.ma-elderly-toggle {
+  height: 26px;
+  padding: 0 9px;
+  border-radius: 999px;
+  border: 1px solid rgba(90, 82, 247, 0.28);
+  background: rgba(255, 255, 255, 0.88);
+  color: #4f46e5;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.16s ease, color 0.16s ease, border-color 0.16s ease, transform 0.12s ease;
+}
+
+.ma-elderly-toggle:hover {
+  background: #ffffff;
+  border-color: #5a52f7;
+}
+
+.ma-elderly-toggle:active {
+  transform: scale(0.95);
+}
+
+.ma-elderly-toggle.is-active {
+  background: #f59e0b;
+  border-color: #d97706;
+  color: #ffffff;
+  box-shadow: 0 2px 8px rgba(245, 158, 11, 0.34);
+}
+
+/* 药品缩略图放大触发按钮与角标 */
+.ma-thumb-zoom-btn {
+  position: relative;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  flex-shrink: 0;
+  border-radius: 8px;
+  display: inline-flex;
+  transition: transform 0.14s ease;
+}
+
+.ma-thumb-zoom-btn:hover .ma-drug-thumb,
+.ma-thumb-zoom-btn:hover .ma-drug-option-img,
+.ma-thumb-zoom-btn:hover .ma-rx-thumb {
+  border-color: #8f89f9;
+}
+
+.ma-thumb-zoom-btn:active {
+  transform: scale(0.96);
+}
+
+.ma-thumb-zoom-badge {
+  position: absolute;
+  right: 2px;
+  bottom: 2px;
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
+  background: rgba(29, 33, 41, 0.62);
+  color: #ffffff;
+  font-size: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+
+/* 已选药品卡上的适应症与贮藏核对条 */
+.ma-drug-confirm-strip {
+  margin-top: 8px;
+  padding: 7px 9px;
+  border-radius: 8px;
+  background: #ffffff;
+  border: 1px solid #eceff8;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.ma-drug-brief-line {
+  font-size: 11.5px;
+  line-height: 1.48;
+  color: #4b5266;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.ma-drug-brief-label {
+  display: inline-block;
+  padding: 0 5px;
+  margin-right: 5px;
+  border-radius: 4px;
+  background: #eef0ff;
+  color: #4f46e5;
+  font-size: 10.5px;
+  font-weight: 600;
+}
+
+.ma-drug-confirm-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ma-storage-chip {
+  font-size: 11px;
+  color: #667085;
+  background: #f5f7fb;
+  padding: 2px 6px;
+  border-radius: 5px;
+}
+
+.ma-storage-chip.is-cold {
+  background: #fff1f0;
+  color: #cf1322;
+  border: 1px solid #ffccc7;
+  font-weight: 600;
+}
+
+.ma-zoom-text-link {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  color: #554cf5;
+  font-size: 11.5px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  cursor: pointer;
+}
+
+.ma-zoom-text-link:hover {
+  text-decoration: underline;
+}
+
+.ma-drug-option-ind {
+  margin-top: 3px;
+  font-size: 11px;
+  color: #667085;
+  line-height: 1.4;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 全屏高清药盒大图核对弹层 */
+.ma-zoom-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 60;
+  background: rgba(15, 23, 42, 0.56);
+  backdrop-filter: blur(4px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px 14px;
+}
+
+.ma-zoom-card {
+  width: 100%;
+  max-height: 92%;
+  background: #ffffff;
+  border-radius: 20px;
+  box-shadow: 0 22px 48px rgba(15, 23, 42, 0.32);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.ma-zoom-head {
+  position: relative;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 13px 44px 10px 16px;
+  border-bottom: 1px solid #f0f2f7;
+}
+
+.ma-zoom-head-title {
+  font-size: 16px;
+  font-weight: 600;
+  color: #161922;
+}
+
+.ma-zoom-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 14px 16px;
+  scrollbar-width: none;
+}
+
+.ma-zoom-body::-webkit-scrollbar {
+  width: 0;
+  height: 0;
+}
+
+.ma-zoom-photo-stage {
+  position: relative;
+  width: 100%;
+  height: 208px;
+  border-radius: 14px;
+  background: #f8f9fd;
+  border: 1px solid #eaecf4;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 12px;
+  overflow: hidden;
+}
+
+.ma-zoom-photo {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  display: block;
+}
+
+.ma-zoom-photo-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.ma-zoom-badges {
+  position: absolute;
+  left: 10px;
+  top: 10px;
+  display: flex;
+  gap: 6px;
+}
+
+.ma-zoom-badge {
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.ma-zoom-badge.is-edl {
+  background: #ecfdf3;
+  color: #027a48;
+  border: 1px solid #abefc6;
+}
+
+.ma-zoom-badge.is-cold {
+  background: #fff1f0;
+  color: #cf1322;
+  border: 1px solid #ffa39e;
+}
+
+.ma-zoom-drug-title {
+  margin-top: 14px;
+  font-size: 18px;
+  font-weight: 700;
+  color: #11131a;
+  line-height: 1.38;
+}
+
+.ma-zoom-drug-sub {
+  margin-top: 3px;
+  font-size: 13px;
+  color: #667085;
+}
+
+.ma-zoom-grid {
+  margin-top: 12px;
+  border-radius: 12px;
+  border: 1px solid #eef0f7;
+  background: #fafbff;
+  overflow: hidden;
+}
+
+.ma-zoom-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 9px 12px;
+  border-bottom: 1px solid #eef0f7;
+  font-size: 13.5px;
+  line-height: 1.5;
+}
+
+.ma-zoom-row:last-child {
+  border-bottom: 0;
+}
+
+.ma-zoom-row.is-cold-row {
+  background: #fff5f5;
+}
+
+.ma-zoom-row.is-cold-row .ma-zoom-v {
+  color: #cf1322;
+  font-weight: 600;
+}
+
+.ma-zoom-k {
+  flex-shrink: 0;
+  width: 64px;
+  color: #667085;
+  font-weight: 500;
+}
+
+.ma-zoom-v {
+  flex: 1;
+  min-width: 0;
+  color: #1d2129;
+  font-weight: 500;
+  word-break: break-word;
+}
+
+.ma-zoom-foot {
+  flex-shrink: 0;
+  display: flex;
+  gap: 10px;
+  padding: 12px 16px 14px;
+  border-top: 1px solid #f0f2f7;
+  background: #ffffff;
+}
+
+.ma-zoom-ai-btn {
+  flex: 0 0 auto;
+  height: 44px;
+  padding: 0 14px;
+  border-radius: 10px;
+  border: 1px solid #c7c6fb;
+  background: #f6f6ff;
+  color: #4f46e5;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.ma-zoom-confirm-btn {
+  flex: 1;
+  height: 44px;
+  border: 0;
+  border-radius: 10px;
+  background: linear-gradient(90deg, #6962ff 0%, #554cf5 100%);
+  color: #ffffff;
+  font-size: 15.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: opacity 0.14s ease;
+}
+
+.ma-zoom-confirm-btn:active {
+  opacity: 0.9;
+}
+
+/* 大字版全局缩放覆写（真长辈模式：高对比、大字号、大触控区、不溢出 390px 屏幕） */
+.ma-screen.is-elderly .ma-nav-title {
+  font-size: 21px;
+  font-weight: 700;
+}
+
+.ma-screen.is-elderly .ma-elderly-toggle {
+  height: 30px;
+  padding: 0 11px;
+  font-size: 13.5px;
+}
+
+.ma-screen.is-elderly .ma-notice-text {
+  font-size: 16px;
+  line-height: 1.5;
+  font-weight: 500;
+  color: #252b3b;
+}
+
+.ma-screen.is-elderly .ma-progress-pill {
+  height: 36px;
+  font-size: 15px;
+  font-weight: 600;
+  padding: 0 12px;
+}
+
+.ma-screen.is-elderly .ma-form-row {
+  min-height: 66px;
+}
+
+.ma-screen.is-elderly .ma-field-label,
+.ma-screen.is-elderly .ma-field-value,
+.ma-screen.is-elderly .ma-clean-input {
+  font-size: 20px;
+  font-weight: 600;
+}
+
+.ma-screen.is-elderly .ma-age-chip {
+  height: 38px;
+  padding: 0 13px;
+  font-size: 16.5px;
+  font-weight: 600;
+}
+
+.ma-screen.is-elderly .ma-demand-title {
+  font-size: 20px;
+  font-weight: 700;
+}
+
+.ma-screen.is-elderly .ma-demand-limit {
+  font-size: 16px;
+}
+
+.ma-screen.is-elderly .ma-add-drug-btn {
+  height: 58px;
+  font-size: 20px;
+  font-weight: 700;
+}
+
+.ma-screen.is-elderly .ma-drug-thumb {
+  width: 76px;
+  height: 76px;
+}
+
+.ma-screen.is-elderly .ma-thumb-zoom-badge {
+  width: 24px;
+  height: 24px;
+  font-size: 13px;
+}
+
+.ma-screen.is-elderly .ma-cold-tag {
+  height: 22px;
+  padding: 0 7px;
+  font-size: 13px;
+}
+
+.ma-screen.is-elderly .ma-drug-name,
+.ma-screen.is-elderly .ma-drug-option-name {
+  font-size: 19.5px;
+  font-weight: 700;
+  line-height: 1.36;
+}
+
+.ma-screen.is-elderly .ma-drug-sub,
+.ma-screen.is-elderly .ma-drug-option-spec,
+.ma-screen.is-elderly .ma-drug-option-mfr {
+  font-size: 16px;
+  color: #3a4154;
+}
+
+.ma-screen.is-elderly .ma-drug-option-ind {
+  font-size: 14.5px;
+  color: #4b5266;
+}
+
+.ma-screen.is-elderly .ma-drug-brief-line {
+  font-size: 16px;
+  line-height: 1.48;
+  color: #1d2129;
+  -webkit-line-clamp: 3;
+}
+
+.ma-screen.is-elderly .ma-drug-brief-label {
+  font-size: 13px;
+  padding: 1px 6px;
+}
+
+.ma-screen.is-elderly .ma-storage-chip {
+  font-size: 15px;
+  line-height: 1.45;
+  padding: 4px 8px;
+}
+
+.ma-screen.is-elderly .ma-ask-ai-pill {
+  height: 38px;
+  padding: 0 13px;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.ma-screen.is-elderly .ma-stepper {
+  height: 38px;
+}
+
+.ma-screen.is-elderly .ma-stepper-btn {
+  width: 34px;
+  height: 34px;
+  font-size: 16px;
+}
+
+.ma-screen.is-elderly .ma-stepper-val {
+  min-width: 44px;
+  font-size: 16px;
+}
+
+.ma-screen.is-elderly .ma-submit-btn {
+  height: 58px;
+  font-size: 22px;
+  font-weight: 700;
+}
+
+.ma-screen.is-elderly .ma-reply-content {
+  font-size: 17.5px;
+  line-height: 1.62;
+}
+
+.ma-screen.is-elderly .ma-progress-qty {
+  font-size: 16px;
+  font-weight: 600;
+  color: #3a4154;
+}
+
+.ma-screen.is-elderly .ma-rx-sig-line,
+.ma-screen.is-elderly .ma-rx-item-mfr {
+  font-size: 15px;
+}
+
+.ma-screen.is-elderly .ma-sheet-title {
+  font-size: 20px;
+}
+
+.ma-screen.is-elderly .ma-pick-btn {
+  height: 38px;
+  padding: 0 14px;
+  font-size: 16px;
+}
+
+.ma-screen.is-elderly .ma-zoom-head-title {
+  font-size: 20px;
+  font-weight: 700;
+}
+
+.ma-screen.is-elderly .ma-zoom-drug-title {
+  font-size: 23px;
+  font-weight: 700;
+}
+
+.ma-screen.is-elderly .ma-zoom-drug-sub {
+  font-size: 16px;
+}
+
+.ma-screen.is-elderly .ma-zoom-row {
+  font-size: 18px;
+  line-height: 1.5;
+  padding: 11px 12px;
+}
+
+.ma-screen.is-elderly .ma-zoom-k {
+  width: 86px;
+}
+
+.ma-screen.is-elderly .ma-zoom-ai-btn {
+  height: 52px;
+  font-size: 17px;
+  padding: 0 16px;
+}
+
+.ma-screen.is-elderly .ma-zoom-confirm-btn {
+  height: 52px;
+  font-size: 20px;
+  font-weight: 700;
 }

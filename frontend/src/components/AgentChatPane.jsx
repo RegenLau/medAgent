@@ -421,10 +421,11 @@ function StreamingMarkdown({ content = "", running = false, revealDone = false, 
  *    支持一键下载无红头的普通 Word 版报告（.docx），Sender 始终固定在视口最底部。
  */
 const COMMISSION_WORK_SCENES = [
-  { id: "delivery-audit", label: "配送履约考核" },
-  { id: "usage-anomaly", label: "用量同环比异动" },
-  { id: "write-report", label: "固定报告编制" },
-  { id: "data-analysis", label: "领导专题问数" },
+  { id: "gov-audit", label: "目录与处方抽查" },
+  { id: "syndrome", label: "五大症候群预警" },
+  { id: "delivery-audit", label: "供应商监测" },
+  { id: "essential", label: "基本药物分析" },
+  { id: "stock-warn", label: "库存预警" },
 ];
 
 const HOSPITAL_WORK_SCENES = [
@@ -435,11 +436,15 @@ const HOSPITAL_WORK_SCENES = [
 ];
 
 const SKILL_PLACEHOLDERS = {
-  "delivery-performance-report": "直接发送生成本期固定模板配送履约报告，或指定市州/配送企业（如：重点分析恩施州与武陵山医药）",
+  "catalog-governance-check": "直接发送核查医疗机构药品目录清洗标注进展，或指定异常类型（如：聚焦医保码缺失与待复核项）",
+  "prescription-audit-check": "直接发送开展说明书+省级自定义规则双轨处方抽查，探查基层审方中心规则缺陷",
+  "syndrome-warning-report": "直接发送生成本期五大症候群预警报告，按药品异动预测呼吸道与腹泻等疾病趋势",
+  "delivery-performance-report": "直接发送生成本期固定模板供应商监测分析报告，或指定市州/配送企业（如：重点分析恩施州与武陵山医药）",
+  "essential-drug-report": "直接发送生成本期基本药物配备使用情况分析报告，核查各级别医疗机构达标与非基药替代",
   "usage-anomaly-report": "直接发送生成本期固定模板用量异动报告，或指定说明书药理大类（如：聚焦呼吸系统与儿科用药）",
-  "adhoc-topic-report": "输入要分析的专题、区域或指标，如：对比咸宁与恩施 11 月配送完成率及儿科退热药同比异动",
+  "adhoc-topic-report": "用自然语言描述专题需求，自动组合目录治理、审方、症候群、供应商、基药与库存数据成稿",
   "shortage-substitution": "输入缺药医院与药品，如：鹤峰布洛芬混悬液的说明书备选与禁忌",
-  "restock-dispatch": "输入备药或调剂重点，如：未来 14 天断货高危品规备药与冷链、临期撮合建议",
+  "restock-dispatch": "直接发送生成本期重点药品库存预警与余缺调剂单，重点排查 14 天断货高危与冷链临期",
   "monthly-redhead-report": "可直接发送生成本期供需月报，或补充重点关注方向（如：突出儿科与冷链品规）",
 };
 
@@ -675,87 +680,104 @@ export default function AgentChatPane({
           ? "全省"
           : currentScopeLabel.replace(/（.*?）/g, "").replace(/(卫健委|卫健局).*$/, "");
 
+      if (selectedSceneId === "gov-audit") {
+        return [
+          {
+            text: `核查${shortRegion}医院药品目录清洗标注进展`,
+            skillId: "catalog-governance-check",
+          },
+          {
+            text: `抽查${shortRegion} ${month} 医共体处方并探查审方问题`,
+            skillId: "prescription-audit-check",
+          },
+          {
+            text: `按省级自定义规则库抽查 ${month} 高风险处方`,
+            skillId: "prescription-audit-check",
+          },
+        ];
+      }
+
+      if (selectedSceneId === "syndrome") {
+        return [
+          {
+            text: `生成${shortRegion} ${month} 五大症候群预警报告`,
+            skillId: "syndrome-warning-report",
+          },
+          {
+            text: `分析 ${month} 发热呼吸道与腹泻症候群驱动药品`,
+            skillId: "syndrome-warning-report",
+          },
+          {
+            text: `对比 ${month} 各区域症候群异动与下月预测`,
+            skillId: "syndrome-warning-report",
+          },
+        ];
+      }
+
       if (selectedSceneId === "delivery-audit") {
         return [
           {
-            text: `生成${shortRegion} ${month} 企业配送履约考核报告`,
+            text: `生成${shortRegion} ${month} 供应商监测分析报告`,
             skillId: "delivery-performance-report",
           },
           {
-            text: `对比 ${month} 各区域配送完成率与平均时效`,
+            text: `对比 ${month} 各区域供应商完成率与配送时效`,
             skillId: "delivery-performance-report",
           },
           {
-            text: `筛查 ${month} 超期与缺配单据及督办企业`,
+            text: `筛查 ${month} 超期缺配单据及重点督办供应商`,
             skillId: "delivery-performance-report",
           },
         ];
       }
 
-      if (selectedSceneId === "usage-anomaly") {
+      if (selectedSceneId === "essential") {
         return [
           {
-            text: `生成${shortRegion} ${month} 药品用量同环比异动报告`,
-            skillId: "usage-anomaly-report",
+            text: `生成${shortRegion} ${month} 基本药物配备使用报告`,
+            skillId: "essential-drug-report",
           },
           {
-            text: `按说明书分类列出 ${month} 同比飙升大类与预测`,
-            skillId: "usage-anomaly-report",
+            text: `对比 ${month} 各级别医院基药配备率与使用占比`,
+            skillId: "essential-drug-report",
           },
           {
-            text: `排查 ${month} 用量异动且库存偏紧的重点品规`,
-            skillId: "usage-anomaly-report",
+            text: `列出 ${month} 高金额非基药品规与替代建议`,
+            skillId: "essential-drug-report",
           },
         ];
       }
 
-      if (selectedSceneId === "write-report") {
+      if (selectedSceneId === "stock-warn") {
         return [
           {
-            text: `编制 ${month} 企业配送履约考核报告（固定模板）`,
-            skillId: "delivery-performance-report",
+            text: `生成${shortRegion} ${month} 重点药品库存预警单`,
+            skillId: "restock-dispatch",
           },
           {
-            text: `编制 ${month} 药品用量异动监测报告（固定模板）`,
-            skillId: "usage-anomaly-report",
+            text: `排查未来 14 天断货高危与冷链临期品规`,
+            skillId: "restock-dispatch",
           },
           {
-            text: `编制 ${month} 药品供需与缺药保供月度报告`,
-            skillId: "monthly-redhead-report",
+            text: `梳理 ${month} 重点预警药品与跨院余缺调剂方案`,
+            skillId: "restock-dispatch",
           },
         ];
       }
 
-      if (selectedSceneId === "data-analysis") {
-        return [
-          {
-            text: `关联 ${month} 配送缺配与用量飙升，梳理保供重点`,
-            skillId: "adhoc-topic-report",
-          },
-          {
-            text: `统计 ${month} 未满足缺药笔数及高频缺药品规`,
-            skillId: "adhoc-topic-report",
-          },
-          {
-            text: `核查 ${month} 冷链胰岛素与儿科退热药配送及库存`,
-            skillId: "adhoc-topic-report",
-          },
-        ];
-      }
-
-      // 卫健委智能体默认首屏 3 条核心推荐（简短单行，直击三大固定报告场景）
+      // 数智药政智能体默认首屏 3 条精简短问句（一行一条，直击核心药政场景）
       return [
         {
-          text: `生成${shortRegion} ${month} 企业配送履约考核报告`,
+          text: `生成${shortRegion} ${month} 五大症候群预警报告`,
+          skillId: "syndrome-warning-report",
+        },
+        {
+          text: `生成${shortRegion} ${month} 供应商监测分析报告`,
           skillId: "delivery-performance-report",
         },
         {
-          text: `生成${shortRegion} ${month} 药品用量同环比异动报告`,
-          skillId: "usage-anomaly-report",
-        },
-        {
-          text: `编制${shortRegion} ${month} 药品供需与缺药月度报告`,
-          skillId: "monthly-redhead-report",
+          text: `抽查${shortRegion} ${month} 医共体处方并探查审方问题`,
+          skillId: "prescription-audit-check",
         },
       ];
     }
@@ -1560,7 +1582,7 @@ export default function AgentChatPane({
                 root: { justifyContent: "center", textAlign: "center", padding: 0 },
                 title: { fontSize: 28, fontWeight: 700, letterSpacing: -0.3 },
               }}
-              title={isHospitalScope ? "药事智能体，我帮你" : "数字药政智能体，请提问"}
+              title={isHospitalScope ? "药事智能体，我帮你" : "数智药政智能体，请提问"}
             />
           </div>
 

@@ -66,7 +66,9 @@ CREATE TABLE IF NOT EXISTS drug_master (
     audit_status TEXT NOT NULL DEFAULT '已审核',
     reviewed_by TEXT NOT NULL DEFAULT '湖北省药学专家审核组',
     amend_date TEXT NOT NULL,
-    image_url TEXT DEFAULT ''
+    image_url TEXT DEFAULT '',
+    is_essential_drug INTEGER NOT NULL DEFAULT 0,
+    essential_batch TEXT DEFAULT ''
 );
 
 -- 3. AI 数智人药师完整 37 字段说明书表 (/medicines/quick-config)
@@ -424,6 +426,55 @@ CREATE TABLE IF NOT EXISTS drug_usage_yoy_baseline (
     yoy_disp_qty REAL NOT NULL
 );
 
+-- 21. 数据治理：医疗机构原始药品目录清洗与 AI 数字人知识库标准标注记录表
+CREATE TABLE IF NOT EXISTS catalog_governance_records (
+    id TEXT PRIMARY KEY,
+    std_org_id TEXT NOT NULL REFERENCES orgs(std_org_id),
+    std_drug_id TEXT NOT NULL REFERENCES drug_master(std_drug_id),
+    raw_his_code TEXT NOT NULL,
+    raw_drug_name TEXT NOT NULL,
+    raw_spec TEXT NOT NULL,
+    raw_medicare_code TEXT NOT NULL,
+    issue_type TEXT NOT NULL,           -- 正常映射 / 假医保码占位 / 规格书写不规范 / 商品名混填 / 重复建档 / 缺失警示标注
+    governance_status TEXT NOT NULL,    -- 已清洗标注 / 待人工复核
+    annotated_tags_json TEXT NOT NULL DEFAULT '[]',
+    cleaned_summary TEXT NOT NULL DEFAULT '',
+    cleaned_at TEXT NOT NULL
+);
+
+-- 22. 省级自定义处方审核规则库（支持卫健委端实时启停与新增规则，即时联动智能体抽查）
+CREATE TABLE IF NOT EXISTS provincial_audit_rules (
+    id TEXT PRIMARY KEY,
+    rule_code TEXT NOT NULL UNIQUE,
+    rule_name TEXT NOT NULL,
+    category TEXT NOT NULL,             -- 重复用药 / 剂型禁忌 / 药物相互作用 / 超适应症 / 抗菌药监管 / 特殊人群与冷链
+    severity TEXT NOT NULL,             -- 禁用 / 重度 / 警示
+    rule_source TEXT NOT NULL DEFAULT '湖北省卫健委自定义规则库',
+    target_drug_keyword TEXT NOT NULL DEFAULT '',
+    target_diag_keyword TEXT NOT NULL DEFAULT '',
+    target_age_group TEXT NOT NULL DEFAULT '',
+    condition_desc TEXT NOT NULL,
+    action_advice TEXT NOT NULL,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    is_builtin INTEGER NOT NULL DEFAULT 1,
+    updated_at TEXT NOT NULL,
+    updated_by TEXT NOT NULL DEFAULT '省卫健委药政处'
+);
+
+-- 23. 卫健委公卫监测：五大症候群药品异动预警表（基于药品销量异动研判疾病趋势）
+CREATE TABLE IF NOT EXISTS syndrome_warning_snapshots (
+    id TEXT PRIMARY KEY,
+    stat_month TEXT NOT NULL,           -- 2026-09 / 2026-10 / 2026-11
+    std_org_id TEXT NOT NULL REFERENCES orgs(std_org_id),
+    syndrome_code TEXT NOT NULL,        -- respiratory_fever / diarrhea / fever_rash / fever_hemorrhage / encephalitis_meningitis
+    syndrome_name TEXT NOT NULL,
+    current_qty REAL NOT NULL,
+    prev_qty REAL NOT NULL,
+    yoy_qty REAL NOT NULL,
+    sentinel_drugs_json TEXT NOT NULL DEFAULT '[]',
+    clinical_signal TEXT NOT NULL DEFAULT ''
+);
+
 CREATE INDEX IF NOT EXISTS idx_inv_org_drug ON his_hos_drug_inventory(std_org_id, std_drug_id);
 CREATE INDEX IF NOT EXISTS idx_req_org_created ON patient_shortage_requests(std_org_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_pres_org_date ON outp_pres_detail_clean(std_org_id, pres_date);
@@ -437,6 +488,8 @@ CREATE INDEX IF NOT EXISTS idx_agent_att_scope ON agent_attachments(scope, creat
 CREATE INDEX IF NOT EXISTS idx_delivery_month_org ON drug_delivery_orders(order_month, std_org_id);
 CREATE INDEX IF NOT EXISTS idx_delivery_company ON drug_delivery_orders(order_month, company_name_ps);
 CREATE INDEX IF NOT EXISTS idx_yoy_month_org ON drug_usage_yoy_baseline(stat_month, std_org_id);
+CREATE INDEX IF NOT EXISTS idx_gov_org_issue ON catalog_governance_records(std_org_id, issue_type);
+CREATE INDEX IF NOT EXISTS idx_syn_month_org ON syndrome_warning_snapshots(stat_month, std_org_id);
 """
 
 
@@ -461,6 +514,10 @@ def init_schema() -> None:
         cols = {r[1] for r in conn.execute("PRAGMA table_info(drug_master)").fetchall()}
         if "image_url" not in cols:
             conn.execute("ALTER TABLE drug_master ADD COLUMN image_url TEXT DEFAULT ''")
+        if "is_essential_drug" not in cols:
+            conn.execute("ALTER TABLE drug_master ADD COLUMN is_essential_drug INTEGER NOT NULL DEFAULT 0")
+        if "essential_batch" not in cols:
+            conn.execute("ALTER TABLE drug_master ADD COLUMN essential_batch TEXT DEFAULT ''")
         conn.execute(
             """
             UPDATE reports

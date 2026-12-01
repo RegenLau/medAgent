@@ -9,13 +9,14 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import random
 from datetime import date, timedelta
 
 from .config import MONOGRAPH_FIELD_KEYS, SNAPSHOT_DATE
 from .db import get_conn, init_schema
 from .ops_service import seed_ops_data
-from .seed_monographs import DDI_RULES, DRUG_CATALOG, DRUG_IMAGE_URLS
+from .seed_monographs import DDI_RULES, DRUG_CATALOG, DRUG_IMAGE_URLS, ESSENTIAL_DRUG_MAP
 
 ORGS_SEED: list[dict[str, str]] = [
     {
@@ -370,14 +371,25 @@ def seed_all(*, force_reset: bool = False) -> dict[str, int]:
                         "UPDATE drug_master SET image_url = ? WHERE std_drug_id = ? AND COALESCE(image_url, '') = ''",
                         (img_url, drug_id),
                     )
+            for drug_id, (is_ess, batch_lbl) in ESSENTIAL_DRUG_MAP.items():
+                conn.execute(
+                    "UPDATE drug_master SET is_essential_drug = ?, essential_batch = ? WHERE std_drug_id = ? AND COALESCE(essential_batch, '') = ''",
+                    (is_ess, batch_lbl, drug_id),
+                )
             if not new_orgs:
                 _seed_delivery_orders(conn, force_reset=False)
                 _seed_usage_yoy_baseline(conn, force_reset=False)
+                _seed_catalog_governance(conn, force_reset=False)
+                _seed_provincial_audit_rules(conn, force_reset=False)
+                _seed_syndrome_warning(conn, force_reset=False)
                 seed_ops_data(conn, force_reset=False)
                 return _row_counts(conn)
 
         if force_reset:
             for tbl in (
+                "syndrome_warning_snapshots",
+                "provincial_audit_rules",
+                "catalog_governance_records",
                 "drug_usage_yoy_baseline",
                 "drug_delivery_orders",
                 "agent_attachments",
@@ -846,8 +858,16 @@ def seed_all(*, force_reset: bool = False) -> dict[str, int]:
             """,
             audit_rows,
         )
+        for drug_id, (is_ess, batch_lbl) in ESSENTIAL_DRUG_MAP.items():
+            conn.execute(
+                "UPDATE drug_master SET is_essential_drug = ?, essential_batch = ? WHERE std_drug_id = ?",
+                (is_ess, batch_lbl, drug_id),
+            )
         _seed_delivery_orders(conn, force_reset=True)
         _seed_usage_yoy_baseline(conn, force_reset=True)
+        _seed_catalog_governance(conn, force_reset=True)
+        _seed_provincial_audit_rules(conn, force_reset=True)
+        _seed_syndrome_warning(conn, force_reset=True)
         seed_ops_data(conn, force_reset=force_reset)
         return _row_counts(conn)
 
@@ -1086,6 +1106,333 @@ def _seed_usage_yoy_baseline(conn, *, force_reset: bool = False) -> None:
     )
 
 
+def _seed_catalog_governance(conn, *, force_reset: bool = False) -> None:
+    """生成数据治理 1.1：基于 AI 数字人知识库对医疗机构原始药品目录清洗去重与多维标签标注记录。"""
+    present_orgs = {r[0] for r in conn.execute("SELECT std_org_id FROM orgs").fetchall()}
+    if not force_reset:
+        seeded_orgs = {r[0] for r in conn.execute("SELECT DISTINCT std_org_id FROM catalog_governance_records").fetchall()}
+        if present_orgs and present_orgs.issubset(seeded_orgs):
+            return
+    conn.execute("DELETE FROM catalog_governance_records")
+
+    dir_rows = conn.execute(
+        """
+        SELECT d.std_org_id, d.std_drug_id, m.common_name, m.trade_name, m.spec, m.pkg_spec,
+               m.medicare_code, m.license_info, m.category_l1, m.storage_mode, m.pediatric_tag,
+               m.is_essential_drug, m.essential_batch, COALESCE(inv.his_code, '') AS his_code
+        FROM ygt_drug_directory d
+        JOIN drug_master m ON m.std_drug_id = d.std_drug_id
+        LEFT JOIN his_hos_drug_inventory inv ON inv.std_org_id = d.std_org_id AND inv.std_drug_id = d.std_drug_id
+        ORDER BY d.std_org_id, d.std_drug_id
+        """
+    ).fetchall()
+
+    # 针对不同机构和代表品规埋入典型目录脏数据（假医保码、规格缺单位、商品名混填、重复建档、缺警示标注）
+    dirty_cases: dict[tuple[str, str], tuple[str, str, str, str, str, str]] = {
+        ("hf_rm", "YP-1001"): ("美林(布洛芬混悬液)", "100ml*2g", "11111111111111111111111", "假医保码占位", "已清洗标注", "识别23位全1占位医保码，按数字人药典补齐国家标准医保码与儿童退热标注"),
+        ("hf_rm", "YP-1010"): ("诺和灵30R笔芯", "3ml 300u", "XH-4228-1010", "缺失警示标注", "已清洗标注", "原HIS目录未标2-8℃冷链与老年低血糖高危警示，已按数字人说明书自动补标"),
+        ("tc_js", "YP-1011"): ("格华止二甲双胍", "0.5/片", "11111111111111111111111", "假医保码占位", "已清洗标注", "检出全1假医保码及商品名混填，统一清洗为标准通用名并标注国基药(2018版)"),
+        ("tc_js", "YP-1012"): ("二甲双胍缓释(不可掰)", "500mg", "XN-4212-1012", "规格书写不规范", "已清洗标注", "原规格500mg与0.5g口径不一，已按国药准字归一并标注「缓控释禁止掰服」红线"),
+        ("hf_zm", "YP-1004"): ("希舒美干混悬剂", "100mg*6", "ES-4228-1004", "商品名混填", "已清洗标注", "原目录以商品名建档导致跨院目录难匹配，已清洗映射至标准通用名阿奇霉素干混悬剂"),
+        ("hf_zm", "YP-1009"): ("小儿氨酚黄那敏冲剂", "12袋", "ES-4228-1009", "规格书写不规范", "待人工复核", "缺少对乙酰氨基酚含量标注，数字人知识库已补全含对乙酰氨基酚125mg/袋，待确认院内货位"),
+        ("tc_ms", "YP-1014"): ("络活喜氨氯地平", "5mgx7", "XN-4212-1014", "商品名混填", "已清洗标注", "统一清洗商品名为苯磺酸氨氯地平片，补齐国家基药与老年起始剂量标注"),
+        ("tc_ms", "YP-1017"): ("华法林片(老批号)", "2.5mg", "11111111111111111111111", "假医保码占位", "待人工复核", "发现全1假医保码且含重复历史档，已关联出血DDI高危标注并待院方停用旧码"),
+        ("hf_lead", "YP-1013"): ("盐酸二甲双胍片(小规格)", "0.25g", "ES-4228-1013B", "重复建档", "已清洗标注", "识别同规格双院内码重复建档，已合并至标准主码并补齐规格换算提示"),
+        ("tc_lead", "YP-1003"): ("顺尔宁咀嚼片", "4mg/片", "XN-4212-1003", "缺失警示标注", "已清洗标注", "补充数字人说明书儿童2-5岁适用与神经精神警示标签，对齐医共体统一目录"),
+        ("tc_lead", "YP-1005"): ("世福素颗粒", "50mg", "XN-4212-1005", "重复建档", "待人工复核", "发现历史旧采购码与现用码并存，已完成标准药理分类与抗菌药分级标注，待核销旧码"),
+        ("hf_lead", "YP-1016"): ("立加利仙片", "50mg", "ES-4228-1016", "缺失警示标注", "已清洗标注", "补齐与华法林合用出血禁用DDI标签及肝功能监测警示"),
+    }
+
+    records: list[tuple] = []
+    for idx, r in enumerate(dir_rows, start=1):
+        key = (r["std_org_id"], r["std_drug_id"])
+        tags = [r["category_l1"]]
+        if r["is_essential_drug"]:
+            tags.append(r["essential_batch"] or "国家基药")
+        if r["storage_mode"] == "cold_chain":
+            tags.append("2-8℃冷链")
+        if r["pediatric_tag"] == "适用":
+            tags.append("儿童适用")
+        if key in dirty_cases:
+            raw_name, raw_spec, raw_code, issue, status, summary = dirty_cases[key]
+        else:
+            raw_name = r["common_name"]
+            raw_spec = r["spec"]
+            raw_code = r["medicare_code"]
+            issue = "正常映射"
+            status = "已清洗标注"
+            summary = f"已核验国药准字 {r['license_info']} 并自动补全说明书药理分类与人群标签"
+
+        records.append(
+            (
+                f"GOV-{r['std_org_id']}-{r['std_drug_id']}-{idx:03d}",
+                r["std_org_id"],
+                r["std_drug_id"],
+                r["his_code"] or f"HIS-{idx:04d}",
+                raw_name,
+                raw_spec,
+                raw_code,
+                issue,
+                status,
+                json.dumps(tags, ensure_ascii=False),
+                summary,
+                "2026-11-28 08:30",
+            )
+        )
+
+    conn.executemany(
+        """
+        INSERT INTO catalog_governance_records(
+            id, std_org_id, std_drug_id, raw_his_code, raw_drug_name, raw_spec,
+            raw_medicare_code, issue_type, governance_status, annotated_tags_json,
+            cleaned_summary, cleaned_at
+        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)
+        """,
+        records,
+    )
+
+
+def _seed_provincial_audit_rules(conn, *, force_reset: bool = False) -> None:
+    """初始化湖北省卫健委自定义处方审核规则库（6 条预置省级药政红线规则，支持实时启停与新增）。"""
+    if force_reset:
+        conn.execute("DELETE FROM provincial_audit_rules")
+    now = "2026-11-28 09:00"
+    rules = [
+        (
+            "RULE-HB-01",
+            "HB-R01",
+            "同成分解热镇痛药重复用药红线",
+            "重复用药",
+            "重度",
+            "湖北省卫健委自定义规则库",
+            "氨酚黄那敏",
+            "",
+            "儿童",
+            "含对乙酰氨基酚复方感冒药（如小儿氨酚黄那敏颗粒）不得与对乙酰氨基酚单方退热剂联用，防肝损伤超量。",
+            "基层审方中心须由「软提示」升级为「重度拦截」，并强制弹窗提示核对复方成分。",
+        ),
+        (
+            "RULE-HB-02",
+            "HB-R02",
+            "华法林合用高危出血药物禁用规则",
+            "药物相互作用",
+            "禁用",
+            "湖北省卫健委自定义规则库",
+            "苯溴马隆",
+            "",
+            "",
+            "苯溴马隆与华法林合用显著增强抗凝作用与出血风险，须列为绝对拦截红线。",
+            "审方系统须同步触发禁用级拦截，要求医师改选替代降尿酸方案或加密 INR 监测。",
+        ),
+        (
+            "RULE-HB-03",
+            "HB-R03",
+            "缓控释制剂禁止掰开/嚼碎处方红线",
+            "剂型禁忌",
+            "重度",
+            "湖北省卫健委自定义规则库",
+            "缓释片",
+            "",
+            "",
+            "二甲双胍缓释片、硝苯地平控释片等缓控释剂型严禁开具「半片/掰开/研碎」用法，防血药浓度骤升。",
+            "基层审方中心须增补用法字段正则校验，避免半片用法漏拦；老年滴定改用 0.25g 普通片。",
+        ),
+        (
+            "RULE-HB-04",
+            "HB-R04",
+            "支原体肺炎单用头孢菌素超适应症限制",
+            "超适应症",
+            "警示",
+            "湖北省卫健委自定义规则库",
+            "头孢克肟",
+            "支原体",
+            "",
+            "肺炎支原体无细胞壁，单用 β-内酰胺类（如头孢克肟）无效，须结合说明书校验病原适应症。",
+            "联动门诊诊断与抗菌药规则库，提示评估大环内酯类（如阿奇霉素）并防止无效抗菌暴露。",
+        ),
+        (
+            "RULE-HB-05",
+            "HB-R05",
+            "基层儿童大环内酯类超疗程/高频用药监测",
+            "抗菌药监管",
+            "警示",
+            "湖北省卫健委自定义规则库",
+            "阿奇霉素",
+            "",
+            "儿童",
+            "秋冬季儿科支原体高发期重点抽查乡镇卫生院阿奇霉素处方单次发药量（>2盒）及联用规范性。",
+            "建议县域中心药房定期抽评乡镇儿科抗菌药处方，防范不规范超量备药与耐药风险。",
+        ),
+        (
+            "RULE-HB-06",
+            "HB-R06",
+            "老年预混胰岛素冷链储运与低血糖宣教核查",
+            "特殊人群与冷链",
+            "警示",
+            "湖北省卫健委自定义规则库",
+            "胰岛素",
+            "",
+            "老年",
+            "老年患者开具 2-8℃ 冷链预混胰岛素须校验单次发药量与冷链取药、低血糖防范宣教留痕。",
+            "药师发药时须向老年患者及家属核对冰袋储运条件与指尖血糖监测要求。",
+        ),
+    ]
+    for item in rules:
+        conn.execute(
+            """
+            INSERT INTO provincial_audit_rules(
+                id, rule_code, rule_name, category, severity, rule_source,
+                target_drug_keyword, target_diag_keyword, target_age_group,
+                condition_desc, action_advice, enabled, is_builtin, updated_at, updated_by
+            ) VALUES (?,?,?,?,?,?,?,?,?,?,?,1,1,?,'省卫健委药政处')
+            ON CONFLICT(id) DO NOTHING
+            """,
+            (*item, now),
+        )
+
+
+def _seed_syndrome_warning(conn, *, force_reset: bool = False) -> None:
+    """生成公卫「五大症候群」预警数据（发热呼吸道直连真实处方异动，其余四大症候群配哨点监测药基线）。"""
+    present_orgs = {r[0] for r in conn.execute("SELECT std_org_id FROM orgs").fetchall()}
+    if not force_reset:
+        seeded_orgs = {r[0] for r in conn.execute("SELECT DISTINCT std_org_id FROM syndrome_warning_snapshots").fetchall()}
+        if present_orgs and present_orgs.issubset(seeded_orgs):
+            return
+    conn.execute("DELETE FROM syndrome_warning_snapshots")
+
+    rng = random.Random(20261205)
+    # 1. 发热呼吸道症候群直接聚合真实处方明细（YP-1001..YP-1009, YP-1018）
+    resp_drugs = ("YP-1001", "YP-1002", "YP-1003", "YP-1004", "YP-1005", "YP-1006", "YP-1007", "YP-1008", "YP-1009", "YP-1018")
+    ph_d = ",".join("?" for _ in resp_drugs)
+    resp_cur: dict[tuple[str, str], float] = {}
+    for r in conn.execute(
+        f"""
+        SELECT substr(pres_date, 1, 7) AS ym, std_org_id, SUM(disp_qty) AS qty
+        FROM outp_pres_detail_clean
+        WHERE std_drug_id IN ({ph_d})
+        GROUP BY ym, std_org_id
+        """,
+        resp_drugs,
+    ).fetchall():
+        resp_cur[(r["ym"], r["std_org_id"])] = float(r["qty"])
+
+    resp_yoy: dict[tuple[str, str], float] = {}
+    for r in conn.execute(
+        f"""
+        SELECT stat_month, std_org_id, SUM(yoy_disp_qty) AS qty
+        FROM drug_usage_yoy_baseline
+        WHERE std_drug_id IN ({ph_d})
+        GROUP BY stat_month, std_org_id
+        """,
+        resp_drugs,
+    ).fetchall():
+        resp_yoy[(r["stat_month"], r["std_org_id"])] = float(r["qty"])
+
+    org_scale = {
+        "tc_lead": 1.35,
+        "hf_lead": 1.25,
+        "tc_js": 0.65,
+        "hf_rm": 0.60,
+        "tc_ms": 0.42,
+        "hf_zm": 0.45,
+    }
+    months_seq = ("2026-09", "2026-10", "2026-11")
+    prev_map = {"2026-09": "", "2026-10": "2026-09", "2026-11": "2026-10"}
+
+    # 其余 4 大症候群哨点监测配置：(code, name, base_qty, (m9,m10,m11)系数, (yoy9,yoy10,yoy11)增幅, 哨点药, 研判信号)
+    other_syndromes = [
+        (
+            "diarrhea",
+            "腹泻症候群",
+            92.0,
+            (1.00, 1.08, 1.29),
+            (1.04, 1.12, 1.25),
+            ["蒙脱石散", "口服补液盐Ⅲ", "盐酸小檗碱片"],
+            "秋冬季病毒性腹泻（轮状/诺如）哨点止泻及补液药环比抬头，基层儿科与社区门诊需加强监测",
+        ),
+        (
+            "fever_rash",
+            "发热伴出疹症候群",
+            44.0,
+            (1.00, 1.03, 1.06),
+            (1.02, 1.04, 1.07),
+            ["氯雷他定糖浆", "炉甘石洗剂", "阿昔洛韦片"],
+            "抗组胺与外用止痒、抗病毒哨点用药波动平稳，未见聚集性出疹传播信号",
+        ),
+        (
+            "fever_hemorrhage",
+            "发热伴出血症候群",
+            18.0,
+            (1.00, 0.99, 1.01),
+            (1.00, 1.01, 1.02),
+            ["氨甲环酸注射液", "酚磺乙胺注射液", "升血小板监测品规"],
+            "止血及出血支持哨点用药处于常态低位，无异常聚集风险",
+        ),
+        (
+            "encephalitis_meningitis",
+            "脑炎脑膜炎症候群",
+            15.0,
+            (1.00, 0.98, 0.99),
+            (1.01, 1.00, 1.01),
+            ["20%甘露醇注射液", "注射用头孢曲松钠"],
+            "脱水降颅压及中枢抗感染哨点用药量平稳，未触发异常预警",
+        ),
+    ]
+
+    rows: list[tuple] = []
+    for org_id in sorted(present_orgs):
+        scale = org_scale.get(org_id, 0.6)
+        for m_idx, ym in enumerate(months_seq):
+            prev_m = prev_map[ym]
+            # 1. 发热呼吸道症候群
+            r_cur = round(resp_cur.get((ym, org_id), 0.0), 1)
+            r_prev = round(resp_cur.get((prev_m, org_id), 0.0), 1) if prev_m else round(r_cur * 0.92, 1)
+            r_yoy = round(resp_yoy.get((ym, org_id), max(1.0, r_cur / 1.45)), 1)
+            rows.append(
+                (
+                    f"SYN-{ym}-{org_id}-respiratory_fever",
+                    ym,
+                    org_id,
+                    "respiratory_fever",
+                    "发热呼吸道症候群",
+                    r_cur,
+                    r_prev,
+                    r_yoy,
+                    json.dumps(["布洛芬混悬液", "阿奇霉素干混悬剂", "孟鲁司特钠咀嚼片", "小儿豉翘清热颗粒"], ensure_ascii=False),
+                    "儿科退热、大环内酯类抗感染与平喘止咳药同比环比同步飙升，提示秋冬季流感及支原体呼吸道感染进入高发期",
+                )
+            )
+            # 2-5. 其余 4 大症候群
+            for s_code, s_name, base_q, m_mults, yoy_mults, drugs_lst, signal in other_syndromes:
+                cur_q = round(base_q * scale * m_mults[m_idx] * rng.uniform(0.94, 1.06), 1)
+                prev_q = round(base_q * scale * (m_mults[m_idx - 1] if m_idx > 0 else 0.98) * rng.uniform(0.95, 1.05), 1)
+                yoy_q = round(cur_q / (yoy_mults[m_idx] * rng.uniform(0.97, 1.03)), 1)
+                rows.append(
+                    (
+                        f"SYN-{ym}-{org_id}-{s_code}",
+                        ym,
+                        org_id,
+                        s_code,
+                        s_name,
+                        cur_q,
+                        prev_q,
+                        yoy_q,
+                        json.dumps(drugs_lst, ensure_ascii=False),
+                        signal,
+                    )
+                )
+
+    conn.executemany(
+        """
+        INSERT INTO syndrome_warning_snapshots(
+            id, stat_month, std_org_id, syndrome_code, syndrome_name,
+            current_qty, prev_qty, yoy_qty, sentinel_drugs_json, clinical_signal
+        ) VALUES (?,?,?,?,?,?,?,?,?,?)
+        """,
+        rows,
+    )
+
+
 def _row_counts(conn) -> dict[str, int]:
     tables = [
         "orgs",
@@ -1100,5 +1447,8 @@ def _row_counts(conn) -> dict[str, int]:
         "audit_intervention_summary",
         "drug_delivery_orders",
         "drug_usage_yoy_baseline",
+        "catalog_governance_records",
+        "provincial_audit_rules",
+        "syndrome_warning_snapshots",
     ]
     return {t: conn.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in tables}

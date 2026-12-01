@@ -196,6 +196,21 @@ def delivery_performance(
     return analytics.get_delivery_performance(target_scope, month=month, company=company)
 
 
+class ProvincialRuleCreate(BaseModel):
+    rule_name: str = Field(min_length=2, max_length=60)
+    category: str = Field(default="自定义监管", max_length=30)
+    severity: Literal["禁用", "重度", "警示"] = "警示"
+    target_drug_keyword: str = Field(default="", max_length=40)
+    target_diag_keyword: str = Field(default="", max_length=40)
+    target_age_group: str = Field(default="", max_length=10)
+    condition_desc: str = Field(min_length=4, max_length=300)
+    action_advice: str = Field(default="", max_length=240)
+
+
+class ProvincialRuleUpdate(BaseModel):
+    enabled: bool
+
+
 @agent_router.get("/api/usage-anomaly")
 def usage_anomaly(
     scope: str | None = None,
@@ -208,6 +223,118 @@ def usage_anomaly(
     if month not in MONTHS:
         raise HTTPException(422, f"不支持的月份：{month}")
     return analytics.get_usage_anomaly_analysis(target_scope, month=month, category=category)
+
+
+@agent_router.get("/api/catalog-governance")
+def catalog_governance(
+    scope: str | None = None,
+    issue_filter: str = "",
+    actor: str = Depends(overview_actor),
+):
+    """数据治理 1.1：查询医疗机构原始药品目录经 AI 数字人知识库清洗与标注进展。"""
+    target_scope = staff_scope(actor, scope)
+    return analytics.get_catalog_governance(target_scope, issue_filter=issue_filter)
+
+
+@agent_router.get("/api/prescription-audit")
+def prescription_audit_sample(
+    scope: str | None = None,
+    month: str = DEFAULT_MONTH,
+    rule_id: str = "",
+    actor: str = Depends(overview_actor),
+):
+    """智能体 2.1 + 2.2：按药品说明书与省级自定义规则库双轨抽查处方并探查基层审方规则问题。"""
+    target_scope = staff_scope(actor, scope)
+    if month not in MONTHS:
+        raise HTTPException(422, f"不支持的月份：{month}")
+    return analytics.get_prescription_audit_sample(target_scope, month=month, rule_id=rule_id)
+
+
+@agent_router.get("/api/audit-rules")
+def list_audit_rules(actor: str = Depends(overview_actor)):
+    """读取湖北省卫健委自定义处方审核规则库。"""
+    return {"items": analytics.list_provincial_audit_rules(only_enabled=False)}
+
+
+@agent_router.post("/api/audit-rules", status_code=201)
+def create_audit_rule(
+    body: ProvincialRuleCreate,
+    actor_ctx: dict[str, Any] = Depends(current_actor_ctx),
+):
+    """现场新增一条省级自定义处方审核规则并立即生效（仅省级卫健委视角可维护）。"""
+    require_permission(
+        actor_ctx,
+        "use_agent",
+        category="rule",
+        action="新增省级自定义审核规则",
+        target=body.rule_name,
+    )
+    if actor_ctx.get("scope") != PROVINCE_SCOPE and actor_ctx.get("portal_type") != "admin":
+        raise HTTPException(403, "仅省级卫健委药政处视角可新增省级自定义审核规则。")
+    try:
+        item = analytics.create_provincial_audit_rule(
+            rule_name=body.rule_name,
+            category=body.category,
+            severity=body.severity,
+            target_drug_keyword=body.target_drug_keyword,
+            target_diag_keyword=body.target_diag_keyword,
+            target_age_group=body.target_age_group,
+            condition_desc=body.condition_desc,
+            action_advice=body.action_advice,
+            actor_ctx=actor_ctx,
+        )
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
+    return {"item": item}
+
+
+@agent_router.patch("/api/audit-rules/{rule_id}")
+def toggle_audit_rule(
+    rule_id: str,
+    body: ProvincialRuleUpdate,
+    actor_ctx: dict[str, Any] = Depends(current_actor_ctx),
+):
+    """实时启用或停用省级自定义处方审核规则（仅省级卫健委视角可维护）。"""
+    require_permission(
+        actor_ctx,
+        "use_agent",
+        category="rule",
+        action="更新省级自定义审核规则状态",
+        target=rule_id,
+    )
+    if actor_ctx.get("scope") != PROVINCE_SCOPE and actor_ctx.get("portal_type") != "admin":
+        raise HTTPException(403, "仅省级卫健委药政处视角可启停省级自定义审核规则。")
+    try:
+        item = analytics.update_provincial_audit_rule(rule_id, enabled=body.enabled, actor_ctx=actor_ctx)
+    except LookupError as exc:
+        raise HTTPException(404, str(exc)) from None
+    return {"item": item}
+
+
+@agent_router.get("/api/syndrome-warning")
+def syndrome_warning(
+    scope: str | None = None,
+    month: str = DEFAULT_MONTH,
+    actor: str = Depends(overview_actor),
+):
+    """药政管理 2.3.1：公卫五大症候群药品异动预警与疾病趋势研判。"""
+    target_scope = staff_scope(actor, scope)
+    if month not in MONTHS:
+        raise HTTPException(422, f"不支持的月份：{month}")
+    return analytics.get_syndrome_warning(target_scope, month=month)
+
+
+@agent_router.get("/api/essential-drugs")
+def essential_drugs(
+    scope: str | None = None,
+    month: str = DEFAULT_MONTH,
+    actor: str = Depends(overview_actor),
+):
+    """药政管理 2.3.3：基本药物配备使用情况分析（配备率、处方与金额占比及达标考核）。"""
+    target_scope = staff_scope(actor, scope)
+    if month not in MONTHS:
+        raise HTTPException(422, f"不支持的月份：{month}")
+    return analytics.get_essential_drug_analysis(target_scope, month=month)
 
 
 # ---------------- 药事智能体 DSH SSE Streaming Chat, Attachments, Threads & Office Reports ----------------

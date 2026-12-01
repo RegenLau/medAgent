@@ -88,10 +88,34 @@ VALID_PERMISSION_KEYS: frozenset[str] = frozenset(p["key"] for p in ALL_PERMISSI
 
 MCP_TOOL_CATALOG: tuple[dict[str, str], ...] = (
     {
+        "id": "query_catalog_governance",
+        "label": "核查目录清洗与数字人标注",
+        "access": "只读 · 数据治理底座",
+        "description": "检索医疗机构原始药品目录经 AI 数字人知识库清洗、异常纠偏与标签标注进展。",
+    },
+    {
+        "id": "query_prescription_audit_sample",
+        "label": "双轨处方抽查与审方探查",
+        "access": "只读 · 说明书 + 省规则库",
+        "description": "按药品说明书和湖北省自定义规则库双轨抽查医共体处方，定位基层审方中心规则缺陷。",
+    },
+    {
+        "id": "query_syndrome_warning",
+        "label": "监测五大症候群药品预警",
+        "access": "只读 · 按省市县权限隔离",
+        "description": "基于哨点药品销量同环比异动，研判五大症候群预警等级与疾病趋势。",
+    },
+    {
         "id": "query_delivery_performance",
-        "label": "核查企业配送履约与时效",
+        "label": "核查供应商配送履约与时效",
         "access": "只读 · 按省市县权限隔离",
         "description": "统计医疗机构采购计划与配送企业完成率、配送时效、市州横向对比及近三月纵向走势。",
+    },
+    {
+        "id": "query_essential_drug_analysis",
+        "label": "分析国家基本药物配备使用",
+        "access": "只读 · 按医院级别对标考核",
+        "description": "统计基本药物目录配备率、处方量占比、使用金额占比及各级医院达标情况。",
     },
     {
         "id": "query_usage_anomaly",
@@ -365,43 +389,90 @@ BUILTIN_ACCOUNTS: tuple[dict[str, str], ...] = (
 
 BUILTIN_SKILLS_META: tuple[dict[str, Any], ...] = (
     {
-        "skill_id": "delivery-performance-report",
-        "name": "企业配送履约考核报告",
+        "skill_id": "catalog-governance-check",
+        "name": "数据治理 · 目录清洗标注",
         "category": "report",
-        "description": "固定 5 节卫健委通报模板：分析企业配送完成率、配送时效、市州横向对比、近三月纵向变化及超期督办清单。",
-        "prompt_template": "按固定报告模板编制本期药品企业配送履约考核分析报告，列出配送企业横向排名、区域对比、近三月走势及重点超期督办单据。",
+        "description": "依据数字人药师权威知识库，核查医疗机构药品目录清洗率、异常项对照及自动标注覆盖情况。",
+        "prompt_template": "核查本期医共体医疗机构药品目录数据治理情况，列出各院清洗率、典型脏数据对照与待复核项。",
+        "allowed_portals": ["commission"],
+        "allowed_tools": [
+            "query_catalog_governance",
+        ],
+        "required_tool": "query_catalog_governance",
+        "sort_order": 2,
+        "version": "v1.0",
+    },
+    {
+        "skill_id": "prescription-audit-check",
+        "name": "处方双轨抽查与审方探查",
+        "category": "report",
+        "description": "结合药品说明书与湖北省自定义审核规则库，开展医共体处方双轨抽查并定位基层审方中心规则缺陷。",
+        "prompt_template": "结合药品说明书与湖北省自定义审核规则库，抽查本期医共体处方问题并探查基层审方中心规则缺陷。",
+        "allowed_portals": ["commission"],
+        "allowed_tools": [
+            "query_prescription_audit_sample",
+            "lookup_drug_monograph",
+        ],
+        "required_tool": "query_prescription_audit_sample",
+        "sort_order": 4,
+        "version": "v1.0",
+    },
+    {
+        "skill_id": "syndrome-warning-report",
+        "name": "五大症候群预警报告",
+        "category": "report",
+        "description": "根据药品消耗异动监测五大法定症候群（发热呼吸道、腹泻、发热伴出疹/出血、脑炎脑膜炎）走势并预测下月风险。",
+        "prompt_template": "根据本期药品异动编制五大症候群预警报告，列出各症候群预警等级、核心驱动药品、区域分化与下月预测。",
+        "allowed_portals": ["commission"],
+        "allowed_tools": [
+            "query_syndrome_warning",
+            "lookup_drug_monograph",
+        ],
+        "required_tool": "query_syndrome_warning",
+        "sort_order": 6,
+        "version": "v1.0",
+    },
+    {
+        "skill_id": "delivery-performance-report",
+        "name": "供应商监测分析报告",
+        "category": "report",
+        "description": "固定 5 节卫健委通报模板：分析供应商配送完成率、配送时效、市州横向对比、近三月纵向变化及超期督办清单。",
+        "prompt_template": "按固定报告模板编制本期供应商监测分析报告，列出配送企业横向排名、区域对比、近三月走势及重点超期督办单据。",
         "allowed_portals": ["commission"],
         "allowed_tools": [
             "query_delivery_performance",
         ],
         "required_tool": "query_delivery_performance",
-        "sort_order": 5,
-        "version": "v1.0",
+        "sort_order": 7,
+        "version": "v1.1",
     },
     {
-        "skill_id": "usage-anomaly-report",
-        "name": "药品用量异动监测报告",
+        "skill_id": "essential-drug-report",
+        "name": "基本药物配备使用分析报告",
         "category": "report",
-        "description": "固定 5 节卫健委监测模板：按说明书药理分类统计当月用量同比/环比异动、飙升单品临床解读及下月用量预测。",
-        "prompt_template": "按固定报告模板编制本期药品用量同环比异动监测报告，结合药品说明书药理分类列出红橙牌飙升大类、单品异动与下月预测。",
+        "description": "固定 4 节考核模板：统计国家基本药物目录配备率、处方量/数量/金额占比与各级别医疗机构达标排查。",
+        "prompt_template": "按固定模板编制本期基本药物配备使用情况分析报告，核查各级别医疗机构配备率、处方量与金额占比达标情况。",
         "allowed_portals": ["commission"],
         "allowed_tools": [
-            "query_usage_anomaly",
-            "lookup_drug_monograph",
+            "query_essential_drug_analysis",
         ],
-        "required_tool": "query_usage_anomaly",
-        "sort_order": 8,
+        "required_tool": "query_essential_drug_analysis",
+        "sort_order": 9,
         "version": "v1.0",
     },
     {
         "skill_id": "adhoc-topic-report",
-        "name": "领导专题问数",
+        "name": "自定主题报告",
         "category": "chat",
-        "description": "自主组合调用配送履约、用量异动、缺药台账与药品说明书等只读工具，输出带出处的研判结论。",
-        "prompt_template": "结合 11 月企业配送履约、按说明书分类的用量同环比异动及患者缺药情况，梳理当前全省重点风险与保供建议。",
+        "description": "按自然语言描述的需求，自主组合目录治理、双轨审方、五大症候群、供应商监测、基本药物与库存预警等只读工具，输出专题报告。",
+        "prompt_template": "结合本期五大症候群预警、供应商配送履约、基本药物配备使用及重点药品库存风险，按自然语言需求编制综合药政专题报告。",
         "allowed_portals": ["commission", "hospital"],
         "allowed_tools": [
+            "query_catalog_governance",
+            "query_prescription_audit_sample",
+            "query_syndrome_warning",
             "query_delivery_performance",
+            "query_essential_drug_analysis",
             "query_usage_anomaly",
             "query_supply_shortage",
             "query_inventory_forecast",
@@ -410,7 +481,23 @@ BUILTIN_SKILLS_META: tuple[dict[str, Any], ...] = (
         ],
         "required_tool": "",
         "sort_order": 10,
-        "version": "v1.3",
+        "version": "v1.4",
+    },
+    {
+        "skill_id": "restock-dispatch",
+        "name": "重点药品库存预警",
+        "category": "chat",
+        "description": "输出 14 天断货高危清单、备药测算依据、跨院余缺调剂及冷链临期核查预警单。",
+        "prompt_template": "生成本期重点药品库存预警与跨院余缺调剂建议单，重点标注 14 天断货高危品规、冷链核查与临期批次优先消化。",
+        "allowed_portals": ["commission", "hospital"],
+        "allowed_tools": [
+            "query_inventory_forecast",
+            "query_supply_shortage",
+            "lookup_drug_monograph",
+        ],
+        "required_tool": "query_inventory_forecast",
+        "sort_order": 12,
+        "version": "v1.2",
     },
     {
         "skill_id": "shortage-substitution",
@@ -429,20 +516,19 @@ BUILTIN_SKILLS_META: tuple[dict[str, Any], ...] = (
         "version": "v1.1",
     },
     {
-        "skill_id": "restock-dispatch",
-        "name": "备药与余缺调剂方案",
-        "category": "chat",
-        "description": "输出 14 天断货高危清单、备药测算依据、余缺撮合及冷链效期核查建议单。",
-        "prompt_template": "起草一份未来14天高危品规备药与跨院余缺调剂建议单，重点标注预混胰岛素冷链核查与临期批次优先消化。",
-        "allowed_portals": ["commission", "hospital"],
+        "skill_id": "usage-anomaly-report",
+        "name": "药品用量异动监测报告",
+        "category": "report",
+        "description": "固定 5 节卫健委监测模板：按说明书药理分类统计当月用量同比/环比异动、飙升单品临床解读及下月用量预测。",
+        "prompt_template": "按固定报告模板编制本期药品用量同环比异动监测报告，结合药品说明书药理分类列出红橙牌飙升大类、单品异动与下月预测。",
+        "allowed_portals": ["commission"],
         "allowed_tools": [
-            "query_inventory_forecast",
-            "query_supply_shortage",
+            "query_usage_anomaly",
             "lookup_drug_monograph",
         ],
-        "required_tool": "query_inventory_forecast",
-        "sort_order": 30,
-        "version": "v1.1",
+        "required_tool": "query_usage_anomaly",
+        "sort_order": 25,
+        "version": "v1.0",
     },
     {
         "skill_id": "monthly-redhead-report",
@@ -658,17 +744,18 @@ def seed_ops_data(conn, *, force_reset: bool = False) -> None:
                 ),
             )
         else:
-            # 仅对未被管理员手工修改过的预置技能同步最新工具授权与口径
+            # 仅对未被管理员手工修改过的预置技能同步最新名称、工具授权与口径
             conn.execute(
                 """
                 UPDATE ops_skills
-                SET description = ?, prompt_template = ?, instruction_md = ?,
+                SET name = ?, description = ?, prompt_template = ?, instruction_md = ?,
                     allowed_tools_json = ?, sort_order = ?
                 WHERE skill_id = ?
                   AND is_builtin = 1
                   AND updated_by = '系统预置'
                 """,
                 (
+                    sk["name"],
                     sk["description"],
                     sk["prompt_template"],
                     md_body,

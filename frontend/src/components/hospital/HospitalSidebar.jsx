@@ -202,7 +202,7 @@ export default function HospitalSidebar({
     }));
     if (serviceMode !== "shortage") {
       items.push({ type: "divider" });
-      items.push({ key: "portal:commission", label: "卫健委数字药政智能体" });
+      items.push({ key: "portal:commission", label: "卫健委数智药政智能体" });
       items.push({ key: "portal:admin", label: "平台运营后台" });
       if (onResetDemo) {
         items.push({ type: "divider" });
