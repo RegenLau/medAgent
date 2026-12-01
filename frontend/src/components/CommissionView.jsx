@@ -69,10 +69,11 @@ const GOV_AUDIT_SUBTABS = [
 ];
 
 const MODULE_TITLES = {
+  "gov-audit": "目录与处方抽查",
   syndrome: "五大症候群预警",
-  delivery: "供应商监测分析",
-  essential: "基本药物配备使用分析",
-  inventory: "重点药品库存预警",
+  essential: "基本药物分析",
+  delivery: "供应商监测",
+  inventory: "库存预警",
 };
 
 /**
@@ -322,14 +323,14 @@ export default function CommissionView({
       icon: <RadarChartOutlined />,
     },
     {
-      key: "delivery",
-      label: "供应商监测",
-      icon: <TruckOutlined />,
-    },
-    {
       key: "essential",
       label: "基本药物分析",
       icon: <SafetyCertificateOutlined />,
+    },
+    {
+      key: "delivery",
+      label: "供应商监测",
+      icon: <TruckOutlined />,
     },
     {
       key: "inventory",
@@ -635,16 +636,14 @@ export default function CommissionView({
 
   const resolvedPageTitle = isChatView
     ? (canView && activeThread?.title) || "数智药政智能体"
-    : activeNav === "gov-audit"
-      ? govSubTabBar
-      : MODULE_TITLES[activeNav] || "数智药政智能体";
+    : MODULE_TITLES[activeNav] || "数智药政智能体";
 
   return (
     <AdminLayout
       portal="commission"
       serviceMode={serviceMode}
       peerUrls={peerUrls}
-      brandTitle="湖北省数智药政智能体"
+      brandTitle="数智药政智能体"
       actorLabel={currentScopeLabel}
       orgs={orgs}
       activeScopeKey={scope}
@@ -680,10 +679,9 @@ export default function CommissionView({
       pageTitle={resolvedPageTitle}
       headerExtra={
         <Space size={8}>
+          {activeNav === "gov-audit" && govSubTabBar}
           {!isChatView && (
-            <Tag variant="filled" style={{ margin: 0 }}>
-              {currentScopeShort}
-            </Tag>
+            <span className="wb-scope-pill">{currentScopeShort}</span>
           )}
           {boot?.actor?.is_simulated_account && (
             <>

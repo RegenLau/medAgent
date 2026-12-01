@@ -625,7 +625,14 @@ export default function AdminOpsView({
     [canManageAccounts, canManageSkills, canViewAudit, overview]
   );
 
-  const pageTitleNode = useMemo(() => {
+  const pageTitleText = useMemo(() => {
+    if (activeNav === "access") return "账号与权限";
+    if (activeNav === "skills") return "技能与模型";
+    if (activeNav === "audit") return "安全审计与操作留痕";
+    return "平台运营概览";
+  }, [activeNav]);
+
+  const subTabsNode = useMemo(() => {
     if (activeNav === "access") {
       return (
         <div className="wb-header-tabs" role="tablist" aria-label="账号与权限页签">
@@ -669,8 +676,7 @@ export default function AdminOpsView({
         </div>
       );
     }
-    if (activeNav === "audit") return "安全审计与操作留痕";
-    return "平台运营概览";
+    return null;
   }, [activeNav, accessTab, skillsTab]);
 
   const kpi = overview?.kpi;
@@ -681,7 +687,7 @@ export default function AdminOpsView({
       portal="admin"
       serviceMode={serviceMode}
       peerUrls={peerUrls}
-      brandTitle={serviceMode === "agent" ? "湖北省数智药政智能体" : "湖北省药事工作台"}
+      brandTitle={serviceMode === "agent" ? "数智药政智能体" : "湖北省药事工作台"}
       actorLabel="平台运营后台"
       orgs={orgs}
       activeScopeKey="hubei"
@@ -695,16 +701,19 @@ export default function AdminOpsView({
       onResetDemo={onResetDemo}
       resetting={resetting}
       boot={boot}
-      pageTitle={pageTitleNode}
+      pageTitle={pageTitleText}
       scrollResetKey={`${activeNav}:${accessTab}:${skillsTab}`}
       headerExtra={
         <Space size={8}>
-          <Button size="small" onClick={() => onSwitchOrganization?.("commission", "hubei")}>
+          {subTabsNode}
+          <Button className="wb-topbar-pill-btn" onClick={() => onSwitchOrganization?.("commission", "hubei")}>
             前往省级工作台
           </Button>
-          <Button size="small" onClick={() => onSwitchOrganization?.("hospital", "hf_lead")}>
-            前往医院药师端
-          </Button>
+          {serviceMode !== "agent" && (
+            <Button className="wb-topbar-pill-btn" onClick={() => onSwitchOrganization?.("hospital", "hf_lead")}>
+              前往医院药师端
+            </Button>
+          )}
         </Space>
       }
       isDark={isDark}

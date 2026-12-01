@@ -423,8 +423,8 @@ function StreamingMarkdown({ content = "", running = false, revealDone = false, 
 const COMMISSION_WORK_SCENES = [
   { id: "gov-audit", label: "目录与处方抽查" },
   { id: "syndrome", label: "五大症候群预警" },
-  { id: "delivery-audit", label: "供应商监测" },
   { id: "essential", label: "基本药物分析" },
+  { id: "delivery-audit", label: "供应商监测" },
   { id: "stock-warn", label: "库存预警" },
 ];
 
