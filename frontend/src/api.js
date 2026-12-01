@@ -210,16 +210,49 @@ export const api = {
     request(
       `/api/prescription-audit?scope=${encodeURIComponent(scope)}&month=${encodeURIComponent(month)}&rule_id=${encodeURIComponent(ruleId)}`
     ),
+  prescriptionAuditList: (
+    scope,
+    month,
+    { hospital = "", track = "all", query = "", page = 1, pageSize = 20 } = {}
+  ) => {
+    const params = new URLSearchParams({
+      scope: scope || "",
+      month: month || "",
+      hospital,
+      track,
+      query,
+      page: String(page),
+      page_size: String(pageSize),
+    });
+    return request(`/api/prescription-audit/prescriptions?${params.toString()}`);
+  },
   auditRules: () => request("/api/audit-rules"),
   createAuditRule: (payload) =>
     request("/api/audit-rules", { method: "POST", body: JSON.stringify(payload) }),
+  updateAuditRule: (ruleId, payload) =>
+    request(`/api/audit-rules/${encodeURIComponent(ruleId)}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }),
   toggleAuditRule: (ruleId, enabled) =>
     request(`/api/audit-rules/${encodeURIComponent(ruleId)}`, {
       method: "PATCH",
       body: JSON.stringify({ enabled: Boolean(enabled) }),
     }),
+  deleteAuditRule: (ruleId) =>
+    request(`/api/audit-rules/${encodeURIComponent(ruleId)}`, {
+      method: "DELETE",
+    }),
   syndromeWarning: (scope, month) =>
     request(`/api/syndrome-warning?scope=${encodeURIComponent(scope)}&month=${encodeURIComponent(month)}`),
+  syndromeRules: () => request("/api/syndrome-rules"),
+  updateSyndromeRule: (syndromeCode, payload) =>
+    request(`/api/syndrome-rules/${encodeURIComponent(syndromeCode)}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }),
+  resetSyndromeRules: () =>
+    request("/api/syndrome-rules/reset", { method: "POST" }),
   essentialDrugs: (scope, month) =>
     request(`/api/essential-drugs?scope=${encodeURIComponent(scope)}&month=${encodeURIComponent(month)}`),
   inventory: (scope, queryOrOpts = "", riskFilter = "", category = "") => {

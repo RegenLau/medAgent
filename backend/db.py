@@ -488,6 +488,23 @@ CREATE TABLE IF NOT EXISTS syndrome_warning_snapshots (
     clinical_signal TEXT NOT NULL DEFAULT ''
 );
 
+-- 24. 卫健委公卫监测：五大症候群预警阈值与哨点监测规则配置表（支持现场调参、启停与即时重算）
+CREATE TABLE IF NOT EXISTS syndrome_monitoring_rules (
+    syndrome_code TEXT PRIMARY KEY,
+    syndrome_name TEXT NOT NULL,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    red_yoy_pct REAL NOT NULL DEFAULT 35.0,
+    red_mom_pct REAL NOT NULL DEFAULT 30.0,
+    amber_yoy_pct REAL NOT NULL DEFAULT 18.0,
+    amber_mom_pct REAL NOT NULL DEFAULT 15.0,
+    sentinel_drugs_json TEXT NOT NULL DEFAULT '[]',
+    clinical_signal_note TEXT NOT NULL DEFAULT '',
+    response_advice TEXT NOT NULL DEFAULT '',
+    sort_order INTEGER NOT NULL DEFAULT 10,
+    updated_at TEXT NOT NULL,
+    updated_by TEXT NOT NULL DEFAULT '省卫健委药政处'
+);
+
 CREATE INDEX IF NOT EXISTS idx_inv_org_drug ON his_hos_drug_inventory(std_org_id, std_drug_id);
 CREATE INDEX IF NOT EXISTS idx_req_org_created ON patient_shortage_requests(std_org_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_pres_org_date ON outp_pres_detail_clean(std_org_id, pres_date);

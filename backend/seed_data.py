@@ -382,16 +382,19 @@ def seed_all(*, force_reset: bool = False) -> dict[str, int]:
                 _seed_catalog_governance(conn, force_reset=False)
                 _seed_provincial_audit_rules(conn, force_reset=False)
                 _seed_syndrome_warning(conn, force_reset=False)
+                _seed_syndrome_monitoring_rules(conn, force_reset=False)
                 seed_ops_data(conn, force_reset=False)
                 return _row_counts(conn)
 
         if force_reset:
             for tbl in (
+                "syndrome_monitoring_rules",
                 "syndrome_warning_snapshots",
                 "provincial_audit_rules",
                 "catalog_governance_records",
                 "drug_usage_yoy_baseline",
                 "drug_delivery_orders",
+                "agent_preset_cache",
                 "agent_attachments",
                 "agent_threads",
                 "agent_sessions",
@@ -868,6 +871,7 @@ def seed_all(*, force_reset: bool = False) -> dict[str, int]:
         _seed_catalog_governance(conn, force_reset=True)
         _seed_provincial_audit_rules(conn, force_reset=True)
         _seed_syndrome_warning(conn, force_reset=True)
+        _seed_syndrome_monitoring_rules(conn, force_reset=True)
         seed_ops_data(conn, force_reset=force_reset)
         return _row_counts(conn)
 
@@ -1433,6 +1437,108 @@ def _seed_syndrome_warning(conn, *, force_reset: bool = False) -> None:
     )
 
 
+DEFAULT_SYNDROME_MONITORING_RULES: list[dict[str, object]] = [
+    {
+        "syndrome_code": "respiratory_fever",
+        "syndrome_name": "发热呼吸道症候群",
+        "enabled": 1,
+        "red_yoy_pct": 35.0,
+        "red_mom_pct": 30.0,
+        "amber_yoy_pct": 18.0,
+        "amber_mom_pct": 15.0,
+        "sentinel_drugs": ["布洛芬混悬液", "阿奇霉素干混悬剂", "孟鲁司特钠咀嚼片", "小儿豉翘清热颗粒"],
+        "clinical_signal_note": "儿科退热、大环内酯类抗感染与平喘止咳药同比环比同步飙升，提示秋冬季流感及支原体呼吸道感染进入高发期",
+        "response_advice": "触发红色高预警时，提前启动县域医共体儿科退热与抗感染药动态备药，向疾控与临床科室同步流行提示。",
+        "sort_order": 10,
+    },
+    {
+        "syndrome_code": "diarrhea",
+        "syndrome_name": "腹泻症候群",
+        "enabled": 1,
+        "red_yoy_pct": 35.0,
+        "red_mom_pct": 30.0,
+        "amber_yoy_pct": 18.0,
+        "amber_mom_pct": 15.0,
+        "sentinel_drugs": ["蒙脱石散", "口服补液盐Ⅲ", "盐酸小檗碱片"],
+        "clinical_signal_note": "秋冬季病毒性腹泻（轮状/诺如）哨点止泻及补液药环比抬头，基层儿科与社区门诊需加强监测",
+        "response_advice": "触发橙色关注及以上时，重点巡检乡镇卫生院口服补液盐与蒙脱石散周转库存并排查聚集性病例。",
+        "sort_order": 20,
+    },
+    {
+        "syndrome_code": "fever_rash",
+        "syndrome_name": "发热伴出疹症候群",
+        "enabled": 1,
+        "red_yoy_pct": 35.0,
+        "red_mom_pct": 30.0,
+        "amber_yoy_pct": 18.0,
+        "amber_mom_pct": 15.0,
+        "sentinel_drugs": ["氯雷他定糖浆", "炉甘石洗剂", "阿昔洛韦片"],
+        "clinical_signal_note": "抗组胺与外用止痒、抗病毒哨点用药波动平稳，未见聚集性出疹传播信号",
+        "response_advice": "按月监测托幼与学龄儿童抗病毒及外用止痒用药趋势，异常聚集时联动发热门诊排查。",
+        "sort_order": 30,
+    },
+    {
+        "syndrome_code": "fever_hemorrhage",
+        "syndrome_name": "发热伴出血症候群",
+        "enabled": 1,
+        "red_yoy_pct": 35.0,
+        "red_mom_pct": 30.0,
+        "amber_yoy_pct": 18.0,
+        "amber_mom_pct": 15.0,
+        "sentinel_drugs": ["氨甲环酸注射液", "酚磺乙胺注射液", "升血小板监测品规"],
+        "clinical_signal_note": "止血及出血支持哨点用药处于常态低位，无异常聚集风险",
+        "response_advice": "保持急诊止血与支持用药基线监测，如发现单院短期突增立即核对急诊诊断与传染病报卡。",
+        "sort_order": 40,
+    },
+    {
+        "syndrome_code": "encephalitis_meningitis",
+        "syndrome_name": "脑炎脑膜炎症候群",
+        "enabled": 1,
+        "red_yoy_pct": 35.0,
+        "red_mom_pct": 30.0,
+        "amber_yoy_pct": 18.0,
+        "amber_mom_pct": 15.0,
+        "sentinel_drugs": ["20%甘露醇注射液", "注射用头孢曲松钠"],
+        "clinical_signal_note": "脱水降颅压及中枢抗感染哨点用药量平稳，未触发异常预警",
+        "response_advice": "持续跟踪县级总院急诊甘露醇与三代头孢用药异动，确保抢救药品库存不低于安全线。",
+        "sort_order": 50,
+    },
+]
+
+
+def _seed_syndrome_monitoring_rules(conn, *, force_reset: bool = False) -> None:
+    """初始化湖北省公卫五大症候群监测预警规则表（支持现场调参与一键复位）。"""
+    if force_reset:
+        conn.execute("DELETE FROM syndrome_monitoring_rules")
+    now = "2026-11-28 09:00"
+    for item in DEFAULT_SYNDROME_MONITORING_RULES:
+        conn.execute(
+            """
+            INSERT OR IGNORE INTO syndrome_monitoring_rules(
+                syndrome_code, syndrome_name, enabled,
+                red_yoy_pct, red_mom_pct, amber_yoy_pct, amber_mom_pct,
+                sentinel_drugs_json, clinical_signal_note, response_advice,
+                sort_order, updated_at, updated_by
+            ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)
+            """,
+            (
+                item["syndrome_code"],
+                item["syndrome_name"],
+                item["enabled"],
+                item["red_yoy_pct"],
+                item["red_mom_pct"],
+                item["amber_yoy_pct"],
+                item["amber_mom_pct"],
+                json.dumps(item["sentinel_drugs"], ensure_ascii=False),
+                item["clinical_signal_note"],
+                item["response_advice"],
+                item["sort_order"],
+                now,
+                "省卫健委药政处",
+            ),
+        )
+
+
 def _row_counts(conn) -> dict[str, int]:
     tables = [
         "orgs",
@@ -1450,5 +1556,6 @@ def _row_counts(conn) -> dict[str, int]:
         "catalog_governance_records",
         "provincial_audit_rules",
         "syndrome_warning_snapshots",
+        "syndrome_monitoring_rules",
     ]
     return {t: conn.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in tables}

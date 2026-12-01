@@ -15,6 +15,7 @@ from typing import Any
 from uuid import uuid4
 
 from .analytics import build_monthly_facts, get_monograph_detail
+from .charts import build_report_charts
 from .config import (
     DEFAULT_MONTH,
     DSH_SESSIONS_DIR,
@@ -160,8 +161,34 @@ def thread_session_dir(thread_id: str) -> Path:
     return target
 
 
+def _enrich_turn_report_charts(turns: list[dict[str, Any]], scope: str, month: str) -> list[dict[str, Any]]:
+    """为已持久化但尚未携带 report_charts 的历史报告轮次实时补齐对应的确定性图表。"""
+    for tr in turns:
+        res = tr.get("result")
+        if not isinstance(res, dict) or tr.get("error"):
+            continue
+        if res.get("report_charts") is not None:
+            continue
+        try:
+            res["report_charts"] = build_report_charts(
+                scope,
+                str(res.get("month") or month or DEFAULT_MONTH),
+                skill=str(res.get("skill") or tr.get("skillId") or ""),
+                skills=res.get("skills") or tr.get("skillIds") or [],
+                tools_used=res.get("tools_used") or [],
+                question=str(tr.get("question") or res.get("question") or ""),
+            )
+        except Exception:
+            res["report_charts"] = []
+    return turns
+
+
 def _row_to_thread(row) -> dict[str, Any]:
-    turns = json.loads(row["turns_json"] or "[]")
+    turns = _enrich_turn_report_charts(
+        json.loads(row["turns_json"] or "[]"),
+        str(row["scope"]),
+        str(row["month"]),
+    )
     updated_iso = str(row["updated_at"] or "")
     updated_label = updated_iso[11:16] if len(updated_iso) >= 16 else updated_iso
     return {
@@ -315,8 +342,16 @@ def compute_data_fingerprint(scope: str, month: str) -> str:
     """基于实时数据库关键业务表状态与技能配置计算短指纹；任一数据或规则变动都会自动失效缓存。"""
     with get_conn() as conn:
         rules = conn.execute(
-            "SELECT id, enabled, updated_at FROM provincial_audit_rules ORDER BY id"
+            "SELECT id, rule_code, enabled, severity, target_drug_keyword, target_diag_keyword, target_age_group, updated_at "
+            "FROM provincial_audit_rules ORDER BY id"
         ).fetchall()
+        try:
+            syn_rules = conn.execute(
+                "SELECT syndrome_code, enabled, red_yoy_pct, red_mom_pct, amber_yoy_pct, amber_mom_pct, "
+                "sentinel_drugs_json, updated_at FROM syndrome_monitoring_rules ORDER BY syndrome_code"
+            ).fetchall()
+        except Exception:
+            syn_rules = []
         shortage_stat = conn.execute(
             "SELECT COUNT(*) AS c, COALESCE(MAX(created_at), '') AS mc, "
             "COALESCE(MAX(resolved_at), '') AS mr, "
@@ -355,7 +390,32 @@ def compute_data_fingerprint(scope: str, month: str) -> str:
         "v": PRESET_CACHE_VERSION,
         "scope": scope,
         "month": month,
-        "rules": [(r["id"], r["enabled"], r["updated_at"]) for r in rules],
+        "rules": [
+            (
+                r["id"],
+                r["rule_code"],
+                r["enabled"],
+                r["severity"],
+                r["target_drug_keyword"],
+                r["target_diag_keyword"],
+                r["target_age_group"],
+                r["updated_at"],
+            )
+            for r in rules
+        ],
+        "syndrome_rules": [
+            (
+                sr["syndrome_code"],
+                sr["enabled"],
+                sr["red_yoy_pct"],
+                sr["red_mom_pct"],
+                sr["amber_yoy_pct"],
+                sr["amber_mom_pct"],
+                sr["sentinel_drugs_json"],
+                sr["updated_at"],
+            )
+            for sr in syn_rules
+        ],
         "shortage": dict(shortage_stat) if shortage_stat else {},
         "surplus": dict(surplus_stat) if surplus_stat else {},
         "dispatch": dict(dispatch_stat) if dispatch_stat else {},
@@ -464,11 +524,15 @@ def export_topic_brief(
     turn_id: str = "",
 ) -> dict[str, Any]:
     """将「药事智能体 DSH」单次专题对话一键调用专属红头工具导出为可清稿 Word 专报。"""
+    source_skill = ""
+    source_skills: list[str] = []
     if turn_id:
         source, facts = read_answer(turn_id, scope, month)
         question, answer = source["question"], source["answer"]
         tools_used = source["tools_used"]
         monograph_citations = source["monograph_citations"]
+        source_skill = str(source.get("skill") or "")
+        source_skills = list(source.get("skills") or [])
     else:
         # 兼容手工输入的草稿，客户端自报的调用记录不能作为核查凭据。
         if len(question.strip()) < 2 or len(answer.strip()) < 10:
@@ -503,11 +567,21 @@ def export_topic_brief(
     demand = facts["prescription_demand"]
     ms = facts.get("matching_summary", {})
     match_text = f"可撮合 {ms['match_count']} 组" if inv.get("snapshot_available") and ms.get("match_count") is not None else "本期缺少库存快照，无法计算可撮合数量"
+    report_charts = build_report_charts(
+        scope,
+        month,
+        skill=source_skill,
+        skills=source_skills,
+        tools_used=tools_used,
+        question=question,
+        facts=facts,
+    )
     draft = {
         "title": title.strip() or f"{facts['scope_name']}药事数据分析报告",
         "question": question,
         "answer": answer,
         "tools_used": tools_used,
+        "report_charts": report_charts,
         "key_metrics": [
             {"label": "本期患者缺药登记", "value": f"{kpi['registered']} 笔（未满足 {kpi['pending']} 笔，儿童 {kpi['pediatric_requests']} 笔）", "source": "患者缺药闭环台账"},
             {"label": "库存高危 / 临期批次", "value": f"高危 {inv['high_risk_count']} 条 / 预警 {inv['medium_risk_count']} 条 / 临期 {inv['near_expiry_count']} 条", "source": "HIS库存 + 14天预测引擎"},

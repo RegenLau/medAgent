@@ -359,37 +359,41 @@ export function DeliveryLedgerPanel({ data, loading, viewMode = "board", onSwitc
             </div>
           </Card>
 
-          <Row gutter={[14, 14]}>
+          <Row gutter={[14, 14]} align="stretch">
             <Col xs={24} lg={12}>
               <Card
                 size="small"
                 loading={loading}
+                className="wb-stretch-card"
                 title={<SectionTitle icon={<EnvironmentOutlined />} tone="amber">区域横向履约对比（按{data?.region_level || "区域"}）</SectionTitle>}
-                style={{ height: "100%" }}
               >
-                <div className="wb-compare-grid">
+                <div className="wb-compare-grid wb-compare-grid--stretch">
                   {byRegion.map((r) => {
                     const tone = r.completion_rate >= 94 ? "green" : r.completion_rate >= 88 ? "blue" : "red";
                     return (
                       <div key={r.region_id} className="wb-compare-tile">
-                        <Flex justify="space-between" align="center">
-                          <span className="wb-hosp-name">{r.region_name}</span>
-                          <Text type="secondary" className="tabular-nums" style={{ fontSize: 11.5 }}>{r.order_count} 单</Text>
-                        </Flex>
-                        <div
-                          className="wb-compare-val tabular-nums"
-                          style={{ color: r.completion_rate < 88 ? token.colorError : token.colorText }}
-                        >
-                          {r.completion_rate}%
-                          <span style={{ fontSize: 11.5, fontWeight: 500, color: token.colorTextTertiary, marginLeft: 5 }}>完成率</span>
+                        <div>
+                          <Flex justify="space-between" align="center">
+                            <span className="wb-hosp-name">{r.region_name}</span>
+                            <Text type="secondary" className="tabular-nums" style={{ fontSize: 11.5 }}>{r.order_count} 单</Text>
+                          </Flex>
+                          <div
+                            className="wb-compare-val tabular-nums"
+                            style={{ color: r.completion_rate < 88 ? token.colorError : token.colorText }}
+                          >
+                            {r.completion_rate}%
+                            <span style={{ fontSize: 11.5, fontWeight: 500, color: token.colorTextTertiary, marginLeft: 5 }}>完成率</span>
+                          </div>
                         </div>
-                        <div style={{ marginTop: 8 }}>
-                          <TargetBar value={r.completion_rate} max={100} target={95} tone={tone} />
+                        <div>
+                          <div style={{ marginTop: 8 }}>
+                            <TargetBar value={r.completion_rate} max={100} target={95} tone={tone} />
+                          </div>
+                          <Flex justify="space-between" className="tabular-nums" style={{ marginTop: 8, fontSize: 11.5, color: token.colorTextTertiary }}>
+                            <span>及时率 <strong style={{ color: token.colorText }}>{r.on_time_rate}%</strong></span>
+                            <span>平均时效 <strong style={{ color: r.avg_delivery_hours >= 40 ? token.colorWarning : token.colorText }}>{r.avg_delivery_hours} h</strong></span>
+                          </Flex>
                         </div>
-                        <Flex justify="space-between" className="tabular-nums" style={{ marginTop: 8, fontSize: 11.5, color: token.colorTextTertiary }}>
-                          <span>及时率 <strong style={{ color: token.colorText }}>{r.on_time_rate}%</strong></span>
-                          <span>平均时效 <strong style={{ color: r.avg_delivery_hours >= 40 ? token.colorWarning : token.colorText }}>{r.avg_delivery_hours} h</strong></span>
-                        </Flex>
                       </div>
                     );
                   })}
@@ -400,8 +404,8 @@ export function DeliveryLedgerPanel({ data, loading, viewMode = "board", onSwitc
               <Card
                 size="small"
                 loading={loading}
+                className="wb-stretch-card wb-stretch-card-center"
                 title={<SectionTitle icon={<LineChartOutlined />} tone="blue">近三月配送完成率走势</SectionTitle>}
-                style={{ height: "100%" }}
               >
                 <MultiLineTrendChart
                   data={trendChartData}

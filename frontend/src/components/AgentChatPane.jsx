@@ -3,11 +3,11 @@ import { Alert, Button, Dropdown, Flex, Image, Modal, Popover, Space, Spin, Tag,
 import {
   ArrowDownOutlined,
   ArrowUpOutlined,
-  CalendarOutlined,
   CheckOutlined,
   CloseOutlined,
   DownOutlined,
   DownloadOutlined,
+  EyeFilled,
   EyeOutlined,
   FileExcelOutlined,
   FilePdfOutlined,
@@ -37,6 +37,7 @@ import {
 } from "@ant-design/x";
 import XMarkdown from "@ant-design/x-markdown";
 import { downloadReport, uploadAgentAttachment } from "../api";
+import AgentReportCharts from "./AgentReportCharts";
 import AgentHandoffCard from "./governance/AgentHandoffCard";
 
 const MAX_PENDING_ATTACHMENTS = 6;
@@ -1501,49 +1502,10 @@ export default function AgentChatPane({
       </Suggestion>
 
       <div className="wb-composer-meta">
-        <Space size={12} wrap>
-          {scopeOptions.length > 0 && (
-            <Dropdown
-              menu={{
-                selectedKeys: [scope],
-                items: scopeOptions.map((o) => ({
-                  key: o.value,
-                  icon: <FolderOpenOutlined />,
-                  label: o.label,
-                  onClick: () => onChangeScope?.(o.value),
-                })),
-              }}
-              trigger={["click"]}
-            >
-              <button type="button" className="wb-meta-dropdown-btn">
-                <FolderOpenOutlined />
-                <span>{currentScopeLabel}</span>
-                <span style={{ fontSize: 10, opacity: 0.65 }}>▾</span>
-              </button>
-            </Dropdown>
-          )}
-
-          {months.length > 0 && (
-            <Dropdown
-              menu={{
-                selectedKeys: [month],
-                items: months.map((m) => ({
-                  key: m,
-                  icon: <CalendarOutlined />,
-                  label: `${m} 统计期`,
-                  onClick: () => onChangeMonth?.(m),
-                })),
-              }}
-              trigger={["click"]}
-            >
-              <button type="button" className="wb-meta-dropdown-btn tabular-nums">
-                <CalendarOutlined />
-                <span>{month}</span>
-                <span style={{ fontSize: 10, opacity: 0.65 }}>▾</span>
-              </button>
-            </Dropdown>
-          )}
-        </Space>
+        <span className="wb-meta-scope-badge" title={`当前问数数据范围：${currentScopeLabel}`}>
+          <FolderOpenOutlined />
+          <span>数据范围：{currentScopeLabel}</span>
+        </span>
 
         <Space size={6} style={{ fontSize: 11.5, color: token.colorTextTertiary }}>
           <SafetyCertificateOutlined style={{ color: keyConfigured ? token.colorSuccess : token.colorWarning }} />
@@ -1778,7 +1740,11 @@ export default function AgentChatPane({
             />
           ) : null}
 
-          {/* 3. 正文显现完毕后，柔和淡入药品说明书引用（默认常开）、Word 卡片与人工交接单 */}
+          {/* 3. 正文显现完毕后，柔和淡入可视化图表、药品说明书引用、导出文件卡片与人工交接单 */}
+          {readyForExtras && res?.report_charts?.length > 0 && (
+            <AgentReportCharts charts={res.report_charts} />
+          )}
+
           {readyForExtras && res?.monograph_citations?.length > 0 && (
             <div className="wb-fade-in">
               <Sources
@@ -1798,30 +1764,34 @@ export default function AgentChatPane({
           )}
 
           {readyForExtras && turn.exportedDoc && (
-            <Flex align="center" gap={8} wrap="wrap" className="wb-fade-in">
+            <div className="wb-export-file-grid wb-fade-in">
               <FileCard
                 icon="word"
                 name={`${turn.exportedDoc.title}.docx`}
-                description="普通 Word 版分析报告 · 点击下载 .docx"
-                style={{ maxWidth: 420, cursor: "pointer" }}
-                onClick={() => onExportTurnBrief?.(turn)}
+                description={exportingTurnId === turn.id ? "正在生成 Word..." : "Word 版分析报告 · 点击下载"}
+                style={{ cursor: "pointer" }}
+                onClick={() => handleExport(turn)}
               />
               {onPreviewTurnDoc && (
-                <Button size="small" icon={<EyeOutlined />} onClick={() => handleOpenPreview(turn)}>
-                  真实页面预览
-                </Button>
+                <FileCard
+                  icon={<EyeFilled />}
+                  styles={{ icon: { color: "#0071e3" } }}
+                  name="真实页面预览"
+                  description="本地 Office 渲染 · 逐页预览"
+                  style={{ cursor: "pointer" }}
+                  onClick={() => handleOpenPreview(turn)}
+                />
               )}
               {onExportTurnPdf && (
-                <Button
-                  size="small"
-                  icon={<FilePdfOutlined />}
-                  loading={exportingPdfTurnId === turn.id}
+                <FileCard
+                  icon="pdf"
+                  name={`${turn.exportedDoc.title}.pdf`}
+                  description={exportingPdfTurnId === turn.id ? "正在转换 PDF..." : "PDF 版分析报告 · 点击下载"}
+                  style={{ cursor: "pointer" }}
                   onClick={() => handleExportPdf(turn)}
-                >
-                  下载 PDF
-                </Button>
+                />
               )}
-            </Flex>
+            </div>
           )}
 
           {readyForExtras && turn.showHandoff && res && (

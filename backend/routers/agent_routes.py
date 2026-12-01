@@ -19,7 +19,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from sse_starlette.sse import EventSourceResponse
 
-from .. import analytics, dsh_agent, office_service, ops_service, report_service
+from .. import analytics, charts, dsh_agent, office_service, ops_service, report_service
 from ..config import DEFAULT_MONTH, MONTHS, PROVINCE_SCOPE, VALID_REASONING_EFFORTS
 from ..db import get_conn
 from ..seed_data import seed_all
@@ -210,7 +210,26 @@ class ProvincialRuleCreate(BaseModel):
 
 
 class ProvincialRuleUpdate(BaseModel):
-    enabled: bool
+    enabled: bool | None = None
+    rule_name: str | None = Field(default=None, min_length=2, max_length=60)
+    category: str | None = Field(default=None, max_length=30)
+    severity: Literal["禁用", "重度", "警示"] | None = None
+    target_drug_keyword: str | None = Field(default=None, max_length=40)
+    target_diag_keyword: str | None = Field(default=None, max_length=40)
+    target_age_group: str | None = Field(default=None, max_length=10)
+    condition_desc: str | None = Field(default=None, min_length=4, max_length=300)
+    action_advice: str | None = Field(default=None, max_length=240)
+
+
+class SyndromeRuleUpdate(BaseModel):
+    enabled: bool | None = None
+    red_yoy_pct: float | None = Field(default=None, ge=0.0, le=500.0)
+    red_mom_pct: float | None = Field(default=None, ge=0.0, le=500.0)
+    amber_yoy_pct: float | None = Field(default=None, ge=0.0, le=500.0)
+    amber_mom_pct: float | None = Field(default=None, ge=0.0, le=500.0)
+    sentinel_drugs: list[str] | None = None
+    clinical_signal_note: str | None = Field(default=None, max_length=400)
+    response_advice: str | None = Field(default=None, max_length=400)
 
 
 @agent_router.get("/api/usage-anomaly")
@@ -252,6 +271,32 @@ def prescription_audit_sample(
     return analytics.get_prescription_audit_sample(target_scope, month=month, rule_id=rule_id)
 
 
+@agent_router.get("/api/prescription-audit/prescriptions")
+def list_audit_prescriptions(
+    scope: str | None = None,
+    month: str = DEFAULT_MONTH,
+    hospital: str = "",
+    track: str = "all",
+    query: str = "",
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=20, ge=5, le=100),
+    actor: str = Depends(overview_actor),
+):
+    """分页查询本期全部抽查处方（含合理与问题处方完整核查详情）。"""
+    target_scope = staff_scope(actor, scope)
+    if month not in MONTHS:
+        raise HTTPException(422, f"不支持的月份：{month}")
+    return analytics.list_audit_prescriptions(
+        target_scope,
+        month=month,
+        hospital=hospital,
+        track=track,
+        query=query,
+        page=page,
+        page_size=page_size,
+    )
+
+
 @agent_router.get("/api/audit-rules")
 def list_audit_rules(actor: str = Depends(overview_actor)):
     """读取湖北省卫健委自定义处方审核规则库。"""
@@ -291,26 +336,64 @@ def create_audit_rule(
 
 
 @agent_router.patch("/api/audit-rules/{rule_id}")
-def toggle_audit_rule(
+def update_audit_rule(
     rule_id: str,
     body: ProvincialRuleUpdate,
     actor_ctx: dict[str, Any] = Depends(current_actor_ctx),
 ):
-    """实时启用或停用省级自定义处方审核规则（仅省级卫健委视角可维护）。"""
+    """编辑或实时启用/暂停省级处方审核规则（仅省级卫健委视角可维护）。"""
     require_permission(
         actor_ctx,
         "use_agent",
         category="rule",
-        action="更新省级自定义审核规则状态",
+        action="维护省级自定义审核规则",
         target=rule_id,
     )
     if actor_ctx.get("scope") != PROVINCE_SCOPE and actor_ctx.get("portal_type") != "admin":
-        raise HTTPException(403, "仅省级卫健委药政处视角可启停省级自定义审核规则。")
+        raise HTTPException(403, "仅省级卫健委药政处视角可编辑或启停省级审核规则。")
     try:
-        item = analytics.update_provincial_audit_rule(rule_id, enabled=body.enabled, actor_ctx=actor_ctx)
+        item = analytics.update_provincial_audit_rule(
+            rule_id,
+            enabled=body.enabled,
+            rule_name=body.rule_name,
+            category=body.category,
+            severity=body.severity,
+            target_drug_keyword=body.target_drug_keyword,
+            target_diag_keyword=body.target_diag_keyword,
+            target_age_group=body.target_age_group,
+            condition_desc=body.condition_desc,
+            action_advice=body.action_advice,
+            actor_ctx=actor_ctx,
+        )
     except LookupError as exc:
         raise HTTPException(404, str(exc)) from None
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
     return {"item": item}
+
+
+@agent_router.delete("/api/audit-rules/{rule_id}")
+def delete_audit_rule(
+    rule_id: str,
+    actor_ctx: dict[str, Any] = Depends(current_actor_ctx),
+):
+    """删除省级自定义审核规则（省预置规则不可删除，仅支持编辑与暂停/启用）。"""
+    require_permission(
+        actor_ctx,
+        "use_agent",
+        category="rule",
+        action="删除省级自定义审核规则",
+        target=rule_id,
+    )
+    if actor_ctx.get("scope") != PROVINCE_SCOPE and actor_ctx.get("portal_type") != "admin":
+        raise HTTPException(403, "仅省级卫健委药政处视角可删除自定义审核规则。")
+    try:
+        item = analytics.delete_provincial_audit_rule(rule_id, actor_ctx=actor_ctx)
+    except LookupError as exc:
+        raise HTTPException(404, str(exc)) from None
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from None
+    return {"ok": True, "item": item}
 
 
 @agent_router.get("/api/syndrome-warning")
@@ -324,6 +407,63 @@ def syndrome_warning(
     if month not in MONTHS:
         raise HTTPException(422, f"不支持的月份：{month}")
     return analytics.get_syndrome_warning(target_scope, month=month)
+
+
+@agent_router.get("/api/syndrome-rules")
+def list_syndrome_rules(actor: str = Depends(overview_actor)):
+    """读取五大症候群监测预警规则配置。"""
+    return {"items": analytics.list_syndrome_monitoring_rules()}
+
+
+@agent_router.post("/api/syndrome-rules/reset")
+def reset_syndrome_rules(actor_ctx: dict[str, Any] = Depends(current_actor_ctx)):
+    """恢复湖北省五大症候群默认监测预警规则（仅省级卫健委视角可维护）。"""
+    require_permission(
+        actor_ctx,
+        "use_agent",
+        category="rule",
+        action="恢复五大症候群默认监测规则",
+        target="syndrome_monitoring_rules",
+    )
+    if actor_ctx.get("scope") != PROVINCE_SCOPE and actor_ctx.get("portal_type") != "admin":
+        raise HTTPException(403, "仅省级卫健委药政处视角可恢复默认监测规则。")
+    return {"items": analytics.reset_syndrome_monitoring_rules(actor_ctx=actor_ctx)}
+
+
+@agent_router.patch("/api/syndrome-rules/{syndrome_code}")
+def update_syndrome_rule(
+    syndrome_code: str,
+    body: SyndromeRuleUpdate,
+    actor_ctx: dict[str, Any] = Depends(current_actor_ctx),
+):
+    """调整指定症候群的预警阈值、哨点药品与监测状态（仅省级卫健委视角可维护）。"""
+    require_permission(
+        actor_ctx,
+        "use_agent",
+        category="rule",
+        action="调整症候群监测预警规则",
+        target=syndrome_code,
+    )
+    if actor_ctx.get("scope") != PROVINCE_SCOPE and actor_ctx.get("portal_type") != "admin":
+        raise HTTPException(403, "仅省级卫健委药政处视角可调整症候群监测规则。")
+    try:
+        item = analytics.update_syndrome_monitoring_rule(
+            syndrome_code,
+            enabled=body.enabled,
+            red_yoy_pct=body.red_yoy_pct,
+            red_mom_pct=body.red_mom_pct,
+            amber_yoy_pct=body.amber_yoy_pct,
+            amber_mom_pct=body.amber_mom_pct,
+            sentinel_drugs=body.sentinel_drugs,
+            clinical_signal_note=body.clinical_signal_note,
+            response_advice=body.response_advice,
+            actor_ctx=actor_ctx,
+        )
+    except LookupError as exc:
+        raise HTTPException(404, str(exc)) from None
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
+    return {"item": item}
 
 
 @agent_router.get("/api/essential-drugs")
@@ -698,6 +838,15 @@ async def agent_chat_stream(body: AgentChatRequest, actor_ctx: dict[str, Any] = 
             if "reasoning_effort" not in res:
                 res["reasoning_effort"] = eff_effort or ""
             facts = res.pop("_facts")
+            res["report_charts"] = charts.build_report_charts(
+                target_scope,
+                body.month,
+                skill=str(res.get("skill") or body.skill_hint or ""),
+                skills=res.get("skills") if "skills" in res else requested_skills,
+                tools_used=res.get("tools_used") or [],
+                question=clean_question,
+                facts=facts,
+            )
             res["turn_id"] = report_service.archive_answer(res, facts)
 
             turn_record = {

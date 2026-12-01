@@ -117,13 +117,14 @@ def query_catalog_governance(issue_filter: str = "") -> dict[str, Any]:
     """数据治理 1.1：查询基于 AI 数字人知识库的医疗机构药品目录清洗、假医保码/重复建档检出与多维标签标注情况。"""
     res = get_catalog_governance(SCOPE, issue_filter=issue_filter)
     sm = res["summary"]
+    compact = {**res, "items": (res.get("items") or [])[:30]}
     _record_trace(
         "query_catalog_governance",
         {"issue_filter": issue_filter},
         f"核查 {res['scope_name']} 目录 {sm['total_records']} 条（检出异常 {sm['issue_records']} 条，已清洗标注 {sm['clean_rate_pct']}%）",
-        res,
+        compact,
     )
-    return res
+    return compact
 
 
 @_register_tool
@@ -132,13 +133,22 @@ def query_prescription_audit_sample(month: str = DEFAULT_MONTH, rule_id: str = "
     m = month if month in MONTHS else DEFAULT_MONTH
     res = get_prescription_audit_sample(SCOPE, month=m, rule_id=rule_id)
     sm = res["summary"]
+    compact_flagged = [
+        {
+            k: v
+            for k, v in item.items()
+            if k not in ("indication", "dosage", "contraindication", "interaction", "matched_rules")
+        }
+        for item in (res.get("flagged_prescriptions") or [])[:25]
+    ]
+    compact = {**res, "flagged_prescriptions": compact_flagged}
     _record_trace(
         "query_prescription_audit_sample",
         {"month": m, "rule_id": rule_id},
         f"抽查 {res['scope_name']} {m} 处方 {sm['sampled_prescriptions']} 条（说明书检出 {sm['monograph_issue_count']}、省规则命中 {sm['provincial_rule_hits']}、基层规则缺陷 {sm['grassroots_gap_types']} 类）",
-        res,
+        compact,
     )
-    return res
+    return compact
 
 
 @_register_tool
@@ -147,13 +157,14 @@ def query_syndrome_warning(month: str = DEFAULT_MONTH) -> dict[str, Any]:
     m = month if month in MONTHS else DEFAULT_MONTH
     res = get_syndrome_warning(SCOPE, month=m)
     sm = res["summary"]
+    compact = {k: v for k, v in res.items() if k != "available_drugs"}
     _record_trace(
         "query_syndrome_warning",
         {"month": m},
         f"监测 {res['scope_name']} {m} 五大症候群（红牌高预警 {sm['red_count']}、橙牌关注 {sm['amber_count']}，领涨：{sm['lead_syndrome']}）",
-        res,
+        compact,
     )
-    return res
+    return compact
 
 
 @_register_tool

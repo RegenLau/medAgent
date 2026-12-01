@@ -23,6 +23,7 @@ from docx.shared import Cm, Pt, RGBColor
 from .charts import (
     render_category_population_chart,
     render_monthly_trend_chart,
+    render_report_chart_spec,
     render_risk_restock_chart,
 )
 from .config import REDHEAD_TITLE
@@ -627,12 +628,18 @@ def _render_topic_brief(
             rows.append([m.get("label", ""), m.get("value", ""), m.get("source", "药事智能体实时工具计算")])
         _add_data_table(doc, rows, [4.6, 5.4, 5.6], center_from=1)
 
+    report_charts = draft.get("report_charts") or []
     with TemporaryDirectory(prefix="dsh-topic-charts-") as tmp:
         tmp_dir = Path(tmp)
-        c1 = render_monthly_trend_chart(facts, tmp_dir / "trend.png")
-        c3 = render_risk_restock_chart(facts, tmp_dir / "restock.png")
-        _add_figure(doc, c1, "图 1　近三月门急诊用药与缺药登记趋势对照")
-        _add_figure(doc, c3, "图 2　高危及预警品规可撑天数与未来 14 天建议备药量")
+        if report_charts:
+            for idx, spec in enumerate(report_charts[:3], start=1):
+                c_path = render_report_chart_spec(spec, tmp_dir / f"chart_{idx}.png")
+                _add_figure(doc, c_path, f"图 {idx}　{spec.get('title', '监测分析图')}")
+        else:
+            c1 = render_monthly_trend_chart(facts, tmp_dir / "trend.png")
+            c3 = render_risk_restock_chart(facts, tmp_dir / "restock.png")
+            _add_figure(doc, c1, "图 1　近三月门急诊用药与缺药登记趋势对照")
+            _add_figure(doc, c3, "图 2　高危及预警品规可撑天数与未来 14 天建议备药量")
 
     citations = draft.get("monograph_citations", [])
     if citations:
@@ -699,24 +706,31 @@ def _render_plain_report(
         ),
     )
 
+    report_charts = draft.get("report_charts") or []
+    _add_h1(doc, "二、可视化数据图表")
+    with TemporaryDirectory(prefix="dsh-plain-charts-") as tmp:
+        tmp_dir = Path(tmp)
+        if report_charts:
+            for idx, spec in enumerate(report_charts[:3], start=1):
+                c_path = render_report_chart_spec(spec, tmp_dir / f"plain_chart_{idx}.png")
+                _add_figure(doc, c_path, f"图 {idx}　{spec.get('title', '监测分析图')}")
+        else:
+            c1 = render_monthly_trend_chart(facts, tmp_dir / "trend.png")
+            c3 = render_risk_restock_chart(facts, tmp_dir / "restock.png")
+            _add_figure(doc, c1, "图 1　近三月门急诊用药与缺药登记趋势对照")
+            _add_figure(doc, c3, "图 2　高危及预警品规可撑天数与未来 14 天建议备药量")
+
     key_metrics = draft.get("key_metrics", [])
     if key_metrics:
-        _add_h1(doc, "二、关联核查指标")
+        _add_h1(doc, "三、关联核查指标")
         rows = [["指标项", "核查数值", "数据来源"]]
         for m in key_metrics:
             rows.append([m.get("label", ""), m.get("value", ""), m.get("source", "只读药学工具计算")])
         _add_data_table(doc, rows, [4.6, 5.4, 5.6], center_from=1)
 
-    with TemporaryDirectory(prefix="dsh-plain-charts-") as tmp:
-        tmp_dir = Path(tmp)
-        c1 = render_monthly_trend_chart(facts, tmp_dir / "trend.png")
-        c3 = render_risk_restock_chart(facts, tmp_dir / "restock.png")
-        _add_figure(doc, c1, "图 1　近三月门急诊用药与缺药登记趋势对照")
-        _add_figure(doc, c3, "图 2　高危及预警品规可撑天数与未来 14 天建议备药量")
-
     citations = draft.get("monograph_citations", [])
     if citations:
-        _add_h1(doc, "三、药品说明书参考依据")
+        _add_h1(doc, "四、药品说明书参考依据")
         c_rows = [["涉及药品", "说明书栏目", "摘录与修订日期"]]
         for c in citations:
             c_rows.append([c.get("drug", ""), c.get("field", ""), c.get("excerpt", "")])

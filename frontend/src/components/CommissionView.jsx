@@ -31,6 +31,7 @@ import {
   RightOutlined,
   SafetyCertificateOutlined,
   SearchOutlined,
+  SettingOutlined,
   TableOutlined,
   TruckOutlined,
 } from "@ant-design/icons";
@@ -151,6 +152,7 @@ export default function CommissionView({
   const [surplusReports, setSurplusReports] = useState([]);
   const [ledgerLoading, setLedgerLoading] = useState(false);
   const [mutatingRuleId, setMutatingRuleId] = useState("");
+  const [mutatingSyndromeCode, setMutatingSyndromeCode] = useState("");
 
   const [inventorySubTab, setInventorySubTab] = useState("board");
   const [invRiskFilter, setInvRiskFilter] = useState("alert");
@@ -225,7 +227,7 @@ export default function CommissionView({
         const res = await api.toggleAuditRule(ruleId, enabled);
         await refreshAuditNow();
         onToast?.(
-          `规则 ${res?.item?.rule_code || ""} 已${enabled ? "启用" : "停用"}，处方抽查命中数已实时重算。`,
+          `规则 ${res?.item?.rule_code || ""} 已${enabled ? "启动" : "暂停"}，处方抽查命中数已实时重算。`,
           "success"
         );
       } catch (e) {
@@ -253,6 +255,89 @@ export default function CommissionView({
     },
     [refreshAuditNow, onToast]
   );
+
+  const handleUpdateAuditRule = useCallback(
+    async (ruleId, payload) => {
+      setMutatingRuleId(ruleId);
+      try {
+        const res = await api.updateAuditRule(ruleId, payload);
+        await refreshAuditNow();
+        onToast?.(
+          `规则「${res?.item?.rule_code || ""} ${res?.item?.rule_name || ""}」已更新，处方抽查已即时重算。`,
+          "success"
+        );
+      } catch (e) {
+        onToast?.(e.message, "error");
+        throw e;
+      } finally {
+        setMutatingRuleId("");
+      }
+    },
+    [refreshAuditNow, onToast]
+  );
+
+  const handleDeleteAuditRule = useCallback(
+    async (ruleId) => {
+      setMutatingRuleId(ruleId);
+      try {
+        const res = await api.deleteAuditRule(ruleId);
+        await refreshAuditNow();
+        onToast?.(
+          `已删除自定义规则「${res?.item?.rule_code || ""} ${res?.item?.rule_name || ""}」，处方抽查已重算。`,
+          "success"
+        );
+      } catch (e) {
+        onToast?.(e.message, "error");
+      } finally {
+        setMutatingRuleId("");
+      }
+    },
+    [refreshAuditNow, onToast]
+  );
+
+  const refreshSyndromeNow = useCallback(async () => {
+    try {
+      const syn = await api.syndromeWarning(scope, month);
+      setSyndromeData(syn);
+    } catch (e) {
+      onToast?.(e.message, "error");
+    }
+  }, [scope, month, onToast]);
+
+  const handleUpdateSyndromeRule = useCallback(
+    async (syndromeCode, payload) => {
+      setMutatingSyndromeCode(syndromeCode);
+      try {
+        const res = await api.updateSyndromeRule(syndromeCode, payload);
+        await refreshSyndromeNow();
+        const item = res?.item;
+        const msg =
+          Object.keys(payload || {}).length === 1 && "enabled" in payload
+            ? `「${item?.syndrome_name || syndromeCode}」监测已${payload.enabled ? "启动" : "暂停"}，看板已实时重算。`
+            : `「${item?.syndrome_name || syndromeCode}」监测规则已保存，五大症候群预警等级已实时重算。`;
+        onToast?.(msg, "success");
+      } catch (e) {
+        onToast?.(e.message, "error");
+        throw e;
+      } finally {
+        setMutatingSyndromeCode("");
+      }
+    },
+    [refreshSyndromeNow, onToast]
+  );
+
+  const handleResetSyndromeRules = useCallback(async () => {
+    setMutatingSyndromeCode("__reset__");
+    try {
+      await api.resetSyndromeRules();
+      await refreshSyndromeNow();
+      onToast?.("已恢复湖北省五大症候群默认监测规则并重算预警。", "success");
+    } catch (e) {
+      onToast?.(e.message, "error");
+    } finally {
+      setMutatingSyndromeCode("");
+    }
+  }, [refreshSyndromeNow, onToast]);
 
   const scopedOrgs = useMemo(() => {
     if (scope === "hubei") return orgs;
@@ -758,6 +843,7 @@ export default function CommissionView({
         [
           { key: "board", label: "监测看板", icon: <BarChartOutlined /> },
           { key: "table", label: "明细数据", icon: <TableOutlined /> },
+          { key: "rules", label: "监测规则", icon: <SettingOutlined /> },
         ],
         syndromeView,
         setSyndromeView,
@@ -1002,8 +1088,11 @@ export default function CommissionView({
       {activeNav === "gov-audit" && canView && govSubTab === "audit" && (
         <PrescriptionAuditPanel
           data={auditData}
+          scope={scope}
+          month={month}
           loading={ledgerLoading && !auditData}
           onOpenMonograph={onOpenMonograph}
+          onToast={onToast}
         />
       )}
 
@@ -1015,6 +1104,8 @@ export default function CommissionView({
           canManageRules={!boot?.actor?.scope || boot.actor.scope === "hubei"}
           onToggleRule={handleToggleAuditRule}
           onCreateRule={handleCreateAuditRule}
+          onUpdateRule={handleUpdateAuditRule}
+          onDeleteRule={handleDeleteAuditRule}
           onOpenMonograph={onOpenMonograph}
         />
       )}
@@ -1025,6 +1116,11 @@ export default function CommissionView({
           data={syndromeData}
           loading={ledgerLoading && !syndromeData}
           viewMode={syndromeView}
+          onSwitchViewMode={setSyndromeView}
+          mutatingRuleCode={mutatingSyndromeCode}
+          canManageRules={!boot?.actor?.scope || boot.actor.scope === "hubei"}
+          onUpdateRule={handleUpdateSyndromeRule}
+          onResetRules={handleResetSyndromeRules}
           onOpenMonograph={onOpenMonograph}
           onAskReport={(focusSyndrome) =>
             triggerAgentReport(

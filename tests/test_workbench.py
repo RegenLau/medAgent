@@ -2703,6 +2703,210 @@ class PharmacyWorkbenchTests(unittest.TestCase):
             with db.get_conn() as conn:
                 conn.execute("UPDATE provincial_audit_rules SET enabled = ? WHERE id = ?", (orig_enabled, row["id"]))
 
+    def test_54_full_catalog_prescriptions_rule_crud_and_syndrome_rules(self):
+        """验证目录全量无截断、全量处方分页与完整详情、审核规则编辑/启停/删除与预置保护、症候群监测规则动态重算。"""
+        from collections import Counter
+        from backend import agent_app
+
+        self.addCleanup(seed_data.seed_all, force_reset=True)
+        with TestClient(agent_app.app) as prov_client, TestClient(agent_app.app) as city_client:
+            self.assertEqual(prov_client.post("/api/session", json={"scope": "hubei"}).status_code, 200)
+            self.assertEqual(city_client.post("/api/session", json={"scope": "CITY_4228"}).status_code, 200)
+
+            # 1. 目录治理无 60 条截断，6 家医院每家均完整返回 19 条目录
+            gov = prov_client.get("/api/catalog-governance?scope=hubei").json()
+            self.assertEqual(len(gov["items"]), gov["summary"]["total_records"])
+            self.assertEqual(len(gov["items"]), 114)
+            counts_by_org = Counter(it["std_org_id"] for it in gov["items"])
+            self.assertEqual(len(counts_by_org), 6)
+            self.assertTrue(all(v == 19 for v in counts_by_org.values()))
+
+            # 2. 处方抽查解除 25 条截断 + 分页接口覆盖全量 3124 条及完整详情字段
+            aud = prov_client.get("/api/prescription-audit?scope=hubei&month=2026-11").json()
+            self.assertGreater(len(aud["flagged_prescriptions"]), 25)
+            sample_pres = aud["flagged_prescriptions"][0]
+            for field in (
+                "std_org_id",
+                "visit_type",
+                "dept_name",
+                "gender",
+                "patient_hash",
+                "diag_code",
+                "raw_drug_code",
+                "std_medicare_code",
+                "license_info",
+                "monograph_basis",
+                "matched_rules",
+            ):
+                self.assertIn(field, sample_pres)
+
+            pg1 = prov_client.get(
+                "/api/prescription-audit/prescriptions?scope=hubei&month=2026-11&page=1&page_size=20"
+            ).json()
+            self.assertEqual(pg1["total"], aud["summary"]["sampled_prescriptions"])
+            self.assertEqual(len(pg1["items"]), 20)
+            self.assertGreater(pg1["normal_total"], 2000)
+
+            pg_hosp = prov_client.get(
+                "/api/prescription-audit/prescriptions?scope=hubei&month=2026-11&hospital=tc_lead&page=1&page_size=15"
+            ).json()
+            self.assertGreater(pg_hosp["total"], 0)
+            self.assertTrue(all(it["std_org_id"] == "tc_lead" for it in pg_hosp["items"]))
+
+            # 3. 抽查规则编辑、暂停、启动、删除与省预置规则删除保护
+            builtin_rule = next(r for r in aud["provincial_rules"] if r["is_builtin"])
+            self.assertEqual(prov_client.delete(f"/api/audit-rules/{builtin_rule['id']}").status_code, 400)
+
+            created = prov_client.post(
+                "/api/audit-rules",
+                json={
+                    "rule_name": "测试可编辑删除规则",
+                    "category": "儿科安全",
+                    "severity": "警示",
+                    "target_drug_keyword": "布洛芬",
+                    "target_age_group": "儿童",
+                    "condition_desc": "测试自定义规则编辑与删除闭环",
+                    "action_advice": "核对剂量与间隔",
+                },
+            )
+            self.assertEqual(created.status_code, 201)
+            new_rule_id = created.json()["item"]["id"]
+
+            edited = prov_client.patch(
+                f"/api/audit-rules/{new_rule_id}",
+                json={
+                    "rule_name": "测试已编辑规则名称",
+                    "severity": "重度",
+                    "target_drug_keyword": "布洛芬",
+                    "condition_desc": "已更新的规则口径说明",
+                },
+            )
+            self.assertEqual(edited.status_code, 200)
+            self.assertEqual(edited.json()["item"]["rule_name"], "测试已编辑规则名称")
+            self.assertEqual(edited.json()["item"]["severity"], "重度")
+
+            paused = prov_client.patch(f"/api/audit-rules/{new_rule_id}", json={"enabled": False})
+            self.assertEqual(paused.status_code, 200)
+            self.assertFalse(paused.json()["item"]["enabled"])
+
+            resumed = prov_client.patch(f"/api/audit-rules/{new_rule_id}", json={"enabled": True})
+            self.assertEqual(resumed.status_code, 200)
+            self.assertTrue(resumed.json()["item"]["enabled"])
+
+            self.assertEqual(city_client.delete(f"/api/audit-rules/{new_rule_id}").status_code, 403)
+            deleted = prov_client.delete(f"/api/audit-rules/{new_rule_id}")
+            self.assertEqual(deleted.status_code, 200)
+            self.assertTrue(deleted.json()["ok"])
+
+            # 4. 五大症候群监测规则动态调参、暂停、数据指纹联动与恢复默认
+            syn_before = prov_client.get("/api/syndrome-warning?scope=hubei&month=2026-11").json()
+            self.assertEqual(len(syn_before["monitoring_rules"]), 5)
+            self.assertEqual(syn_before["syndromes"][0]["alert_level"], "red")
+            fp_before = report_service.compute_data_fingerprint("hubei", "2026-11")
+
+            self.assertEqual(
+                city_client.patch("/api/syndrome-rules/respiratory_fever", json={"red_yoy_pct": 50.0}).status_code,
+                403,
+            )
+            # 校验红牌必须大于橙牌
+            self.assertEqual(
+                prov_client.patch(
+                    "/api/syndrome-rules/respiratory_fever",
+                    json={"red_yoy_pct": 15.0, "amber_yoy_pct": 20.0},
+                ).status_code,
+                422,
+            )
+
+            # 把发热呼吸道红牌阈值提高至 45%/40%，实时从红色高预警降为橙色关注
+            upd = prov_client.patch(
+                "/api/syndrome-rules/respiratory_fever",
+                json={
+                    "red_yoy_pct": 45.0,
+                    "red_mom_pct": 40.0,
+                    "amber_yoy_pct": 18.0,
+                    "amber_mom_pct": 15.0,
+                    "sentinel_drugs": ["布洛芬混悬液", "阿奇霉素干混悬剂", "奥司他韦颗粒"],
+                },
+            )
+            self.assertEqual(upd.status_code, 200)
+            fp_after = report_service.compute_data_fingerprint("hubei", "2026-11")
+            self.assertNotEqual(fp_before, fp_after)
+
+            syn_after = prov_client.get("/api/syndrome-warning?scope=hubei&month=2026-11").json()
+            resp_item = next(s for s in syn_after["syndromes"] if s["syndrome_code"] == "respiratory_fever")
+            self.assertEqual(resp_item["alert_level"], "amber")
+            self.assertIn("奥司他韦颗粒", resp_item["sentinel_drugs"])
+
+            # 暂停腹泻症候群监测
+            pause_syn = prov_client.patch("/api/syndrome-rules/diarrhea", json={"enabled": False})
+            self.assertEqual(pause_syn.status_code, 200)
+            syn_paused = prov_client.get("/api/syndrome-warning?scope=hubei&month=2026-11").json()
+            diarrhea_item = next(s for s in syn_paused["syndromes"] if s["syndrome_code"] == "diarrhea")
+            self.assertEqual(diarrhea_item["alert_level"], "paused")
+            self.assertEqual(diarrhea_item["alert_label"], "已暂停监测")
+
+            # 恢复省级默认规则
+            reset_resp = prov_client.post("/api/syndrome-rules/reset")
+            self.assertEqual(reset_resp.status_code, 200)
+            syn_reset = prov_client.get("/api/syndrome-warning?scope=hubei&month=2026-11").json()
+            self.assertEqual(syn_reset["syndromes"][0]["alert_level"], "red")
+
+    def test_55_report_charts_engine_and_word_embedding(self):
+        """验证 7 类报告主题图表确定性生成、单药不硬塞图、以及专题 Word 报告嵌入对应主题 300 DPI 插图。"""
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        import zipfile
+        from backend import analytics, charts, redhead_docx
+
+        for sk, tool in (
+            ("syndrome-warning-report", "query_syndrome_warning"),
+            ("essential-drug-report", "query_essential_drug_analysis"),
+            ("delivery-performance-report", "query_delivery_performance"),
+            ("catalog-governance-check", "query_catalog_governance"),
+            ("prescription-audit-check", "query_prescription_audit_sample"),
+            ("usage-anomaly-report", "query_usage_anomaly"),
+            ("restock-dispatch", "query_supply_shortage"),
+        ):
+            specs = charts.build_report_charts("hubei", "2026-11", skill=sk, tools_used=[tool])
+            self.assertGreaterEqual(len(specs), 2, msg=sk)
+
+        self.assertEqual(
+            charts.build_report_charts("hubei", "2026-11", tools_used=["lookup_drug_monograph"], question="查询布洛芬说明书"),
+            [],
+        )
+
+        # 验证基本药物专题导出 Word 嵌入的是 3 张基药主题 300 DPI 图表
+        facts = analytics.build_monthly_facts("hubei", "2026-11")
+        ess_charts = charts.build_report_charts(
+            "hubei",
+            "2026-11",
+            skill="essential-drug-report",
+            tools_used=["query_essential_drug_analysis"],
+            facts=facts,
+        )
+        self.assertEqual(len(ess_charts), 3)
+        with TemporaryDirectory() as tmp:
+            out_docx = Path(tmp) / "ess_topic.docx"
+            redhead_docx.render_redhead_docx(
+                out_docx,
+                facts,
+                {
+                    "title": "2026年11月基本药物分析报告",
+                    "question": "生成全省 2026-11 基本药物配备使用报告",
+                    "answer": "## 核心结论\n全省基药配备率 68.4%，数量占比 72.6%。",
+                    "tools_used": ["query_essential_drug_analysis"],
+                    "report_charts": ess_charts,
+                },
+                template_type="plain_report",
+            )
+            self.assertTrue(out_docx.is_file())
+            with zipfile.ZipFile(out_docx) as zf:
+                media_pngs = [n for n in zf.namelist() if n.startswith("word/media/") and n.endswith(".png")]
+                doc_xml = zf.read("word/document.xml").decode("utf-8", errors="ignore")
+            self.assertEqual(len(media_pngs), 3)
+            self.assertIn("各医疗机构基药配备率与数量占比对标", doc_xml)
+            self.assertIn("高金额非基本药物使用 Top 5", doc_xml)
+
 
 if __name__ == "__main__":
     unittest.main()

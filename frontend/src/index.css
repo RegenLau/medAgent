@@ -1814,6 +1814,301 @@ body,
   color: #f3f4f6;
 }
 
+.wb-meta-scope-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  color: var(--ant-color-text-tertiary);
+  line-height: 1.4;
+}
+
+.wb-rule-preview-box {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 10px 14px;
+  margin-bottom: 14px;
+  border-radius: 10px;
+  background: rgba(0, 113, 227, 0.05);
+  border: 1px solid rgba(0, 113, 227, 0.16);
+}
+
+.wb-dark .wb-rule-preview-box {
+  background: rgba(56, 152, 255, 0.1);
+  border-color: rgba(56, 152, 255, 0.25);
+}
+
+.wb-export-file-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(188px, 1fr));
+  gap: 10px;
+  width: 100%;
+  align-items: stretch;
+}
+
+.wb-export-file-grid .ant-file-card,
+.wb-export-file-grid .ant-file-card-file {
+  width: 100%;
+  height: 100%;
+}
+
+.wb-export-file-grid .ant-file-card-file {
+  box-sizing: border-box;
+  transition: background-color 0.16s ease, box-shadow 0.16s ease, transform 0.16s ease;
+}
+
+.wb-export-file-grid .ant-file-card-file:hover {
+  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.08);
+  transform: translateY(-1px);
+}
+
+.wb-col-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  height: 100%;
+}
+
+.wb-stretch-card {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.wb-stretch-card > .ant-card-body {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+}
+
+.wb-stretch-card-center > .ant-card-body {
+  justify-content: center;
+}
+
+.wb-viz-list--spread {
+  flex: 1;
+  justify-content: space-between;
+}
+
+.wb-compare-grid--stretch {
+  flex: 1;
+  align-items: stretch;
+}
+
+.wb-compare-grid--stretch .wb-compare-tile {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  height: 100%;
+}
+
+/* 智能体回复正文内联可视化图表组 */
+.wb-chat-charts-wrap {
+  margin-top: 4px;
+  padding: 14px 16px;
+  border-radius: 14px;
+  background: rgba(15, 23, 42, 0.024);
+  border: 1px solid var(--ant-color-border-secondary);
+}
+
+.wb-dark .wb-chat-charts-wrap {
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.wb-chat-charts-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  background: rgba(0, 113, 227, 0.11);
+  color: #0071e3;
+  font-size: 12px;
+}
+
+.wb-chat-charts-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  align-items: stretch;
+}
+
+.wb-chat-charts-grid.is-single {
+  grid-template-columns: 1fr;
+}
+
+@media (max-width: 780px) {
+  .wb-chat-charts-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.wb-chat-chart-card {
+  display: flex;
+  flex-direction: column;
+  padding: 13px 14px;
+  border-radius: 12px;
+  background: var(--ant-color-bg-container);
+  border: 1px solid var(--ant-color-border-secondary);
+  min-width: 0;
+}
+
+.wb-chat-chart-card.is-wide {
+  grid-column: 1 / -1;
+}
+
+.wb-chat-chart-head {
+  margin-bottom: 10px;
+}
+
+.wb-chat-chart-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ant-color-text);
+  line-height: 1.35;
+}
+
+.wb-chat-chart-icon {
+  color: #0071e3;
+  font-size: 13px;
+  flex-shrink: 0;
+}
+
+.wb-chat-chart-sub {
+  margin-top: 2px;
+  font-size: 11.5px;
+  line-height: 1.4;
+}
+
+.wb-chat-chart-body {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+}
+
+.wb-chat-chart-card.is-line .wb-chat-chart-body {
+  justify-content: center;
+}
+
+.wb-chat-bar-list {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 9px;
+}
+
+.wb-chat-bar-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.wb-chat-bar-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.wb-chat-bar-label {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ant-color-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wb-chat-bar-val {
+  font-size: 12.5px;
+  font-weight: 650;
+  flex-shrink: 0;
+}
+
+.wb-chat-grouped-vals {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  flex-shrink: 0;
+}
+
+.wb-chat-bar-track {
+  position: relative;
+  height: 7px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.075);
+  overflow: visible;
+}
+
+.wb-dark .wb-chat-bar-track {
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.wb-chat-bar-fill {
+  height: 100%;
+  border-radius: 999px;
+  transition: width 0.25s ease;
+}
+
+.wb-chat-bar-mark {
+  position: absolute;
+  top: -2px;
+  width: 2px;
+  height: 11px;
+  border-radius: 1px;
+  transform: translateX(-1px);
+}
+
+.wb-chat-dual-bars {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.wb-chat-bar-sub {
+  font-size: 11px;
+  color: var(--ant-color-text-tertiary);
+  line-height: 1.35;
+}
+
+.wb-chat-mini-legend {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  color: var(--ant-color-text-secondary);
+}
+
+.wb-chat-mini-tick {
+  display: inline-block;
+  width: 2px;
+  height: 10px;
+  border-radius: 1px;
+}
+
+.wb-chat-stack-list {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.wb-chat-stack-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ant-color-text);
+  margin-bottom: 7px;
+}
+
 /* 空态横向使用场景胶囊（对齐 Apple 柔和胶囊 + 选中态 Apple Blue） */
 .wb-scene-pill {
   display: inline-flex;
