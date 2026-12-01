@@ -1539,6 +1539,18 @@ body,
   background: #f87171;
 }
 
+/* 全站表格表头与业务单号不折行约束 */
+.wb-shell .ant-table-thead > tr > th,
+.ant-drawer .ant-table-thead > tr > th {
+  white-space: nowrap;
+}
+
+.wb-code-nowrap {
+  display: inline-block;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
 /* 模块内二级视图切换条（用于目录治理/处方抽查的看板与明细分离） */
 .wb-subview-bar {
   display: flex;

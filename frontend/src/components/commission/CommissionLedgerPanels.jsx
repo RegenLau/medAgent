@@ -119,18 +119,18 @@ export function DeliveryLedgerPanel({ data, loading, viewMode = "board", onSwitc
     {
       title: "采购单号 / 日期",
       key: "order",
-      width: 146,
+      width: 134,
       render: (_, r) => (
         <div className="tabular-nums">
-          <Text strong style={{ fontSize: 12 }}>{r.order_no}</Text>
-          <div style={{ fontSize: 11, color: token.colorTextTertiary }}>{r.order_date}</div>
+          <Text strong className="wb-code-nowrap" style={{ fontSize: 12 }}>{r.order_no}</Text>
+          <div style={{ fontSize: 11, color: token.colorTextTertiary, whiteSpace: "nowrap" }}>{r.order_date}</div>
         </div>
       ),
     },
     {
       title: "医疗机构",
       key: "hospital",
-      width: 214,
+      width: 186,
       render: (_, r) => (
         <div>
           <span className="wb-hosp-name" title={r.hospital}>{r.hospital}</span>
@@ -143,22 +143,26 @@ export function DeliveryLedgerPanel({ data, loading, viewMode = "board", onSwitc
     {
       title: "药品及规格",
       key: "drug",
-      width: 178,
+      width: 186,
       render: (_, r) => (
         <div>
-          <Space size={4} wrap>
-            <Text strong style={{ fontSize: 12.5 }}>{r.common_name}</Text>
-            {r.storage_mode === "cold_chain" && <Tag color="error" style={{ marginInlineEnd: 0, fontSize: 11 }}>冷链</Tag>}
-          </Space>
-          <div style={{ fontSize: 11, color: token.colorTextTertiary }}>{r.spec}</div>
+          <Text strong style={{ fontSize: 12.5 }}>{r.common_name}</Text>
+          <Flex align="center" gap={5} wrap="wrap" style={{ marginTop: 3 }}>
+            {r.storage_mode === "cold_chain" && (
+              <Tag color="error" style={{ marginInlineEnd: 0, fontSize: 11, lineHeight: "16px", padding: "0 5px" }}>
+                冷链
+              </Tag>
+            )}
+            <span style={{ fontSize: 11.5, color: token.colorTextTertiary }}>{r.spec}</span>
+          </Flex>
         </div>
       ),
     },
-    { title: "配送企业", dataIndex: "company_name", key: "company_name", width: 168 },
+    { title: "配送企业", dataIndex: "company_name", key: "company_name", width: 150 },
     {
       title: "实配 / 计划",
       key: "qty",
-      width: 112,
+      width: 98,
       align: "right",
       render: (_, r) => (
         <div className="tabular-nums">
@@ -172,7 +176,7 @@ export function DeliveryLedgerPanel({ data, loading, viewMode = "board", onSwitc
     {
       title: "时效 / 状态",
       key: "hours_status",
-      width: 122,
+      width: 104,
       align: "center",
       render: (_, r) => (
         <Flex vertical gap={3} align="center">
@@ -189,7 +193,6 @@ export function DeliveryLedgerPanel({ data, loading, viewMode = "board", onSwitc
       title: "延迟 / 缺配主因（完整展示）",
       dataIndex: "delay_reason",
       key: "delay_reason",
-      width: 240,
       render: (v) => <div className="wb-cell-full-note">{v || "—"}</div>,
     },
     {
@@ -444,7 +447,7 @@ export function DeliveryLedgerPanel({ data, loading, viewMode = "board", onSwitc
             dataSource={filteredAlerts}
             loading={loading}
             pagination={{ pageSize: 12, hideOnSinglePage: true }}
-            scroll={{ x: 1240 }}
+            scroll={{ x: 1100 }}
             rowClassName={() => "ds-table-row-clickable"}
             onRow={(record) => ({
               onClick: () => setSelectedAlertOrder(record),

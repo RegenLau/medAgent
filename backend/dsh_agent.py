@@ -29,6 +29,19 @@ _SESSION_LOCKS_GUARD = threading.Lock()
 _SESSION_LOCKS: dict[str, threading.Lock] = {}
 MAX_LLM_IMAGES_PER_TURN = 6
 
+# 固定模板报告与结构化监测技能：默认使用关闭思考模式以大幅缩短首字等待时间
+FAST_REPORT_SKILLS: frozenset[str] = frozenset(
+    {
+        "catalog-governance-check",
+        "prescription-audit-check",
+        "syndrome-warning-report",
+        "delivery-performance-report",
+        "essential-drug-report",
+        "restock-dispatch",
+        "usage-anomaly-report",
+    }
+)
+
 PUBLIC_DATA_SOURCE_LABELS: dict[str, str] = {
     "query_catalog_governance": "医疗机构药品目录治理监测数据",
     "query_prescription_audit_sample": "湖北省医共体处方双轨抽查数据",
@@ -322,6 +335,7 @@ def build_sandbox_patch(
                     "（例如 mcp__pharmacy__*、query_*、lookup_*、get_locked_*、scope=hubei 等），必须改写为清晰易懂的中文业务数据来源名称"
                     "（如「湖北省医共体处方双轨抽查数据」「医疗机构药品目录治理监测数据」「公卫五大症候群哨点用药监测数据」「供应商药品配送履约监测数据」「国家基本药物配备使用监测数据」「重点药品库存预警与余缺撮合数据」「药品说明书与用药相互作用知识库」），"
                     "并用中文写明统计范围（如「湖北省」「咸宁市」「通城县人民医院」）；涉及说明书时统一称「药品说明书」。"
+                    "【效率规范】当主业务查询工具返回的结果已包含完整统计数据、审方依据、临床信号或调剂方案时，单次调用主业务工具后直接整理成稿，严禁循环逐药重复调用 lookup_drug_monograph 或其他无关工具。"
                     "严守医疗合规红线：处方诊断不等同于疾病发病率；替代建议仅供医师与药师评估参考。"
                 )
             },
@@ -652,6 +666,15 @@ def run_workbuddy_chat(
     else:
         # 未显式指定技能时交由模型按实际问题决定是否调用只读药学工具，不强制套用 /adhoc-topic-report
         active_skills = []
+
+    # 固定模板监测报告技能在未显式指定思考深度且非 reasoner 模型时默认关闭长思维链，提升响应速度
+    if (
+        not effective_effort
+        and effective_model != "deepseek-reasoner"
+        and len(active_skills) == 1
+        and active_skills[0] in FAST_REPORT_SKILLS
+    ):
+        effective_effort = "off"
 
     allowed_tools: list[str] = []
     tool_source_ids = active_skills or [

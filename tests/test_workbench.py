@@ -2654,6 +2654,55 @@ class PharmacyWorkbenchTests(unittest.TestCase):
         self.assertNotIn("数智人药师说明书", mcp_server.TOOL_LABELS["lookup_drug_monograph"])
         self.assertIn("药品说明书", mcp_server.TOOL_LABELS["lookup_drug_monograph"])
 
+    def test_preset_cache_fingerprint_invalidation(self):
+        fp1 = report_service.compute_data_fingerprint("hubei", "2026-11")
+        fp2 = report_service.compute_data_fingerprint("hubei", "2026-11")
+        self.assertEqual(fp1, fp2)
+
+        ck = report_service.make_preset_cache_key(
+            scope="hubei",
+            month="2026-11",
+            portal="commission",
+            skills=["syndrome-warning-report"],
+            model="deepseek-flash",
+            effort="off",
+            question="生成全省 2026-11 五大症候群预警报告",
+        )
+        report_service.save_preset_cache(
+            ck,
+            scope="hubei",
+            month="2026-11",
+            skill_id="syndrome-warning-report",
+            question="生成全省 2026-11 五大症候群预警报告",
+            data_fingerprint=fp1,
+            model="deepseek-flash",
+            payload={
+                "skill": "syndrome-warning-report",
+                "skills": ["syndrome-warning-report"],
+                "answer": "测试缓存正文",
+                "tools_used": ["query_syndrome_warning"],
+                "trace_steps": [{"tool": "query_syndrome_warning", "label": "监测五大症候群", "summary": "5项", "args": {}}],
+                "model": "deepseek-flash",
+                "scope_name": "湖北省卫生健康委员会（试点监测）",
+            },
+        )
+        hit = report_service.get_preset_cache(ck, fp1)
+        self.assertIsNotNone(hit)
+        self.assertEqual(hit["answer"], "测试缓存正文")
+
+        # 修改任意省级规则后数据指纹立即变化，旧缓存自动失效
+        with db.get_conn() as conn:
+            row = conn.execute("SELECT id, enabled FROM provincial_audit_rules ORDER BY id LIMIT 1").fetchone()
+            orig_enabled = row["enabled"]
+            conn.execute("UPDATE provincial_audit_rules SET enabled = ? WHERE id = ?", (0 if orig_enabled else 1, row["id"]))
+        try:
+            fp_changed = report_service.compute_data_fingerprint("hubei", "2026-11")
+            self.assertNotEqual(fp_changed, fp1)
+            self.assertIsNone(report_service.get_preset_cache(ck, fp_changed))
+        finally:
+            with db.get_conn() as conn:
+                conn.execute("UPDATE provincial_audit_rules SET enabled = ? WHERE id = ?", (orig_enabled, row["id"]))
+
 
 if __name__ == "__main__":
     unittest.main()

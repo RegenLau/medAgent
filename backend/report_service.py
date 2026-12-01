@@ -308,6 +308,150 @@ def delete_thread(thread_id: str, scope: str) -> bool:
     return deleted
 
 
+PRESET_CACHE_VERSION = "v2"
+
+
+def compute_data_fingerprint(scope: str, month: str) -> str:
+    """基于实时数据库关键业务表状态与技能配置计算短指纹；任一数据或规则变动都会自动失效缓存。"""
+    with get_conn() as conn:
+        rules = conn.execute(
+            "SELECT id, enabled, updated_at FROM provincial_audit_rules ORDER BY id"
+        ).fetchall()
+        shortage_stat = conn.execute(
+            "SELECT COUNT(*) AS c, COALESCE(MAX(created_at), '') AS mc, "
+            "COALESCE(MAX(resolved_at), '') AS mr, "
+            "COALESCE(SUM(CASE WHEN status = '已满足' THEN 1 ELSE 0 END), 0) AS r "
+            "FROM patient_shortage_requests"
+        ).fetchone()
+        surplus_stat = conn.execute(
+            "SELECT COUNT(*) AS c, COALESCE(MAX(r_add_time), '') AS m, "
+            "COALESCE(SUM(report_quantity), 0) AS q, "
+            "COALESCE(SUM(CAST(state AS INTEGER)), 0) AS s "
+            "FROM ygt_surplus_detail"
+        ).fetchone()
+        dispatch_stat = conn.execute(
+            "SELECT COUNT(*) AS c, COALESCE(MAX(warehouse_time), '') AS m, "
+            "COALESCE(SUM(in_quantity), 0) AS q, "
+            "COALESCE(SUM(CAST(state AS INTEGER)), 0) AS s "
+            "FROM ygt_dispatch_apply"
+        ).fetchone()
+        inv_stat = conn.execute(
+            "SELECT COUNT(*) AS c, COALESCE(SUM(inventory_num), 0) AS s "
+            "FROM his_hos_drug_inventory"
+        ).fetchone()
+        gov_stat = conn.execute(
+            "SELECT COUNT(*) AS c, "
+            "COALESCE(SUM(CASE WHEN governance_status = '待人工复核' THEN 1 ELSE 0 END), 0) AS p "
+            "FROM catalog_governance_records"
+        ).fetchone()
+        skills = conn.execute(
+            "SELECT skill_id, enabled, version, updated_at FROM ops_skills ORDER BY skill_id"
+        ).fetchall()
+        runtime = conn.execute(
+            "SELECT key, value, updated_at FROM ops_runtime_config WHERE key != 'api_key' ORDER BY key"
+        ).fetchall()
+
+    payload = {
+        "v": PRESET_CACHE_VERSION,
+        "scope": scope,
+        "month": month,
+        "rules": [(r["id"], r["enabled"], r["updated_at"]) for r in rules],
+        "shortage": dict(shortage_stat) if shortage_stat else {},
+        "surplus": dict(surplus_stat) if surplus_stat else {},
+        "dispatch": dict(dispatch_stat) if dispatch_stat else {},
+        "inv": dict(inv_stat) if inv_stat else {},
+        "gov": dict(gov_stat) if gov_stat else {},
+        "skills": [(s["skill_id"], s["enabled"], s["version"], s["updated_at"]) for s in skills],
+        "runtime": [(rt["key"], rt["value"], rt["updated_at"]) for rt in runtime],
+    }
+    raw = json.dumps(payload, ensure_ascii=False, sort_keys=True)
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:20]
+
+
+def make_preset_cache_key(
+    *,
+    scope: str,
+    month: str,
+    portal: str,
+    skills: list[str] | tuple[str, ...],
+    model: str,
+    effort: str,
+    question: str,
+) -> str:
+    norm_q = " ".join((question or "").strip().split())
+    norm_skills = ",".join(sorted(s for s in skills if s))
+    raw = f"{PRESET_CACHE_VERSION}|{scope}|{month}|{portal}|{norm_skills}|{model}|{effort}|{norm_q}"
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def get_preset_cache(cache_key: str, expected_fingerprint: str) -> dict[str, Any] | None:
+    """读取并校验数据指纹匹配的预设问数缓存；若底层数据或规则已变更则视为未命中。"""
+    with get_conn() as conn:
+        row = conn.execute(
+            "SELECT data_fingerprint, response_json FROM agent_preset_cache WHERE cache_key = ?",
+            (cache_key,),
+        ).fetchone()
+    if not row or row["data_fingerprint"] != expected_fingerprint:
+        return None
+    try:
+        data = json.loads(row["response_json"])
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(data, dict) or not data.get("answer"):
+        return None
+    return data
+
+
+def save_preset_cache(
+    cache_key: str,
+    *,
+    scope: str,
+    month: str,
+    skill_id: str,
+    question: str,
+    data_fingerprint: str,
+    model: str,
+    payload: dict[str, Any],
+) -> None:
+    """持久化真实大模型生成的单轮问数结果与数据指纹，供同口径演示秒级流式回放。"""
+    now = datetime.now().astimezone().isoformat(timespec="seconds")
+    storable = {
+        "skill": payload.get("skill") or skill_id,
+        "skills": payload.get("skills") or ([skill_id] if skill_id else []),
+        "answer": payload.get("answer") or "",
+        "thinking_text": payload.get("thinking_text") or "",
+        "tools_used": payload.get("tools_used") or [],
+        "trace_steps": payload.get("trace_steps") or [],
+        "monograph_citations": payload.get("monograph_citations") or [],
+        "model": payload.get("model") or model,
+        "reasoning_effort": payload.get("reasoning_effort") or "",
+        "scope": scope,
+        "scope_name": payload.get("scope_name") or "",
+        "month": month,
+        "can_export_brief": True,
+    }
+    with get_conn() as conn:
+        conn.execute(
+            """
+            INSERT OR REPLACE INTO agent_preset_cache(
+                cache_key, scope, month, skill_id, question, data_fingerprint,
+                model, response_json, created_at
+            ) VALUES (?,?,?,?,?,?,?,?,?)
+            """,
+            (
+                cache_key,
+                scope,
+                month,
+                skill_id,
+                question[:400],
+                data_fingerprint,
+                str(storable["model"]),
+                json.dumps(storable, ensure_ascii=False),
+                now,
+            ),
+        )
+
+
 def export_topic_brief(
     *,
     scope: str,

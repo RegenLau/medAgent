@@ -1022,7 +1022,7 @@ export default function AgentChatPane({
     );
   }, [selectedSkills, readyAttachments.length, contextPlaceholder]);
 
-  const triggerSend = (rawText, overrideSkillIds) => {
+  const triggerSend = (rawText, overrideSkillIds, fastPreset = false) => {
     if (uploadingAny) return;
     let clean = (rawText ?? inputVal).trim();
     if (!clean && !overrideSkillIds && canSendMonthlyOnly && readyAttachments.length === 0) {
@@ -1059,7 +1059,7 @@ export default function AgentChatPane({
     setPendingAttachments([]);
     onSubmitQuestion?.(clean, useSkills, {
       model: modelOverride,
-      reasoningEffort: reasoningEffortOverride,
+      reasoningEffort: reasoningEffortOverride ?? (fastPreset ? "off" : null),
       attachments: sendAttachments,
     });
   };
@@ -1638,7 +1638,7 @@ export default function AgentChatPane({
               onItemClick={({ data }) => {
                 const idx = Number(String(data.key).replace("rec-", ""));
                 const item = recommendedPrompts[idx];
-                if (item) triggerSend(item.text, item.skillId);
+                if (item) triggerSend(item.text, item.skillId, true);
               }}
             />
           </div>
@@ -1713,8 +1713,7 @@ export default function AgentChatPane({
 
     const thoughtItems = (turn.toolEvents || []).map((ev, idx) => ({
       key: `${turn.id}-tool-${idx}`,
-      title: ev.label || ev.tool,
-      description: ev.tool,
+      title: ev.label || "只读药学数据核查",
       status: "success",
       icon: <SkillIcon size={13} />,
       content: <Text style={{ fontSize: 12 }}>{ev.summary}</Text>,

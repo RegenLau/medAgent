@@ -10,6 +10,7 @@ import re
 import secrets
 import sys
 import threading
+import time
 from pathlib import Path
 from typing import Any, Literal
 
@@ -119,6 +120,7 @@ class AgentChatRequest(BaseModel):
     reasoning_effort: str | None = Field(default=None, max_length=20)
     attachment_ids: list[str] = Field(default_factory=list)
     question: str = Field(default="", max_length=2000)
+    bypass_cache: bool = False
 
 
 class AgentThreadTurnSync(BaseModel):
@@ -568,36 +570,127 @@ async def agent_chat_stream(body: AgentChatRequest, actor_ctx: dict[str, Any] = 
 
     def worker():
         try:
-            inspect_target = getattr(chat_runner, "side_effect", None)
-            if not callable(inspect_target):
-                inspect_target = chat_runner
-            sig = inspect.signature(inspect_target)
-            accepted_params = sig.parameters
-            has_var_kw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in accepted_params.values())
-            chat_kwargs: dict[str, Any] = {}
-            if body.skill_hints and (has_var_kw or "skill_hints" in accepted_params):
-                chat_kwargs["skill_hints"] = body.skill_hints
-            if has_var_kw or "session_id" in accepted_params:
-                chat_kwargs["session_id"] = sdk_session_id
-            if has_var_kw or "resume_session" in accepted_params:
-                chat_kwargs["resume_session"] = should_resume_sdk
-            if has_var_kw or "session_dir" in accepted_params:
-                chat_kwargs["session_dir"] = session_dir
-            if clean_model and (has_var_kw or "model" in accepted_params):
-                chat_kwargs["model"] = clean_model
-            if eff_effort is not None and (has_var_kw or "reasoning_effort" in accepted_params):
-                chat_kwargs["reasoning_effort"] = eff_effort
-            if resolved_attachments and (has_var_kw or "attachments" in accepted_params):
-                chat_kwargs["attachments"] = resolved_attachments
-
-            res = chat_runner(
-                target_scope,
-                prompt,
-                skill_hint=body.skill_hint,
-                month=body.month,
-                on_event=emit_and_record,
-                **chat_kwargs,
+            cache_eligible = (
+                chat_runner is dsh_agent.run_workbuddy_chat
+                and not should_resume_sdk
+                and not body.previous_turn_id
+                and not resolved_attachments
+                and not body.bypass_cache
             )
+            cache_key = ""
+            live_fingerprint = ""
+            if cache_eligible:
+                llm_cfg = ops_service.get_effective_llm_settings()
+                eff_cache_model = clean_model or str(llm_cfg.get("model") or "")
+                eff_cache_effort = eff_effort if eff_effort is not None else str(llm_cfg.get("reasoning_effort") or "")
+                if (
+                    not eff_cache_effort
+                    and eff_cache_model != "deepseek-reasoner"
+                    and len(requested_skills) == 1
+                    and requested_skills[0] in dsh_agent.FAST_REPORT_SKILLS
+                ):
+                    eff_cache_effort = "off"
+                cache_key = report_service.make_preset_cache_key(
+                    scope=target_scope,
+                    month=body.month,
+                    portal=target_portal,
+                    skills=requested_skills,
+                    model=eff_cache_model,
+                    effort=eff_cache_effort,
+                    question=clean_question,
+                )
+                live_fingerprint = report_service.compute_data_fingerprint(target_scope, body.month)
+                cached = report_service.get_preset_cache(cache_key, live_fingerprint)
+            else:
+                cached = None
+
+            if cached is not None:
+                emit_and_record({"type": "status", "message": "已核对实时数据指纹，正在流式输出核查结果..."})
+                for step in cached.get("trace_steps") or []:
+                    emit_and_record(
+                        {
+                            "type": "tool_call",
+                            "tool": step.get("tool", ""),
+                            "label": step.get("label", ""),
+                        }
+                    )
+                    time.sleep(0.06)
+                    emit_and_record(
+                        {
+                            "type": "tool_result",
+                            "tool": step.get("tool", ""),
+                            "label": step.get("label", ""),
+                            "summary": step.get("summary", ""),
+                            "args": step.get("args") or {},
+                        }
+                    )
+                cached_answer = dsh_agent.sanitize_public_text(
+                    str(cached.get("answer") or ""),
+                    scope=target_scope,
+                    scope_name=str(cached.get("scope_name") or ""),
+                )
+                chunk_size = 90
+                for offset in range(0, len(cached_answer), chunk_size):
+                    emit_and_record({"type": "token", "text": cached_answer[offset : offset + chunk_size]})
+                    time.sleep(0.015)
+
+                facts = analytics.build_monthly_facts(target_scope, body.month)
+                res = {
+                    **cached,
+                    "answer": cached_answer,
+                    "question": clean_question,
+                    "attachments": [],
+                    "sdk_session_id": "",
+                    "sdk_session_resumed": False,
+                    "cache_hit": True,
+                    "_facts": facts,
+                }
+            else:
+                inspect_target = getattr(chat_runner, "side_effect", None)
+                if not callable(inspect_target):
+                    inspect_target = chat_runner
+                sig = inspect.signature(inspect_target)
+                accepted_params = sig.parameters
+                has_var_kw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in accepted_params.values())
+                chat_kwargs: dict[str, Any] = {}
+                if body.skill_hints and (has_var_kw or "skill_hints" in accepted_params):
+                    chat_kwargs["skill_hints"] = body.skill_hints
+                if has_var_kw or "session_id" in accepted_params:
+                    chat_kwargs["session_id"] = sdk_session_id
+                if has_var_kw or "resume_session" in accepted_params:
+                    chat_kwargs["resume_session"] = should_resume_sdk
+                if has_var_kw or "session_dir" in accepted_params:
+                    chat_kwargs["session_dir"] = session_dir
+                if clean_model and (has_var_kw or "model" in accepted_params):
+                    chat_kwargs["model"] = clean_model
+                if eff_effort is not None and (has_var_kw or "reasoning_effort" in accepted_params):
+                    chat_kwargs["reasoning_effort"] = eff_effort
+                if resolved_attachments and (has_var_kw or "attachments" in accepted_params):
+                    chat_kwargs["attachments"] = resolved_attachments
+
+                res = chat_runner(
+                    target_scope,
+                    prompt,
+                    skill_hint=body.skill_hint,
+                    month=body.month,
+                    on_event=emit_and_record,
+                    **chat_kwargs,
+                )
+                if cache_eligible and cache_key and live_fingerprint and res.get("answer"):
+                    try:
+                        report_service.save_preset_cache(
+                            cache_key,
+                            scope=target_scope,
+                            month=body.month,
+                            skill_id=str(res.get("skill") or body.skill_hint or "general-chat"),
+                            question=clean_question,
+                            data_fingerprint=live_fingerprint,
+                            model=str(res.get("model") or clean_model or ""),
+                            payload=res,
+                        )
+                    except Exception:
+                        pass
+
             res["question"] = clean_question
             res["thread_id"] = thread_id
             if "attachments" not in res:

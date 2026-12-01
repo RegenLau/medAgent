@@ -445,24 +445,34 @@ export default function CommissionView({
     {
       title: "预警药品（点药名查说明书）",
       key: "drug",
-      width: 196,
+      width: 224,
       render: (_, r) => (
         <div>
-          <Flex align="center" gap={6} wrap="wrap">
-            <button
-              type="button"
-              className="wb-drug-link"
-              onClick={(e) => {
-                e.stopPropagation();
-                onOpenMonograph?.(r.std_drug_id);
-              }}
-            >
-              {r.common_name}
-            </button>
-            {r.storage_mode === "cold_chain" && <Tag color="error" style={{ marginInlineEnd: 0, fontSize: 11 }}>冷链</Tag>}
-            {r.near_expiry && <Tag color="warning" style={{ marginInlineEnd: 0, fontSize: 11 }}>近效期</Tag>}
+          <button
+            type="button"
+            className="wb-drug-link"
+            onClick={(e) => {
+              e.stopPropagation();
+              onOpenMonograph?.(r.std_drug_id);
+            }}
+          >
+            {r.common_name}
+          </button>
+          <Flex align="center" gap={5} wrap="wrap" style={{ marginTop: 3 }}>
+            {r.storage_mode === "cold_chain" && (
+              <Tag color="error" style={{ marginInlineEnd: 0, fontSize: 11, lineHeight: "16px", padding: "0 5px" }}>
+                冷链
+              </Tag>
+            )}
+            {r.near_expiry && (
+              <Tag color="warning" style={{ marginInlineEnd: 0, fontSize: 11, lineHeight: "16px", padding: "0 5px" }}>
+                近效期
+              </Tag>
+            )}
+            <span style={{ fontSize: 11.5, color: token.colorTextTertiary }}>
+              {r.spec} · {r.category_l1}
+            </span>
           </Flex>
-          <div style={{ fontSize: 11.5, color: token.colorTextTertiary }}>{r.spec} · {r.category_l1}</div>
         </div>
       ),
     },
@@ -534,11 +544,13 @@ export default function CommissionView({
     {
       title: "单号 / 时间",
       key: "req",
-      width: 162,
+      width: 218,
       render: (_, r) => (
         <div className="tabular-nums">
-          <Text strong style={{ fontSize: 12 }}>{r.request_no}</Text>
-          <div style={{ fontSize: 11, color: token.colorTextTertiary }}>{String(r.created_at || "").slice(0, 16)}</div>
+          <Text strong className="wb-code-nowrap" style={{ fontSize: 12 }}>{r.request_no}</Text>
+          <div style={{ fontSize: 11, color: token.colorTextTertiary, whiteSpace: "nowrap" }}>
+            {String(r.created_at || "").slice(0, 16)}
+          </div>
         </div>
       ),
     },
@@ -556,23 +568,27 @@ export default function CommissionView({
     {
       title: "登记品规（点药名查说明书）",
       key: "drug",
-      width: 225,
+      width: 230,
       render: (_, r) => (
         <div>
-          <Flex align="center" gap={6} wrap="wrap">
-            <button
-              type="button"
-              className="wb-drug-link"
-              onClick={(e) => {
-                e.stopPropagation();
-                onOpenMonograph?.(r.std_drug_id);
-              }}
-            >
-              {r.common_name}
-            </button>
-            {r.storage_mode === "cold_chain" && <Tag color="error" style={{ marginInlineEnd: 0, fontSize: 11 }}>冷链</Tag>}
+          <button
+            type="button"
+            className="wb-drug-link"
+            onClick={(e) => {
+              e.stopPropagation();
+              onOpenMonograph?.(r.std_drug_id);
+            }}
+          >
+            {r.common_name}
+          </button>
+          <Flex align="center" gap={5} wrap="wrap" style={{ marginTop: 3 }}>
+            {r.storage_mode === "cold_chain" && (
+              <Tag color="error" style={{ marginInlineEnd: 0, fontSize: 11, lineHeight: "16px", padding: "0 5px" }}>
+                冷链
+              </Tag>
+            )}
+            <span style={{ fontSize: 11.5, color: token.colorTextTertiary }}>{r.spec}</span>
           </Flex>
-          <div style={{ fontSize: 11.5, color: token.colorTextTertiary }}>{r.spec}</div>
         </div>
       ),
     },
@@ -625,11 +641,13 @@ export default function CommissionView({
     {
       title: "单号 / 时间",
       key: "apply",
-      width: 158,
+      width: 162,
       render: (_, r) => (
         <div className="tabular-nums">
-          <Text strong style={{ fontSize: 12 }}>{r.apply_no}</Text>
-          <div style={{ fontSize: 11, color: token.colorTextTertiary }}>{String(r.r_add_time || "").slice(0, 16)}</div>
+          <Text strong className="wb-code-nowrap" style={{ fontSize: 12 }}>{r.apply_no}</Text>
+          <div style={{ fontSize: 11, color: token.colorTextTertiary, whiteSpace: "nowrap" }}>
+            {String(r.r_add_time || "").slice(0, 16)}
+          </div>
         </div>
       ),
     },
@@ -1244,7 +1262,7 @@ export default function CommissionView({
                 dataSource={filteredInvItems}
                 loading={ledgerLoading && invItems.length === 0}
                 pagination={{ pageSize: 12, hideOnSinglePage: true }}
-                scroll={{ x: 930 }}
+                scroll={{ x: 960 }}
                 rowClassName={() => "ds-table-row-clickable"}
                 onRow={(record) => ({
                   onClick: () => setSelectedInvDetail(record),
@@ -1299,7 +1317,7 @@ export default function CommissionView({
                 dataSource={filteredShortages}
                 loading={ledgerLoading && shortages.length === 0}
                 pagination={{ pageSize: 12, hideOnSinglePage: true }}
-                scroll={{ x: 990 }}
+                scroll={{ x: 1050 }}
                 rowClassName={() => "ds-table-row-clickable"}
                 onRow={(record) => ({
                   onClick: () => setSelectedShortageDetail(record),

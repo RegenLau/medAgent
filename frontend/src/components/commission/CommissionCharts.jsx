@@ -287,9 +287,11 @@ export function StackedCompositionBar({ segments = [], totalLabel = "" }) {
                 {s.value}
                 {s.unit || ""}
               </Text>
-              <Text type="secondary" className="tabular-nums" style={{ fontSize: 11.5 }}>
-                {pct}%
-              </Text>
+              {s.unit !== "%" && (
+                <Text type="secondary" className="tabular-nums" style={{ fontSize: 11.5 }}>
+                  {pct}%
+                </Text>
+              )}
             </Flex>
           );
         })}

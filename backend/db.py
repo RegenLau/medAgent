@@ -323,6 +323,19 @@ CREATE TABLE IF NOT EXISTS agent_attachments (
     created_at TEXT NOT NULL
 );
 
+-- 13D. 预设问数结果缓存表（按数据指纹自动校验与失效，不存假数据）
+CREATE TABLE IF NOT EXISTS agent_preset_cache (
+    cache_key TEXT PRIMARY KEY,
+    scope TEXT NOT NULL,
+    month TEXT NOT NULL,
+    skill_id TEXT NOT NULL,
+    question TEXT NOT NULL,
+    data_fingerprint TEXT NOT NULL,
+    model TEXT NOT NULL,
+    response_json TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
 -- 14. 运营后台：角色与权限矩阵表
 CREATE TABLE IF NOT EXISTS ops_roles (
     role_id TEXT PRIMARY KEY,
