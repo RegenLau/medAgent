@@ -26,6 +26,7 @@ from .charts import (
     render_risk_restock_chart,
 )
 from .config import REDHEAD_TITLE
+from .dsh_agent import format_tools_as_sources, sanitize_public_text
 
 CRIMSON_HEX = "C00000"
 CRIMSON_RGB = RGBColor(0xC0, 0x00, 0x00)
@@ -635,20 +636,27 @@ def _render_topic_brief(
 
     citations = draft.get("monograph_citations", [])
     if citations:
-        _add_h1(doc, "三、AI 数智人药师说明书依据")
+        _add_h1(doc, "三、药品说明书依据")
         c_rows = [["涉及药品", "引用说明书栏目", "原文摘录与修订版本"]]
         for c in citations:
             c_rows.append([c.get("drug", ""), c.get("field", ""), c.get("excerpt", "")])
         _add_data_table(doc, c_rows, [3.2, 3.0, 9.4], center_from=1)
 
     _add_h1(doc, "四、跟进处置建议与合规说明")
-    _add_body(doc, draft.get("recommendations", "建议由责任医疗机构药剂科结合临床实际复核确认后，通过医共体余缺调度或采购流程落实。"))
+    _add_body(
+        doc,
+        sanitize_public_text(
+            draft.get("recommendations", "建议由责任医疗机构药剂科结合临床实际复核确认后，通过医共体余缺调度或采购流程落实。"),
+            scope=str(facts.get("scope") or ""),
+            scope_name=str(facts.get("scope_name") or ""),
+        ),
+    )
 
-    tools_used = draft.get("tools_used", [])
+    source_labels = format_tools_as_sources(draft.get("tools_used", []))
     _add_callout_box(
         doc,
-        "智能体调用与合规留痕",
-        f"本专报由「药事智能体」在只读沙箱中调用工具（{'、'.join(tools_used) if tools_used else '药事数据与说明书工具'}）生成，处方身份证已去标识化；所有备选及调剂建议须由医师/药师复核确认。",
+        "数据来源与合规留痕",
+        f"本专报由「药事智能体」基于只读数据来源（{'、'.join(source_labels) if source_labels else '药事监测数据与药品说明书知识库'}）核查生成，处方身份证已去标识化；所有备选及调剂建议须由医师/药师复核确认。",
     )
 
 
@@ -682,7 +690,14 @@ def _render_plain_report(
     _add_body(doc, f"分析问题：{question}", indent=False, color=MUTED_RGB, size=10.5)
 
     _add_h1(doc, "一、分析结论")
-    _add_markdown_content(doc, draft.get("answer", draft.get("overview", "")))
+    _add_markdown_content(
+        doc,
+        sanitize_public_text(
+            draft.get("answer", draft.get("overview", "")),
+            scope=str(facts.get("scope") or ""),
+            scope_name=str(facts.get("scope_name") or ""),
+        ),
+    )
 
     key_metrics = draft.get("key_metrics", [])
     if key_metrics:
@@ -707,11 +722,11 @@ def _render_plain_report(
             c_rows.append([c.get("drug", ""), c.get("field", ""), c.get("excerpt", "")])
         _add_data_table(doc, c_rows, [3.2, 3.0, 9.4], center_from=1)
 
-    tools_used = draft.get("tools_used", [])
+    source_labels = format_tools_as_sources(draft.get("tools_used", []))
     _add_h2(doc, "附注：数据口径与安全说明")
     _add_body(
         doc,
-        ("记录的只读工具：" + "、".join(tools_used) + "。" if tools_used else "手工草稿，无工具执行回执。")
+        ("核查数据来源：" + "、".join(source_labels) + "。" if source_labels else "手工草稿，暂无核查数据来源回执。")
         + "表内指标取自统计快照，分析正文待人工复核。处方明细身份证号已脱敏；临床备选与跨院调剂建议须经医疗机构医师与药师评估确认。",
         indent=False,
         color=MUTED_RGB,

@@ -1108,7 +1108,7 @@ export default function TransferDispatchPanel({
                 </Space>
                 <Divider style={{ margin: "10px 0" }} />
                 <Text type="secondary" style={{ fontSize: 12 }}>
-                  依据：{pack.monograph_source || "AI 数智人药师说明书与 DDI 知识库"}。
+                  依据：{pack.monograph_source || "药品说明书与 DDI 知识库"}。
                 </Text>
               </Card>
 

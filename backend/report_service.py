@@ -551,7 +551,7 @@ def _render_takeaway_samples(directory: Path, prov_facts: dict, hf_facts: dict, 
         "overview": f"2026年11月1日至11月28日，本次纳入试点监测的{prov_facts['hospital_count']}家医疗机构（{prov_org_names}）共新增患者缺药登记{pk['registered']}笔，涉及{pk['varieties']}个标准品规；截至11月28日已满足{pk['resolved']}笔，满足率{pk['resolve_rate']}%，未满足{pk['pending']}笔。其中儿童用药需求{pk['pediatric_requests']}笔、老年用药需求{pk['elderly_requests']}笔，缺药压力集中于儿童退热与呼吸品种。",
         "disease_population_analysis": "结合脱敏门急诊处方消耗数据，11月急性上呼吸道感染、肺炎支原体肺炎及支气管哮喘相关处方量较9月显著抬升，带动全身用抗感染药、解热镇痛与呼吸系统用药需求走高。统计按AI数智人药师单归属治疗大类汇总，不重复累加；处方诊断变化仅反映门急诊用药需求结构，不等同于区域疾病发病率。",
         "forecast_and_matching": f"融合近14天门急诊处方趋势与患者未满足缺药修正，试点机构共有断货高危品规{pi['high_risk_count']}条、库存预警{pi['medium_risk_count']}条、临期批次{pi['near_expiry_count']}条。容美镇中心卫生院布洛芬混悬液、鹤峰中心医院孟鲁司特钠咀嚼片及隽水镇社区卫生服务中心盐酸二甲双胍片处于断货高危，建议优先通过医共体内及跨医共体余缺撮合调剂；预混胰岛素调剂须全程核查2-8℃冷链温控记录，二甲双胍不同规格及缓释片须严守剂型与换算红线。",
-        "followup_actions": "依托AI数智人药师说明书与DDI库核查要点，各院启用缺药备选目录时须严防布洛芬混悬液备选（对乙酰氨基酚混悬液）与含对乙酰氨基酚复方感冒药重复用药，支原体肺炎不得以头孢克肟替代阿奇霉素，二甲双胍不同规格与缓释片须由医师重开处方。建议鹤峰与通城两地医共体牵头院本周内完成高危儿科药与胰岛素冷链调剂复核。",
+        "followup_actions": "依托药品说明书与DDI库核查要点，各院启用缺药备选目录时须严防布洛芬混悬液备选（对乙酰氨基酚混悬液）与含对乙酰氨基酚复方感冒药重复用药，支原体肺炎不得以头孢克肟替代阿奇霉素，二甲双胍不同规格与缓释片须由医师重开处方。建议鹤峰与通城两地医共体牵头院本周内完成高危儿科药与胰岛素冷链调剂复核。",
     }
     p1 = directory / SAMPLE_FILES[0]
     render_redhead_docx(p1, prov_facts, prov_draft, template_type="provincial_monthly", snapshot_id=snapshot_id)

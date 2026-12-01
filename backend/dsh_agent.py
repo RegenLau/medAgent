@@ -29,6 +29,105 @@ _SESSION_LOCKS_GUARD = threading.Lock()
 _SESSION_LOCKS: dict[str, threading.Lock] = {}
 MAX_LLM_IMAGES_PER_TURN = 6
 
+PUBLIC_DATA_SOURCE_LABELS: dict[str, str] = {
+    "query_catalog_governance": "医疗机构药品目录治理监测数据",
+    "query_prescription_audit_sample": "湖北省医共体处方双轨抽查数据",
+    "query_syndrome_warning": "公卫五大症候群哨点用药监测数据",
+    "query_delivery_performance": "供应商药品配送履约监测数据",
+    "query_essential_drug_analysis": "国家基本药物配备使用监测数据",
+    "query_usage_anomaly": "药品药理分类用量异动监测数据",
+    "query_supply_shortage": "患者缺药登记闭环台账",
+    "query_inventory_forecast": "重点药品库存预警与余缺撮合数据",
+    "query_prescription_demand": "脱敏门急诊处方消耗监测数据",
+    "lookup_drug_monograph": "药品说明书与用药相互作用知识库",
+    "get_locked_monthly_facts": "本期月度药事供需监测快照",
+    "monthly_summary": "月度缺药与供需监测汇总数据",
+    "render_redhead_docx": "药事分析报告生成引擎",
+}
+
+PUBLIC_TABLE_LABELS: dict[str, str] = {
+    "catalog_governance_records": "医疗机构药品目录治理台账",
+    "prescription_audit_samples": "医共体处方抽查脱敏样本库",
+    "provincial_audit_rules": "湖北省自定义审核规则库",
+    "drug_monographs": "药品说明书知识库",
+    "drug_interactions": "用药相互作用（DDI）知识库",
+    "drug_master": "国家标准药品主数据目录",
+    "patient_shortage_requests": "患者缺药登记台账",
+    "hospital_inventory": "医疗机构实时库存台账",
+    "surplus_reports": "医院余缺上报与调剂台账",
+    "delivery_orders": "药品采购配送履约单据库",
+    "prescription_records": "脱敏门急诊处方消耗库",
+}
+
+PUBLIC_SCOPE_LABELS: dict[str, str] = {
+    "hubei": "湖北省",
+    "CITY_4212": "咸宁市",
+    "CITY_4228": "恩施州",
+    "COUNTY_421222": "通城县",
+    "COUNTY_422828": "鹤峰县",
+    "hf_lead": "鹤峰中心医院",
+    "hf_rm": "鹤峰县容美镇中心卫生院",
+    "hf_zm": "鹤峰县走马镇中心卫生院",
+    "tc_lead": "通城县人民医院",
+    "tc_js": "通城县隽水镇社区卫生服务中心",
+    "tc_ms": "通城县麦市镇卫生院",
+}
+
+_ALL_SOURCE_ALIASES: dict[str, str] = {**PUBLIC_DATA_SOURCE_LABELS, **PUBLIC_TABLE_LABELS}
+_KNOWN_IDENT_RE = re.compile(
+    r"`?(?:mcp__pharmacy__)?("
+    + "|".join(sorted((re.escape(k) for k in _ALL_SOURCE_ALIASES), key=len, reverse=True))
+    + r")`?",
+)
+_GENERIC_MCP_RE = re.compile(r"`?mcp__[A-Za-z0-9_]+__([A-Za-z0-9_]+)`?")
+_SCOPE_CODE_RE = re.compile(r"(?i)\bscope\s*=\s*`?[\"']?([A-Za-z0-9_-]+)[\"']?`?")
+_AI_MONOGRAPH_RE = re.compile(r"AI\s*数智人药师说明书")
+_CJK_SPACE_RE = re.compile(r"([\u4e00-\u9fff])\s+([\u4e00-\u9fff])")
+
+
+def format_tools_as_sources(tools_used: list[str] | tuple[str, ...]) -> list[str]:
+    """将底层只读工具名转换为可读的中文业务数据来源名称（去重保序）。"""
+    labels: list[str] = []
+    for raw in tools_used or []:
+        key = str(raw or "").strip().removeprefix("mcp__pharmacy__")
+        if not key:
+            continue
+        label = PUBLIC_DATA_SOURCE_LABELS.get(key) or PUBLIC_TABLE_LABELS.get(key) or key
+        if label not in labels:
+            labels.append(label)
+    return labels
+
+
+def sanitize_public_text(text: str, *, scope: str = "", scope_name: str = "") -> str:
+    """清理模型输出中残留的底层 MCP 工具名、数据表名、scope 编码与旧版说明书称谓。"""
+    if not text:
+        return text
+
+    def _replace_ident(match: re.Match[str]) -> str:
+        ident = match.group(1)
+        return _ALL_SOURCE_ALIASES.get(ident, ident)
+
+    def _replace_generic_mcp(match: re.Match[str]) -> str:
+        short = match.group(1)
+        return _ALL_SOURCE_ALIASES.get(short, "药事监测数据平台")
+
+    def _replace_scope(match: re.Match[str]) -> str:
+        code = match.group(1)
+        readable = PUBLIC_SCOPE_LABELS.get(code)
+        if not readable and code == scope and scope_name:
+            readable = scope_name
+        return f"统计范围：{readable or code}"
+
+    cleaned = _KNOWN_IDENT_RE.sub(_replace_ident, text)
+    cleaned = _GENERIC_MCP_RE.sub(_replace_generic_mcp, cleaned)
+    cleaned = _SCOPE_CODE_RE.sub(_replace_scope, cleaned)
+    cleaned = _AI_MONOGRAPH_RE.sub("药品说明书", cleaned)
+    # 剥离反引号后消除中文词之间多出的单个空格（如「经 药品说明书 核对」）
+    if cleaned != text:
+        cleaned = _CJK_SPACE_RE.sub(r"\1\2", cleaned)
+        cleaned = _CJK_SPACE_RE.sub(r"\1\2", cleaned)
+    return cleaned
+
 
 def _get_session_lock(session_id: str) -> threading.Lock:
     with _SESSION_LOCKS_GUARD:
@@ -216,9 +315,13 @@ def build_sandbox_patch(
             "config": {
                 "personaPrefix": (
                     "你是部署在湖北省卫健委大数据中心架构下的「药事智能体」，"
-                    "依托云药房库存与余缺数据、脱敏门急诊处方消耗数据及 AI 数智人药师说明书与 DDI 知识库，提供专业药品供需监测、缺药备选核查与智能备药分析。"
+                    "依托云药房库存与余缺数据、脱敏门急诊处方消耗数据及药品说明书与 DDI 知识库，提供专业药品供需监测、缺药备选核查与智能备药分析。"
                     "当问题涉及院内或省内实时库存、缺药登记、处方消耗、余缺撮合或药品说明书与相互作用核查时，必须先调用对应的只读药学 MCP 工具获取真实数据后再作答，绝不编造数字；"
                     "若用户仅要求识别或解读上传的图片/附件，或提出与院内/省内业务数据库无关的问题，请直接依据实际内容作答，不要无关调用药学查询工具。"
+                    "【数据来源与措辞规范】在呈现给用户的正文、引用框、表格和「数据来源」说明中，绝不输出任何底层工具名、函数名、数据库表名或英文参数代码"
+                    "（例如 mcp__pharmacy__*、query_*、lookup_*、get_locked_*、scope=hubei 等），必须改写为清晰易懂的中文业务数据来源名称"
+                    "（如「湖北省医共体处方双轨抽查数据」「医疗机构药品目录治理监测数据」「公卫五大症候群哨点用药监测数据」「供应商药品配送履约监测数据」「国家基本药物配备使用监测数据」「重点药品库存预警与余缺撮合数据」「药品说明书与用药相互作用知识库」），"
+                    "并用中文写明统计范围（如「湖北省」「咸宁市」「通城县人民医院」）；涉及说明书时统一称「药品说明书」。"
                     "严守医疗合规红线：处方诊断不等同于疾病发病率；替代建议仅供医师与药师评估参考。"
                 )
             },
@@ -427,8 +530,14 @@ def run_monthly_report_skill(
             if not ok:
                 raise ValueError(f"正文包含快照以外的未核验数字（{', '.join(unknown_nums[:6])}），已拦截出稿，请重试。")
 
+        sanitized_draft = {
+            k: sanitize_public_text(v, scope=scope, scope_name=facts.get("scope_name", ""))
+            if isinstance(v, str)
+            else v
+            for k, v in draft.model_dump().items()
+        }
         return {
-            "draft": draft.model_dump(),
+            "draft": sanitized_draft,
             "tools_used": [t["tool"] for t in traces],
             "trace_steps": traces,
             "verified_numbers": False,  # 自由文本仅通过数值筛查，仍需人工复核。
@@ -637,6 +746,14 @@ def run_workbuddy_chat(
                 if mapped:
                     if mapped["type"] == "token":
                         emitted_text_started = True
+                        mapped = {
+                            **mapped,
+                            "text": sanitize_public_text(
+                                mapped["text"],
+                                scope=scope,
+                                scope_name=facts.get("scope_name", ""),
+                            ),
+                        }
                     emit(mapped)
 
             full_prompt = build_chat_prompt(active_skills, month, question, attachments=att_list or None)
@@ -700,7 +817,11 @@ def run_workbuddy_chat(
             if result.finish_reason != "completed":
                 raise RuntimeError(f"药事智能体未完成回答：{result.final_response or result.finish_reason}")
 
-            answer = (result.final_response or "").strip()
+            answer = sanitize_public_text(
+                (result.final_response or "").strip(),
+                scope=scope,
+                scope_name=facts.get("scope_name", ""),
+            )
             traces = _read_trace(trace_file)
             actual_tools = {t["tool"] for t in traces}
             missing_tools = []

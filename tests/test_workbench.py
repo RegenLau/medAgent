@@ -2625,6 +2625,35 @@ class PharmacyWorkbenchTests(unittest.TestCase):
             finally:
                 mcp_server.SCOPE = orig_scope
 
+    def test_public_data_source_sanitization_and_monograph_wording(self):
+        from backend import mcp_server
+
+        raw = (
+            "数据来源：`mcp__pharmacy__query_prescription_audit_sample`"
+            "（scope=`hubei`，月份 2026-11，**数据截至 2026-11-28**）；"
+            "说明书条款经 `mcp__pharmacy__lookup_drug_monograph` 与 `drug_monographs` 逐条核对，"
+            "依据 AI 数智人药师说明书与 AI数智人药师说明书。"
+        )
+        cleaned = dsh_agent.sanitize_public_text(raw, scope="hubei", scope_name="湖北省卫生健康委员会（试点监测）")
+        self.assertNotIn("mcp__pharmacy__", cleaned)
+        self.assertNotIn("query_prescription_audit_sample", cleaned)
+        self.assertNotIn("lookup_drug_monograph", cleaned)
+        self.assertNotIn("drug_monographs", cleaned)
+        self.assertNotIn("scope=", cleaned)
+        self.assertNotIn("AI 数智人药师说明书", cleaned)
+        self.assertNotIn("AI数智人药师说明书", cleaned)
+        self.assertIn("湖北省医共体处方双轨抽查数据", cleaned)
+        self.assertIn("统计范围：湖北省", cleaned)
+        self.assertIn("药品说明书与用药相互作用知识库", cleaned)
+        self.assertIn("药品说明书", cleaned)
+
+        self.assertEqual(
+            dsh_agent.format_tools_as_sources(["query_prescription_audit_sample", "lookup_drug_monograph"]),
+            ["湖北省医共体处方双轨抽查数据", "药品说明书与用药相互作用知识库"],
+        )
+        self.assertNotIn("数智人药师说明书", mcp_server.TOOL_LABELS["lookup_drug_monograph"])
+        self.assertIn("药品说明书", mcp_server.TOOL_LABELS["lookup_drug_monograph"])
+
 
 if __name__ == "__main__":
     unittest.main()
