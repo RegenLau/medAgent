@@ -3710,6 +3710,7 @@ def get_syndrome_warning(scope: str, month: str = DEFAULT_MONTH) -> dict[str, An
     cur_acc: dict[str, dict[str, Any]] = {}
     trend_acc: dict[str, dict[str, float]] = defaultdict(lambda: defaultdict(float))
     resp_by_region: dict[tuple[str, str], dict[str, float]] = defaultdict(lambda: {"cur": 0.0, "prev": 0.0, "yoy": 0.0})
+    syn_by_org: dict[str, list[dict[str, Any]]] = defaultdict(list)
 
     admin_meta = COMMISSION_ADMIN_SCOPE_MAP.get(scope)
     if scope == PROVINCE_SCOPE:
@@ -3747,14 +3748,38 @@ def get_syndrome_warning(scope: str, month: str = DEFAULT_MONTH) -> dict[str, An
                     "clinical_signal": r["clinical_signal"],
                 }
             acc = cur_acc[code]
-            acc["current_qty"] += float(r["current_qty"])
-            acc["prev_qty"] += float(r["prev_qty"])
-            acc["yoy_qty"] += float(r["yoy_qty"])
+            o_cur = float(r["current_qty"])
+            o_prev = float(r["prev_qty"])
+            o_yoy = float(r["yoy_qty"])
+            acc["current_qty"] += o_cur
+            acc["prev_qty"] += o_prev
+            acc["yoy_qty"] += o_yoy
+
+            o_meta = org_map.get(r["std_org_id"], {})
+            o_mom_p = round((o_cur - o_prev) / o_prev * 100, 1) if o_prev > 0 else None
+            o_yoy_p = round((o_cur - o_yoy) / o_yoy * 100, 1) if o_yoy > 0 else None
+            o_lvl, o_lbl = _syndrome_alert_level(o_yoy_p, o_mom_p)
+            syn_by_org[code].append(
+                {
+                    "std_org_id": r["std_org_id"],
+                    "hospital": o_meta.get("dept_name", r["std_org_id"]),
+                    "hosp_level": o_meta.get("hosp_level", ""),
+                    "ygt_name": o_meta.get("ygt_name", ""),
+                    "area_name": o_meta.get("area_name", ""),
+                    "current_qty": round(o_cur, 1),
+                    "prev_qty": round(o_prev, 1),
+                    "yoy_qty": round(o_yoy, 1),
+                    "mom_pct": o_mom_p,
+                    "yoy_pct": o_yoy_p,
+                    "alert_level": o_lvl,
+                    "alert_label": o_lbl,
+                }
+            )
             if code == "respiratory_fever":
                 rk = _reg(r["std_org_id"])
-                resp_by_region[rk]["cur"] += float(r["current_qty"])
-                resp_by_region[rk]["prev"] += float(r["prev_qty"])
-                resp_by_region[rk]["yoy"] += float(r["yoy_qty"])
+                resp_by_region[rk]["cur"] += o_cur
+                resp_by_region[rk]["prev"] += o_prev
+                resp_by_region[rk]["yoy"] += o_yoy
 
     syndromes: list[dict[str, Any]] = []
     for code in syn_order:
@@ -3769,6 +3794,10 @@ def get_syndrome_warning(scope: str, month: str = DEFAULT_MONTH) -> dict[str, An
         lvl, lbl = _syndrome_alert_level(yoy_pct, mom_pct)
         momentum = 1.0 + max(-0.08, min(0.28, ((mom_pct or 0.0) / 100.0) * 0.55))
         next_q = round(cur_q * momentum, 1)
+        hospitals_list = sorted(
+            syn_by_org.get(code, []),
+            key=lambda x: (-(x["yoy_pct"] or 0), -x["current_qty"]),
+        )
         syndromes.append(
             {
                 "syndrome_code": code,
@@ -3783,6 +3812,11 @@ def get_syndrome_warning(scope: str, month: str = DEFAULT_MONTH) -> dict[str, An
                 "next_month_forecast_qty": next_q,
                 "sentinel_drugs": acc["sentinel_drugs"],
                 "clinical_signal": acc["clinical_signal"],
+                "by_hospital": hospitals_list,
+                "monthly_series": [
+                    {"month": mm, "qty": round(trend_acc[mm].get(code, 0.0), 1)}
+                    for mm in trend_months
+                ],
             }
         )
 
@@ -3910,6 +3944,7 @@ def get_essential_drug_analysis(scope: str, month: str = DEFAULT_MONTH) -> dict[
     }
     cat_use: dict[str, dict[str, float]] = defaultdict(lambda: {"qty": 0.0, "ess_qty": 0.0, "amt": 0.0, "ess_amt": 0.0})
     non_ess_drugs: dict[str, dict[str, Any]] = {}
+    org_drug_details: dict[str, list[dict[str, Any]]] = defaultdict(list)
     trend_use: dict[str, dict[str, float]] = defaultdict(lambda: {"qty": 0.0, "ess_qty": 0.0, "amt": 0.0, "ess_amt": 0.0})
 
     for r in pres_rows:
@@ -3932,6 +3967,19 @@ def get_essential_drug_analysis(scope: str, month: str = DEFAULT_MONTH) -> dict[
             cu = cat_use[r["category_l1"]]
             cu["qty"] += qty
             cu["amt"] += amt
+            org_drug_details[r["std_org_id"]].append(
+                {
+                    "std_drug_id": r["std_drug_id"],
+                    "common_name": r["common_name"],
+                    "spec": r["spec"],
+                    "pkg_unit": r["pkg_unit"],
+                    "category_l1": r["category_l1"],
+                    "is_essential_drug": is_ess,
+                    "pres_cnt": int(pres),
+                    "qty": round(qty, 1),
+                    "amt": round(amt, 1),
+                }
+            )
             if is_ess:
                 ou["ess_pres"] += pres
                 ou["ess_qty"] += qty
@@ -3970,6 +4018,7 @@ def get_essential_drug_analysis(scope: str, month: str = DEFAULT_MONTH) -> dict[
         is_ok = eq_rate >= target_eq and qty_rate >= target_use
         if is_ok:
             compliant_cnt += 1
+        hosp_drugs = sorted(org_drug_details.get(oid, []), key=lambda x: (-x["amt"], -x["qty"]))
         by_hospital.append(
             {
                 "std_org_id": oid,
@@ -3987,6 +4036,7 @@ def get_essential_drug_analysis(scope: str, month: str = DEFAULT_MONTH) -> dict[
                 "total_amount": round(u_info["amt"], 1),
                 "essential_amount": round(u_info["ess_amt"], 1),
                 "compliance_status": "达标" if is_ok else "待提升",
+                "drugs": hosp_drugs,
             }
         )
     by_hospital.sort(key=lambda x: (0 if x["compliance_status"] == "待提升" else 1, x["qty_share_pct"]))

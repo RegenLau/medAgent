@@ -128,6 +128,8 @@ export default function AdminLayout({
   pageTitle,
   scrollResetKey = "",
   headerExtra = null,
+  headerViewSwitch = null,
+  headerPrimaryAction = null,
   isChatView = false,
   hideChatSidebar = false,
   isDark = false,
@@ -653,6 +655,15 @@ export default function AdminLayout({
                     <span className="wb-metric-dot" />
                     <span>实时快照 · {boot?.snapshot_date || "2026-11-28"}</span>
                   </span>
+                )}
+
+                {headerViewSwitch}
+
+                {headerPrimaryAction && (
+                  <>
+                    <span className="wb-topbar-divider" aria-hidden="true" />
+                    {headerPrimaryAction}
+                  </>
                 )}
               </div>
             </header>

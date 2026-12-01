@@ -17,6 +17,18 @@ body,
   -moz-osx-font-smoothing: grayscale;
 }
 
+:root {
+  --wb-accent: #0071e3;
+  --wb-accent-hover: #0062c4;
+  --wb-accent-soft: rgba(0, 113, 227, 0.08);
+  --wb-text: #111827;
+  --wb-text-2: #4b5563;
+  --wb-text-3: #8b92a2;
+  --wb-surface-sub: #f6f7f9;
+  --wb-pill-bg: #eff0f3;
+  --wb-border: rgba(15, 23, 42, 0.065);
+}
+
 .tabular-nums {
   font-variant-numeric: tabular-nums;
 }
@@ -660,7 +672,7 @@ body,
   flex-shrink: 0;
 }
 
-/* 顶栏胶囊视图切换器（对齐 .ha-view-switch） */
+/* 顶栏胶囊视图切换器（对齐缺药登记后台 .ha-view-switch，含图标与主蓝选中高亮） */
 .wb-header-tabs {
   display: inline-flex;
   align-items: center;
@@ -668,8 +680,8 @@ body,
   padding: 3px;
   gap: 2px;
   border-radius: 999px;
-  background: #e4e7ee;
-  border: 1px solid rgba(15, 23, 42, 0.06);
+  background: #dfe3ec;
+  border: 1px solid rgba(15, 23, 42, 0.08);
   flex-shrink: 0;
   max-width: 100%;
   overflow-x: auto;
@@ -678,7 +690,7 @@ body,
 
 .wb-dark .wb-header-tabs {
   background: #252831;
-  border-color: rgba(255, 255, 255, 0.08);
+  border-color: rgba(255, 255, 255, 0.1);
 }
 
 .wb-header-tabs::-webkit-scrollbar {
@@ -688,10 +700,10 @@ body,
 .wb-header-tab {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
   flex-shrink: 0;
   height: 28px;
-  padding: 0 13px;
+  padding: 0 14px;
   border: 0;
   border-radius: 999px;
   background: transparent;
@@ -704,19 +716,79 @@ body,
   transition: background-color 0.14s ease, color 0.14s ease, box-shadow 0.14s ease;
 }
 
+.wb-header-tab-icon {
+  display: inline-flex;
+  align-items: center;
+  font-size: 13px;
+  color: var(--wb-text-3);
+  transition: color 0.14s ease;
+}
+
 .wb-header-tab:hover {
   color: var(--wb-text);
 }
 
+.wb-header-tab:hover .wb-header-tab-icon {
+  color: var(--wb-text-2);
+}
+
 .wb-header-tab.is-active {
   background: var(--wb-surface);
-  color: var(--wb-text);
+  color: var(--wb-accent);
   font-weight: 600;
-  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.12), 0 1px 1px rgba(15, 23, 42, 0.04);
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.14), inset 0 0 0 1px rgba(0, 113, 227, 0.18);
+}
+
+.wb-header-tab.is-active .wb-header-tab-icon {
+  color: var(--wb-accent);
 }
 
 .wb-dark .wb-header-tab.is-active {
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35), inset 0 0 0 1px rgba(41, 151, 255, 0.32);
+}
+
+.wb-topbar-divider {
+  width: 1px;
+  height: 18px;
+  background: rgba(15, 23, 42, 0.12);
+  margin: 0 2px;
+  flex-shrink: 0;
+}
+
+.wb-dark .wb-topbar-divider {
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.wb-primary-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--wb-accent);
+  color: #ffffff;
+  font-size: 13.5px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  box-shadow: 0 1px 2px rgba(0, 113, 227, 0.25);
+  transition: background-color 0.14s ease, opacity 0.14s ease, transform 0.1s ease;
+}
+
+.wb-primary-btn:hover:not(:disabled) {
+  background: var(--wb-accent-hover);
+}
+
+.wb-primary-btn:active:not(:disabled) {
+  transform: scale(0.985);
+}
+
+.wb-primary-btn:focus-visible {
+  outline: 2px solid var(--wb-accent);
+  outline-offset: 2px;
 }
 
 /* 顶栏辖区胶囊与月份胶囊 */
@@ -942,21 +1014,304 @@ body,
   background: var(--wb-row-hover) !important;
 }
 
+/* 符合 Ant Design / Ant Design X 规范的分段器（8px 圆角轨道 + 6px 白色激活块） */
 .wb-shell .ant-segmented {
   background: var(--wb-pill-bg);
-  border-radius: 999px;
-  padding: 3px;
+  border-radius: 8px;
+  padding: 2px;
 }
 
 .wb-shell .ant-segmented .ant-segmented-item,
 .wb-shell .ant-segmented .ant-segmented-thumb {
-  border-radius: 999px;
+  border-radius: 6px;
 }
 
 .wb-shell .ant-segmented .ant-segmented-item-selected {
   background: var(--wb-surface);
-  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.09);
+  color: var(--wb-text);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
   font-weight: 600;
+}
+
+/* 卡片内标准 Ant Design Tabs 切换标签（下划线主蓝指示条 + 轻灰数量徽标） */
+.wb-card-tabs.ant-tabs > .ant-tabs-nav {
+  margin-bottom: 14px;
+}
+
+.wb-card-tabs.ant-tabs > .ant-tabs-nav::before {
+  border-bottom-color: var(--wb-divider);
+}
+
+.wb-card-tabs.ant-tabs .ant-tabs-tab {
+  padding: 10px 4px;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--wb-text-2);
+}
+
+.wb-card-tabs.ant-tabs .ant-tabs-tab + .ant-tabs-tab {
+  margin-left: 24px;
+}
+
+.wb-card-tabs.ant-tabs .ant-tabs-tab-active .ant-tabs-tab-btn {
+  color: var(--wb-accent) !important;
+  font-weight: 600;
+}
+
+.wb-card-tabs.ant-tabs .ant-tabs-ink-bar {
+  height: 2px;
+  border-radius: 2px;
+  background: var(--wb-accent);
+}
+
+.wb-tab-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 19px;
+  margin-left: 6px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--wb-pill-bg);
+  color: var(--wb-text-2);
+  font-size: 11.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.wb-card-tabs.ant-tabs .ant-tabs-tab-active .wb-tab-count {
+  background: var(--wb-accent-soft);
+  color: var(--wb-accent);
+}
+
+/* 全站语义 Tag 高对比浅底色板（解决绿色等标签底色偏深、文字不清问题） */
+.wb-shell .ant-tag {
+  border-radius: 6px;
+  font-weight: 500;
+  border-color: transparent;
+}
+
+.wb-shell .ant-tag-success,
+.wb-shell .ant-tag-green {
+  background: rgba(5, 150, 105, 0.1) !important;
+  color: #047857 !important;
+  border-color: transparent !important;
+}
+
+.wb-dark.wb-shell .ant-tag-success,
+.wb-dark.wb-shell .ant-tag-green {
+  background: rgba(52, 211, 153, 0.16) !important;
+  color: #34d399 !important;
+}
+
+.wb-shell .ant-tag-error,
+.wb-shell .ant-tag-red {
+  background: rgba(220, 38, 38, 0.09) !important;
+  color: #b91c1c !important;
+  border-color: transparent !important;
+}
+
+.wb-dark.wb-shell .ant-tag-error,
+.wb-dark.wb-shell .ant-tag-red {
+  background: rgba(248, 113, 113, 0.16) !important;
+  color: #fca5a5 !important;
+}
+
+.wb-shell .ant-tag-warning,
+.wb-shell .ant-tag-orange {
+  background: rgba(217, 119, 6, 0.11) !important;
+  color: #b45309 !important;
+  border-color: transparent !important;
+}
+
+.wb-dark.wb-shell .ant-tag-warning,
+.wb-dark.wb-shell .ant-tag-orange {
+  background: rgba(245, 158, 11, 0.16) !important;
+  color: #fbbf24 !important;
+}
+
+.wb-shell .ant-tag-volcano {
+  background: rgba(234, 88, 12, 0.1) !important;
+  color: #c2410c !important;
+  border-color: transparent !important;
+}
+
+.wb-dark.wb-shell .ant-tag-volcano {
+  background: rgba(251, 146, 60, 0.16) !important;
+  color: #fdba74 !important;
+}
+
+.wb-shell .ant-tag-processing,
+.wb-shell .ant-tag-blue {
+  background: rgba(0, 113, 227, 0.09) !important;
+  color: #005bb5 !important;
+  border-color: transparent !important;
+}
+
+.wb-dark.wb-shell .ant-tag-processing,
+.wb-dark.wb-shell .ant-tag-blue {
+  background: rgba(41, 151, 255, 0.16) !important;
+  color: #60a5fa !important;
+}
+
+.wb-shell .ant-tag-purple {
+  background: rgba(124, 58, 237, 0.09) !important;
+  color: #6d28d9 !important;
+  border-color: transparent !important;
+}
+
+.wb-dark.wb-shell .ant-tag-purple {
+  background: rgba(167, 139, 250, 0.16) !important;
+  color: #c4b5fd !important;
+}
+
+.wb-shell .ant-tag-cyan {
+  background: rgba(8, 145, 178, 0.09) !important;
+  color: #0e7490 !important;
+  border-color: transparent !important;
+}
+
+.wb-dark.wb-shell .ant-tag-cyan {
+  background: rgba(34, 211, 238, 0.16) !important;
+  color: #67e8f9 !important;
+}
+
+.wb-shell .ant-tag-default {
+  background: var(--wb-pill-bg) !important;
+  color: var(--wb-text-2) !important;
+  border-color: transparent !important;
+}
+
+/* 表格内防溢出可换行药名链接 & 单行不折行医院名 */
+.wb-drug-link {
+  display: inline;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--wb-accent);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.4;
+  text-align: left;
+  white-space: normal;
+  word-break: break-word;
+  cursor: pointer;
+}
+
+.wb-drug-link:hover {
+  color: var(--wb-accent-hover);
+  text-decoration: underline;
+}
+
+.wb-hosp-name {
+  display: block;
+  white-space: nowrap;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--wb-text);
+  line-height: 1.35;
+}
+
+.wb-row-hint {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--wb-text-3);
+  white-space: nowrap;
+  transition: color 0.14s ease;
+}
+
+.ds-table-row-clickable:hover .wb-row-hint {
+  color: var(--wb-accent);
+}
+
+/* 五大症候群顶部 5 列等宽自适应网格（避免 4+1 孤立折行） */
+.wb-syndrome-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 12px;
+}
+
+@media (max-width: 1180px) {
+  .wb-syndrome-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 720px) {
+  .wb-syndrome-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* 详情抽屉内 4 列核心指标条（防数字换行截断） */
+.wb-drawer-kpis {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.wb-drawer-kpi {
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--wb-surface-sub, #f6f7f9);
+  border: 1px solid var(--wb-border, rgba(15, 23, 42, 0.065));
+}
+
+.wb-drawer-kpi-label {
+  font-size: 11.5px;
+  color: var(--wb-text-3, #8b92a2);
+  margin-bottom: 4px;
+  white-space: nowrap;
+}
+
+.wb-drawer-kpi-val {
+  font-size: 18px;
+  font-weight: 700;
+  line-height: 1.2;
+  letter-spacing: -0.02em;
+  color: var(--wb-text, #111827);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.wb-drawer-kpi-sub {
+  margin-top: 3px;
+  font-size: 11px;
+  color: var(--wb-text-3, #8b92a2);
+  white-space: nowrap;
+}
+
+/* AntD Drawer（渲染于 body Portal）内语义标签同步高对比配色 */
+.ant-drawer .ant-tag-success,
+.ant-drawer .ant-tag-green {
+  background: rgba(5, 150, 105, 0.1) !important;
+  color: #047857 !important;
+  border-color: transparent !important;
+}
+
+.ant-drawer .ant-tag-error,
+.ant-drawer .ant-tag-red {
+  background: rgba(220, 38, 38, 0.09) !important;
+  color: #b91c1c !important;
+  border-color: transparent !important;
+}
+
+.ant-drawer .ant-tag-warning,
+.ant-drawer .ant-tag-orange {
+  background: rgba(217, 119, 6, 0.11) !important;
+  color: #b45309 !important;
+  border-color: transparent !important;
+}
+
+.ant-drawer .ant-tag-blue,
+.ant-drawer .ant-tag-processing {
+  background: rgba(0, 113, 227, 0.09) !important;
+  color: #005bb5 !important;
+  border-color: transparent !important;
 }
 
 .wb-shell .ant-btn-primary:not(.ant-btn-circle):not(.ant-btn-icon-only) {
@@ -1552,6 +1907,64 @@ body,
   height: 100%;
   border-radius: 16px !important;
   transition: border-color 0.15s ease, box-shadow 0.15s ease, background-color 0.15s ease;
+}
+
+/* 顶部 KPI 数据统计字重层次（数字 700 粗体 + 单位 500 次级灰 + 标题 500） */
+.wb-shell .dsh-kpi-card .ant-statistic-title {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--wb-text-2);
+  margin-bottom: 6px;
+}
+
+.wb-shell .dsh-kpi-card .ant-statistic-content {
+  font-size: 26px;
+  font-weight: 700;
+  line-height: 1.18;
+  letter-spacing: -0.025em;
+  color: var(--wb-text);
+  font-variant-numeric: tabular-nums;
+}
+
+.wb-shell .dsh-kpi-card .ant-statistic-content-value {
+  font-weight: 700;
+}
+
+.wb-shell .dsh-kpi-card .ant-statistic-content-suffix {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--wb-text-3);
+  margin-inline-start: 4px;
+}
+
+.wb-shell .dsh-kpi-card--danger .ant-statistic-content-value {
+  color: var(--wb-red);
+}
+
+.wb-shell .dsh-kpi-card--blue .ant-statistic-content-value {
+  color: var(--wb-accent);
+}
+
+.dsh-kpi-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 8px;
+  font-size: 12px;
+  color: var(--wb-text-3);
+}
+
+.dsh-kpi-drill-hint {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--wb-text-3);
+  white-space: nowrap;
+  transition: color 0.14s ease;
+}
+
+.dsh-kpi-card.is-clickable:hover .dsh-kpi-drill-hint {
+  color: var(--wb-accent);
 }
 
 .dsh-kpi-icon {

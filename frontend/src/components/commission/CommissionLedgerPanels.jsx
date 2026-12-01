@@ -3,6 +3,8 @@ import {
   Button,
   Card,
   Col,
+  Descriptions,
+  Drawer,
   Empty,
   Flex,
   Input,
@@ -21,6 +23,7 @@ import {
   CheckCircleOutlined,
   ClockCircleOutlined,
   FileTextOutlined,
+  RightOutlined,
   RiseOutlined,
   SearchOutlined,
   TruckOutlined,
@@ -64,10 +67,12 @@ function fmtSignedDiff(val, unit = "") {
 /**
  * 卫健委数据台账 · Tab 1：医院采购计划与企业配送履约（只读核对表，与 MCP 工具 query_delivery_performance 同源）。
  */
-export function DeliveryLedgerPanel({ data, loading, onAskReport }) {
+export function DeliveryLedgerPanel({ data, loading }) {
   const { token } = theme.useToken();
   const [companyFilter, setCompanyFilter] = useState("");
   const [orderQuery, setOrderQuery] = useState("");
+  const [selectedCompany, setSelectedCompany] = useState(null);
+  const [selectedAlertOrder, setSelectedAlertOrder] = useState(null);
 
   const kpi = data?.kpi || {};
   const byCompany = data?.by_company || [];
@@ -87,6 +92,11 @@ export function DeliveryLedgerPanel({ data, loading, onAskReport }) {
     });
   }, [alertOrders, companyFilter, orderQuery]);
 
+  const companyAlertOrders = useMemo(() => {
+    if (!selectedCompany) return [];
+    return alertOrders.filter((r) => r.company_name === selectedCompany.company_name);
+  }, [alertOrders, selectedCompany]);
+
   if (!data && !loading) {
     return <Empty description="暂无本期企业配送履约记录" />;
   }
@@ -96,16 +106,10 @@ export function DeliveryLedgerPanel({ data, loading, onAskReport }) {
       title: "配送企业",
       dataIndex: "company_name",
       key: "company_name",
-      width: 210,
+      width: 230,
       render: (v, r) => (
         <div>
-          <Button
-            type="link"
-            style={{ padding: 0, height: "auto", fontWeight: 600, fontSize: 13 }}
-            onClick={() => setCompanyFilter((prev) => (prev === v ? "" : v))}
-          >
-            {v}
-          </Button>
+          <span className="wb-hosp-name" title={v}>{v}</span>
           <div style={{ fontSize: 11.5, color: token.colorTextTertiary }}>
             覆盖：{(r.cities || []).join("、") || "试点区域"}
           </div>
@@ -212,10 +216,26 @@ export function DeliveryLedgerPanel({ data, loading, onAskReport }) {
         </Tag>
       ),
     },
+    {
+      title: "",
+      key: "detail",
+      width: 68,
+      align: "right",
+      render: () => (
+        <span className="wb-row-hint">
+          明细 <RightOutlined style={{ fontSize: 10 }} />
+        </span>
+      ),
+    },
   ];
 
   const regionColumns = [
-    { title: data?.region_level || "区域", dataIndex: "region_name", key: "region_name" },
+    {
+      title: data?.region_level || "区域",
+      dataIndex: "region_name",
+      key: "region_name",
+      render: (v) => <span className="wb-hosp-name">{v}</span>,
+    },
     {
       title: "计划单数",
       dataIndex: "order_count",
@@ -288,7 +308,7 @@ export function DeliveryLedgerPanel({ data, loading, onAskReport }) {
     {
       title: "采购单号 / 日期",
       key: "order",
-      width: 146,
+      width: 150,
       render: (_, r) => (
         <div className="tabular-nums">
           <Text strong style={{ fontSize: 12 }}>{r.order_no}</Text>
@@ -299,10 +319,10 @@ export function DeliveryLedgerPanel({ data, loading, onAskReport }) {
     {
       title: "医疗机构",
       key: "hospital",
-      width: 162,
+      width: 226,
       render: (_, r) => (
         <div>
-          <div style={{ fontSize: 12.5, fontWeight: 500 }}>{r.hospital}</div>
+          <span className="wb-hosp-name" title={r.hospital}>{r.hospital}</span>
           <div style={{ fontSize: 11, color: token.colorTextTertiary }}>
             {r.city_name} · {r.county_name}
           </div>
@@ -312,7 +332,7 @@ export function DeliveryLedgerPanel({ data, loading, onAskReport }) {
     {
       title: "药品及规格",
       key: "drug",
-      width: 168,
+      width: 185,
       render: (_, r) => (
         <div>
           <Space size={4} wrap>
@@ -323,11 +343,11 @@ export function DeliveryLedgerPanel({ data, loading, onAskReport }) {
         </div>
       ),
     },
-    { title: "配送企业", dataIndex: "company_name", key: "company_name", width: 168 },
+    { title: "配送企业", dataIndex: "company_name", key: "company_name", width: 175 },
     {
       title: "实配 / 计划",
       key: "qty",
-      width: 112,
+      width: 116,
       align: "right",
       render: (_, r) => (
         <div className="tabular-nums">
@@ -341,7 +361,7 @@ export function DeliveryLedgerPanel({ data, loading, onAskReport }) {
     {
       title: "实际 / 承诺时效",
       key: "hours",
-      width: 116,
+      width: 118,
       align: "right",
       render: (_, r) => (
         <span className="tabular-nums" style={{ color: r.delivery_hours > r.sla_hours ? token.colorError : token.colorText }}>
@@ -353,15 +373,28 @@ export function DeliveryLedgerPanel({ data, loading, onAskReport }) {
       title: "状态",
       dataIndex: "status",
       key: "status",
-      width: 84,
+      width: 88,
       render: (v) => (
         <Tag color={ORDER_STATUS_COLORS[v] || "default"} variant="filled" style={{ marginInlineEnd: 0 }}>
           {v}
         </Tag>
       ),
     },
-    { title: "延迟 / 缺配主因", dataIndex: "delay_reason", key: "delay_reason", ellipsis: true },
+    { title: "延迟 / 缺配主因", dataIndex: "delay_reason", key: "delay_reason", width: 200, ellipsis: true },
+    {
+      title: "",
+      key: "detail",
+      width: 68,
+      align: "right",
+      render: () => (
+        <span className="wb-row-hint">
+          明细 <RightOutlined style={{ fontSize: 10 }} />
+        </span>
+      ),
+    },
   ];
+
+  const drawerOrderColumns = alertColumns.filter((c) => !["company_name", "detail"].includes(c.key));
 
   return (
     <Space orientation="vertical" size={14} style={{ width: "100%" }}>
@@ -436,18 +469,13 @@ export function DeliveryLedgerPanel({ data, loading, onAskReport }) {
 
       <Card
         size="small"
-        title={`配送企业横向考核排名（${data?.scope_name || ""} · ${data?.month || ""}）`}
+        title={`配送企业横向考核排名（${data?.scope_name || ""} · ${data?.month || ""} · 点击企业查看超期督办明细）`}
         extra={
-          <Space size={8}>
-            {companyFilter && (
-              <Button size="small" onClick={() => setCompanyFilter("")}>
-                清除企业筛选：{companyFilter}
-              </Button>
-            )}
-            <Button type="primary" size="small" icon={<FileTextOutlined />} onClick={onAskReport}>
-              让智能体生成供应商监测报告
+          companyFilter && (
+            <Button size="small" onClick={() => setCompanyFilter("")}>
+              清除企业筛选：{companyFilter}
             </Button>
-          </Space>
+          )
         }
       >
         <Table
@@ -457,7 +485,13 @@ export function DeliveryLedgerPanel({ data, loading, onAskReport }) {
           dataSource={byCompany}
           loading={loading}
           pagination={false}
-          scroll={{ x: 880 }}
+          scroll={{ x: 960 }}
+          rowClassName={(r) =>
+            `ds-table-row-clickable ${selectedCompany?.company_name === r.company_name ? "ds-table-row-selected" : ""}`
+          }
+          onRow={(record) => ({
+            onClick: () => setSelectedCompany(record),
+          })}
         />
       </Card>
 
@@ -510,9 +544,119 @@ export function DeliveryLedgerPanel({ data, loading, onAskReport }) {
           dataSource={filteredAlerts}
           loading={loading}
           pagination={{ pageSize: 8, hideOnSinglePage: true }}
-          scroll={{ x: 1020 }}
+          scroll={{ x: 1320 }}
+          rowClassName={() => "ds-table-row-clickable"}
+          onRow={(record) => ({
+            onClick: () => setSelectedAlertOrder(record),
+          })}
         />
       </Card>
+
+      <Drawer
+        title={selectedCompany ? `配送企业履约明细 · ${selectedCompany.company_name}` : "配送企业履约明细"}
+        open={Boolean(selectedCompany)}
+        onClose={() => setSelectedCompany(null)}
+        styles={{ wrapper: { width: 820 } }}
+        extra={
+          selectedCompany && (
+            <Button
+              size="small"
+              onClick={() => {
+                setCompanyFilter((prev) => (prev === selectedCompany.company_name ? "" : selectedCompany.company_name));
+                setSelectedCompany(null);
+              }}
+            >
+              {companyFilter === selectedCompany.company_name ? "取消下方单据筛选" : "在下方单据表仅看该企业"}
+            </Button>
+          )
+        }
+      >
+        {selectedCompany && (
+          <Space orientation="vertical" size={14} style={{ width: "100%" }}>
+            <Flex align="center" gap={8} wrap="wrap">
+              <Tag color={GRADE_COLORS[selectedCompany.grade] || "default"} variant="filled">
+                考核评级：{selectedCompany.grade}
+              </Tag>
+              <Text type="secondary" style={{ fontSize: 12.5 }}>
+                覆盖区域：{(selectedCompany.cities || []).join("、") || "试点区域"}
+              </Text>
+            </Flex>
+            <div className="wb-drawer-kpis">
+              <div className="wb-drawer-kpi">
+                <div className="wb-drawer-kpi-label">计划单数</div>
+                <div className="wb-drawer-kpi-val">{selectedCompany.order_count} 单</div>
+              </div>
+              <div className="wb-drawer-kpi">
+                <div className="wb-drawer-kpi-label">配送完成率</div>
+                <div className="wb-drawer-kpi-val">{selectedCompany.completion_rate}%</div>
+              </div>
+              <div className="wb-drawer-kpi">
+                <div className="wb-drawer-kpi-label">按期及时率</div>
+                <div className="wb-drawer-kpi-val">{selectedCompany.on_time_rate}%</div>
+              </div>
+              <div className="wb-drawer-kpi">
+                <div className="wb-drawer-kpi-label">平均时效</div>
+                <div className="wb-drawer-kpi-val">{selectedCompany.avg_delivery_hours} h</div>
+              </div>
+            </div>
+
+            <Card size="small" title={`该企业超期与缺配督办单据（${companyAlertOrders.length} 笔）`}>
+              <Table
+                size="small"
+                rowKey="id"
+                columns={drawerOrderColumns}
+                dataSource={companyAlertOrders}
+                pagination={{ pageSize: 6, hideOnSinglePage: true }}
+                scroll={{ x: 960 }}
+                locale={{ emptyText: "该企业本期履约正常，无超期或缺配督办单据" }}
+              />
+            </Card>
+          </Space>
+        )}
+      </Drawer>
+
+      <Drawer
+        title={selectedAlertOrder ? `超期/缺配单据详情 · ${selectedAlertOrder.order_no}` : "单据详情"}
+        open={Boolean(selectedAlertOrder)}
+        onClose={() => setSelectedAlertOrder(null)}
+        styles={{ wrapper: { width: 540 } }}
+      >
+        {selectedAlertOrder && (
+          <Descriptions size="small" column={2} bordered>
+            <Descriptions.Item label="采购单号">{selectedAlertOrder.order_no}</Descriptions.Item>
+            <Descriptions.Item label="下单日期">{selectedAlertOrder.order_date}</Descriptions.Item>
+            <Descriptions.Item label="医疗机构" span={2}>
+              {selectedAlertOrder.hospital}（{selectedAlertOrder.city_name} · {selectedAlertOrder.county_name}）
+            </Descriptions.Item>
+            <Descriptions.Item label="配送企业" span={2}>{selectedAlertOrder.company_name}</Descriptions.Item>
+            <Descriptions.Item label="药品规格" span={2}>
+              {selectedAlertOrder.common_name} · {selectedAlertOrder.spec}
+              {selectedAlertOrder.storage_mode === "cold_chain" && (
+                <Tag color="error" variant="filled" style={{ marginLeft: 8 }}>冷链</Tag>
+              )}
+            </Descriptions.Item>
+            <Descriptions.Item label="实配 / 计划">
+              <Text strong style={{ color: selectedAlertOrder.delivered_qty < selectedAlertOrder.plan_qty ? token.colorError : token.colorText }}>
+                {selectedAlertOrder.delivered_qty} / {selectedAlertOrder.plan_qty} {selectedAlertOrder.pkg_unit}
+              </Text>
+            </Descriptions.Item>
+            <Descriptions.Item label="完成率"><Text strong>{selectedAlertOrder.completion_rate}%</Text></Descriptions.Item>
+            <Descriptions.Item label="实际 / 承诺时效">
+              <Text strong style={{ color: selectedAlertOrder.delivery_hours > selectedAlertOrder.sla_hours ? token.colorError : token.colorText }}>
+                {selectedAlertOrder.delivery_hours}h / {selectedAlertOrder.sla_hours}h
+              </Text>
+            </Descriptions.Item>
+            <Descriptions.Item label="履约状态">
+              <Tag color={ORDER_STATUS_COLORS[selectedAlertOrder.status] || "default"} variant="filled">
+                {selectedAlertOrder.status}
+              </Tag>
+            </Descriptions.Item>
+            <Descriptions.Item label="延迟/缺配主因" span={2}>
+              {selectedAlertOrder.delay_reason || "—"}
+            </Descriptions.Item>
+          </Descriptions>
+        )}
+      </Drawer>
     </Space>
   );
 }
