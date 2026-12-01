@@ -1430,16 +1430,146 @@ body,
   background: #9ca3af;
 }
 
-/* 带国家目标参考线的刻度条 */
+/* 卡片标题前缀语义图标徽章 */
+.wb-card-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.wb-card-title-icon {
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+  flex-shrink: 0;
+  background: var(--wb-pill-bg);
+  color: var(--wb-text-2);
+}
+
+.wb-card-title-icon.is-blue {
+  background: rgba(0, 113, 227, 0.1);
+  color: #0071e3;
+}
+
+.wb-dark .wb-card-title-icon.is-blue {
+  background: rgba(56, 152, 255, 0.16);
+  color: #60a5fa;
+}
+
+.wb-card-title-icon.is-red {
+  background: rgba(220, 38, 38, 0.1);
+  color: #dc2626;
+}
+
+.wb-dark .wb-card-title-icon.is-red {
+  background: rgba(248, 113, 113, 0.16);
+  color: #f87171;
+}
+
+.wb-card-title-icon.is-amber {
+  background: rgba(217, 119, 6, 0.12);
+  color: #b45309;
+}
+
+.wb-dark .wb-card-title-icon.is-amber {
+  background: rgba(251, 191, 36, 0.16);
+  color: #fbbf24;
+}
+
+.wb-card-title-icon.is-green {
+  background: rgba(5, 150, 105, 0.11);
+  color: #047857;
+}
+
+.wb-dark .wb-card-title-icon.is-green {
+  background: rgba(52, 211, 153, 0.16);
+  color: #34d399;
+}
+
+.wb-card-title-icon.is-purple {
+  background: rgba(124, 58, 237, 0.1);
+  color: #6d28d9;
+}
+
+.wb-dark .wb-card-title-icon.is-purple {
+  background: rgba(167, 139, 250, 0.16);
+  color: #a78bfa;
+}
+
+/* 带国家目标参考线的刻度条（警示红基准线 + 细白描边确保压条清晰） */
 .wb-bar-target-mark {
   position: absolute;
   top: -3px;
   bottom: -3px;
-  width: 2px;
+  width: 2.5px;
   border-radius: 2px;
-  background: var(--wb-text);
-  opacity: 0.65;
+  background: #dc2626;
+  box-shadow: 0 0 0 1.5px #ffffff;
+  opacity: 1;
   z-index: 2;
+}
+
+.wb-dark .wb-bar-target-mark {
+  background: #f87171;
+  box-shadow: 0 0 0 1.5px rgba(24, 24, 28, 0.92);
+}
+
+.wb-target-legend {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--wb-text-3);
+}
+
+.wb-target-legend-tick {
+  display: inline-block;
+  width: 2.5px;
+  height: 11px;
+  border-radius: 2px;
+  background: #dc2626;
+}
+
+.wb-dark .wb-target-legend-tick {
+  background: #f87171;
+}
+
+/* 模块内二级视图切换条（用于目录治理/处方抽查的看板与明细分离） */
+.wb-subview-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.wb-subview-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  margin-left: 5px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  background: rgba(15, 23, 42, 0.07);
+  color: var(--wb-text-2);
+}
+
+.wb-filter-pill.is-active .wb-subview-count {
+  background: var(--wb-accent-soft);
+  color: var(--wb-accent);
+}
+
+.wb-dark .wb-subview-count {
+  background: rgba(255, 255, 255, 0.1);
 }
 
 /* 堆叠比例条 */
@@ -2103,10 +2233,35 @@ body,
 .wb-office-page-card {
   width: 100%;
   max-width: 760px;
+  flex-shrink: 0;
   background: #ffffff;
   border-radius: 6px;
   box-shadow: 0 2px 10px rgba(15, 23, 42, 0.12);
   overflow: hidden;
+}
+
+.wb-office-page-card .ant-image {
+  display: block;
+  width: 100%;
+}
+
+/* 防止 AntD Image 悬停遮罩把整张白色公文纸压灰，改为右上角轻量缩放提示 */
+.wb-office-page-card .ant-image-cover,
+.wb-office-page-card .ant-image-mask {
+  background: transparent !important;
+  align-items: flex-start;
+  justify-content: flex-end;
+  padding: 12px;
+}
+
+.wb-office-page-card .ant-image-cover > *,
+.wb-office-page-card .ant-image-mask-info {
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.72);
+  color: #ffffff;
+  font-size: 12px;
+  backdrop-filter: blur(6px);
 }
 
 .wb-office-page-label {

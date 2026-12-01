@@ -299,6 +299,34 @@ export function StackedCompositionBar({ segments = [], totalLabel = "" }) {
 }
 
 /**
+ * 统一的卡片标题（左侧浅色圆角语义图标徽章 + 简洁标题文字）
+ */
+export function SectionTitle({ icon, tone = "blue", children }) {
+  return (
+    <span className="wb-card-title">
+      {icon && (
+        <span className={`wb-card-title-icon is-${tone}`} aria-hidden="true">
+          {icon}
+        </span>
+      )}
+      <span>{children}</span>
+    </span>
+  );
+}
+
+/**
+ * 警示红目标基准线图例标签
+ */
+export function TargetLegend({ text }) {
+  return (
+    <span className="wb-target-legend">
+      <span className="wb-target-legend-tick" aria-hidden="true" />
+      <span>{text}</span>
+    </span>
+  );
+}
+
+/**
  * 带可选国家目标基准线的进度条
  */
 export function TargetBar({ value = 0, max = 100, target = null, tone = "blue" }) {
@@ -312,7 +340,7 @@ export function TargetBar({ value = 0, max = 100, target = null, tone = "blue" }
         <span
           className="wb-bar-target-mark"
           style={{ left: `calc(${targetPct}% - 1px)` }}
-          title={`目标线：${target}%`}
+          title={`目标基准线：${target}%`}
         />
       )}
     </div>

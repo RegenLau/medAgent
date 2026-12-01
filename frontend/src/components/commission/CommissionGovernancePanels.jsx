@@ -24,18 +24,26 @@ import {
 } from "antd";
 import {
   AlertOutlined,
+  AppstoreOutlined,
   AuditOutlined,
+  BankOutlined,
+  BarChartOutlined,
   CheckCircleOutlined,
   DatabaseOutlined,
+  EnvironmentOutlined,
   FileTextOutlined,
+  FireOutlined,
+  LineChartOutlined,
   MedicineBoxOutlined,
+  PieChartOutlined,
   PlusOutlined,
   RadarChartOutlined,
   RightOutlined,
   SafetyCertificateOutlined,
   SearchOutlined,
+  TableOutlined,
 } from "@ant-design/icons";
-import { MultiLineTrendChart, StackedCompositionBar, TargetBar } from "./CommissionCharts";
+import { MultiLineTrendChart, SectionTitle, StackedCompositionBar, TargetBar, TargetLegend } from "./CommissionCharts";
 
 const { Text } = Typography;
 
@@ -87,6 +95,7 @@ function fmtSignedPct(val) {
  */
 export function CatalogGovernancePanel({ data, loading, onOpenMonograph }) {
   const { token } = theme.useToken();
+  const [viewMode, setViewMode] = useState("board");
   const [tableTab, setTableTab] = useState("issues_only");
   const [issueTypeFilter, setIssueTypeFilter] = useState("");
   const [query, setQuery] = useState("");
@@ -316,88 +325,110 @@ export function CatalogGovernancePanel({ data, loading, onOpenMonograph }) {
         </Col>
       </Row>
 
-      {/* 双栏可视化：各医疗机构清洗标注进度 + 脏数据类型分布 */}
-      <Row gutter={[14, 14]}>
-        <Col xs={24} lg={14}>
-          <Card
-            size="small"
-            loading={loading}
-            title={`各医疗机构目录清洗进度（${data?.scope_name || ""}）`}
-            extra={<Text type="secondary" style={{ fontSize: 12 }}>点击医院查看目录明细</Text>}
-            style={{ height: "100%" }}
+      <div className="wb-subview-bar">
+        <div className="wb-filter-pills" role="tablist" aria-label="目录治理视图切换">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={viewMode === "board"}
+            className={`wb-filter-pill ${viewMode === "board" ? "is-active" : ""}`}
+            onClick={() => setViewMode("board")}
           >
-            <div className="wb-viz-list">
-              {byOrg.map((org) => {
-                const isDone = org.clean_rate_pct >= 100 && org.pending_review === 0;
-                return (
-                  <button
-                    key={org.std_org_id}
-                    type="button"
-                    className="wb-viz-row is-clickable"
-                    onClick={() => {
-                      setSelectedOrg(org);
-                      setOrgDrawerFilter("all");
-                    }}
-                  >
-                    <div className="wb-viz-row-head">
-                      <span className="wb-viz-row-title">
-                        <span className="wb-hosp-name">{org.hospital}</span>
-                        <Tag variant="filled" style={{ marginInlineEnd: 0, fontSize: 11 }}>{org.hosp_level}</Tag>
-                        {org.pending_review > 0 ? (
-                          <Tag color="error" variant="filled" style={{ marginInlineEnd: 0, fontSize: 11 }}>
-                            待复核 {org.pending_review}
-                          </Tag>
-                        ) : (
-                          <Tag color="success" variant="filled" style={{ marginInlineEnd: 0, fontSize: 11 }}>
-                            全部落库
-                          </Tag>
-                        )}
-                      </span>
-                      <span className="wb-viz-row-meta tabular-nums">
-                        <span>异常 {org.issues} · 已清 {org.cleaned}/{org.total}</span>
-                        <Text strong style={{ fontSize: 14, color: isDone ? token.colorSuccess : token.colorPrimary, minWidth: 46, textAlign: "right" }}>
-                          {org.clean_rate_pct}%
-                        </Text>
-                        <span className="wb-row-hint">
-                          <RightOutlined style={{ fontSize: 10 }} />
-                        </span>
-                      </span>
-                    </div>
-                    <TargetBar value={org.clean_rate_pct} max={100} tone={isDone ? "green" : "blue"} />
-                  </button>
-                );
-              })}
-            </div>
-          </Card>
-        </Col>
+            <BarChartOutlined style={{ marginRight: 5 }} />
+            图表看板
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={viewMode === "table"}
+            className={`wb-filter-pill ${viewMode === "table" ? "is-active" : ""}`}
+            onClick={() => setViewMode("table")}
+          >
+            <TableOutlined style={{ marginRight: 5 }} />
+            清洗标注对照
+            <span className="wb-subview-count tabular-nums">{tabCounts.issues}</span>
+          </button>
+        </div>
+        <Text type="secondary" style={{ fontSize: 12 }}>
+          {viewMode === "board"
+            ? "点击医疗机构查单院明细，点击异常类型直接筛对照表"
+            : "点击任意行查看完整清洗标注与国家标准码详情"}
+        </Text>
+      </div>
 
-        <Col xs={24} lg={10}>
-          <Card
-            size="small"
-            loading={loading}
-            title={`异常脏数据类型分布（共 ${sm.issue_records ?? 0} 条）`}
-            extra={
-              issueTypeFilter ? (
-                <Button size="small" type="link" style={{ padding: 0 }} onClick={() => setIssueTypeFilter("")}>
-                  清除筛选
-                </Button>
-              ) : (
-                <Text type="secondary" style={{ fontSize: 12 }}>点击类型筛选对照表</Text>
-              )
-            }
-            style={{ height: "100%" }}
-          >
-            <div className="wb-viz-list">
-              {issueBreakdown.map((item) => {
-                const active = issueTypeFilter === item.type;
-                return (
+      {viewMode === "board" ? (
+        <Row gutter={[14, 14]}>
+          <Col xs={24} lg={14}>
+            <Card
+              size="small"
+              loading={loading}
+              title={<SectionTitle icon={<BankOutlined />} tone="blue">各医疗机构目录清洗进度</SectionTitle>}
+              extra={<Text type="secondary" style={{ fontSize: 12 }}>点击医院查看目录明细</Text>}
+              style={{ height: "100%" }}
+            >
+              <div className="wb-viz-list">
+                {byOrg.map((org) => {
+                  const isDone = org.clean_rate_pct >= 100 && org.pending_review === 0;
+                  return (
+                    <button
+                      key={org.std_org_id}
+                      type="button"
+                      className="wb-viz-row is-clickable"
+                      onClick={() => {
+                        setSelectedOrg(org);
+                        setOrgDrawerFilter("all");
+                      }}
+                    >
+                      <div className="wb-viz-row-head">
+                        <span className="wb-viz-row-title">
+                          <span className="wb-hosp-name">{org.hospital}</span>
+                          <Tag variant="filled" style={{ marginInlineEnd: 0, fontSize: 11 }}>{org.hosp_level}</Tag>
+                          {org.pending_review > 0 ? (
+                            <Tag color="error" variant="filled" style={{ marginInlineEnd: 0, fontSize: 11 }}>
+                              待复核 {org.pending_review}
+                            </Tag>
+                          ) : (
+                            <Tag color="success" variant="filled" style={{ marginInlineEnd: 0, fontSize: 11 }}>
+                              全部落库
+                            </Tag>
+                          )}
+                        </span>
+                        <span className="wb-viz-row-meta tabular-nums">
+                          <span>异常 {org.issues} · 已清 {org.cleaned}/{org.total}</span>
+                          <Text strong style={{ fontSize: 14, color: isDone ? token.colorSuccess : token.colorPrimary, minWidth: 46, textAlign: "right" }}>
+                            {org.clean_rate_pct}%
+                          </Text>
+                          <span className="wb-row-hint">
+                            <RightOutlined style={{ fontSize: 10 }} />
+                          </span>
+                        </span>
+                      </div>
+                      <TargetBar value={org.clean_rate_pct} max={100} tone={isDone ? "green" : "blue"} />
+                    </button>
+                  );
+                })}
+              </div>
+            </Card>
+          </Col>
+
+          <Col xs={24} lg={10}>
+            <Card
+              size="small"
+              loading={loading}
+              title={<SectionTitle icon={<PieChartOutlined />} tone="amber">异常脏数据类型分布（共 {sm.issue_records ?? 0} 条）</SectionTitle>}
+              extra={<Text type="secondary" style={{ fontSize: 12 }}>点击类型查看对应明细</Text>}
+              style={{ height: "100%" }}
+            >
+              <div className="wb-viz-list">
+                {issueBreakdown.map((item) => (
                   <button
                     key={item.type}
                     type="button"
-                    className={`wb-viz-row is-clickable ${active ? "is-selected" : ""}`}
+                    className="wb-viz-row is-clickable"
                     onClick={() => {
                       setTableTab("issues_only");
-                      setIssueTypeFilter((prev) => (prev === item.type ? "" : item.type));
+                      setIssueTypeFilter(item.type);
+                      setViewMode("table");
                     }}
                   >
                     <div className="wb-viz-row-head">
@@ -409,94 +440,100 @@ export function CatalogGovernancePanel({ data, loading, onOpenMonograph }) {
                       <span className="wb-viz-row-meta tabular-nums">
                         <Text strong>{item.count} 条</Text>
                         <Text type="secondary" style={{ width: 34, textAlign: "right" }}>{item.pct}%</Text>
+                        <span className="wb-row-hint">
+                          <RightOutlined style={{ fontSize: 10 }} />
+                        </span>
                       </span>
                     </div>
                     <TargetBar value={item.barPct} max={100} tone={ISSUE_BAR_TONE[item.type] || "blue"} />
                   </button>
-                );
-              })}
-            </div>
-          </Card>
-        </Col>
-      </Row>
-
-      <Card size="small">
-        <Flex justify="space-between" align="center" wrap="wrap" gap={12} style={{ marginBottom: 4 }}>
-          <Tabs
-            className="wb-card-tabs"
-            activeKey={tableTab}
-            onChange={(k) => {
-              setTableTab(k);
-              if (k !== "issues_only") setIssueTypeFilter("");
-            }}
-            style={{ flex: 1, minWidth: 280 }}
-            items={[
-              {
-                key: "issues_only",
-                label: (
-                  <span>
-                    异常脏数据对照
-                    <span className="wb-tab-count">{tabCounts.issues}</span>
-                  </span>
-                ),
-              },
-              {
-                key: "pending",
-                label: (
-                  <span>
-                    待人工复核
-                    <span className="wb-tab-count">{tabCounts.pending}</span>
-                  </span>
-                ),
-              },
-              {
-                key: "all",
-                label: (
-                  <span>
-                    全部治理目录
-                    <span className="wb-tab-count">{tabCounts.all}</span>
-                  </span>
-                ),
-              },
-            ]}
-          />
-          <Flex gap={8} wrap="wrap" align="center" style={{ marginBottom: 12 }}>
-            {issueTypeFilter && (
-              <Tag
-                color={ISSUE_COLORS[issueTypeFilter] || "blue"}
-                closable
-                onClose={() => setIssueTypeFilter("")}
-                style={{ marginInlineEnd: 0 }}
-              >
-                类型：{issueTypeFilter}
-              </Tag>
-            )}
-            <Input
-              size="small"
-              allowClear
-              prefix={<SearchOutlined style={{ color: token.colorTextQuaternary }} />}
-              placeholder="搜医院 / 原名 / 医保码 / 说明"
-              style={{ width: 225 }}
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-            />
-          </Flex>
-        </Flex>
-
-        <Table
+                ))}
+              </div>
+            </Card>
+          </Col>
+        </Row>
+      ) : (
+        <Card
           size="small"
-          rowKey="id"
-          columns={recordColumns}
-          dataSource={filteredItems}
-          loading={loading}
-          pagination={{ pageSize: 8, hideOnSinglePage: true }}
-          scroll={{ x: 1050 }}
-          rowClassName={() => "ds-table-row-clickable"}
-          onRow={(record) => ({
-            onClick: () => setSelectedRecord(record),
-          })}
-        />
-      </Card>
+          title={<SectionTitle icon={<TableOutlined />} tone="blue">HIS 原始目录 vs AI 知识库清洗标注对照</SectionTitle>}
+        >
+          <Flex justify="space-between" align="center" wrap="wrap" gap={12} style={{ marginBottom: 4 }}>
+            <Tabs
+              className="wb-card-tabs"
+              activeKey={tableTab}
+              onChange={(k) => {
+                setTableTab(k);
+                if (k !== "issues_only") setIssueTypeFilter("");
+              }}
+              style={{ flex: 1, minWidth: 280 }}
+              items={[
+                {
+                  key: "issues_only",
+                  label: (
+                    <span>
+                      异常脏数据对照
+                      <span className="wb-tab-count">{tabCounts.issues}</span>
+                    </span>
+                  ),
+                },
+                {
+                  key: "pending",
+                  label: (
+                    <span>
+                      待人工复核
+                      <span className="wb-tab-count">{tabCounts.pending}</span>
+                    </span>
+                  ),
+                },
+                {
+                  key: "all",
+                  label: (
+                    <span>
+                      全部治理目录
+                      <span className="wb-tab-count">{tabCounts.all}</span>
+                    </span>
+                  ),
+                },
+              ]}
+            />
+            <Flex gap={8} wrap="wrap" align="center" style={{ marginBottom: 12 }}>
+              {issueTypeFilter && (
+                <Tag
+                  color={ISSUE_COLORS[issueTypeFilter] || "blue"}
+                  closable
+                  onClose={() => setIssueTypeFilter("")}
+                  style={{ marginInlineEnd: 0 }}
+                >
+                  类型：{issueTypeFilter}
+                </Tag>
+              )}
+              <Input
+                size="small"
+                allowClear
+                prefix={<SearchOutlined style={{ color: token.colorTextQuaternary }} />}
+                placeholder="搜医院 / 原名 / 医保码 / 说明"
+                style={{ width: 225 }}
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+              />
+            </Flex>
+          </Flex>
+
+          <Table
+            size="small"
+            rowKey="id"
+            columns={recordColumns}
+            dataSource={filteredItems}
+            loading={loading}
+            pagination={{ pageSize: 10, hideOnSinglePage: true }}
+            scroll={{ x: 1050 }}
+            rowClassName={() => "ds-table-row-clickable"}
+            onRow={(record) => ({
+              onClick: () => setSelectedRecord(record),
+            })}
+          />
+        </Card>
+      )}
 
       <Drawer
         title={selectedOrg ? `医院目录治理明细 · ${selectedOrg.hospital}` : "医院目录治理明细"}
@@ -604,6 +641,7 @@ export function CatalogGovernancePanel({ data, loading, onOpenMonograph }) {
  */
 export function PrescriptionAuditPanel({ data, loading, onOpenMonograph }) {
   const { token } = theme.useToken();
+  const [viewMode, setViewMode] = useState("board");
   const [trackFilter, setTrackFilter] = useState("all");
   const [query, setQuery] = useState("");
   const [selectedGap, setSelectedGap] = useState(null);
@@ -772,7 +810,7 @@ export function PrescriptionAuditPanel({ data, loading, onOpenMonograph }) {
               </span>
             </Flex>
             <div className="dsh-kpi-footer">
-              <span>脱敏去标识化 · 覆盖 {data?.scope_name || ""}</span>
+              <span>脱敏去标识化 · 当前所选范围样本</span>
             </div>
           </Card>
         </Col>
@@ -817,136 +855,176 @@ export function PrescriptionAuditPanel({ data, loading, onOpenMonograph }) {
         </Col>
       </Row>
 
-      {/* 双栏可视化：基层审方缺陷分布 + 抽查问题风险/双轨构成 */}
-      <Row gutter={[14, 14]}>
-        <Col xs={24} lg={14}>
-          <Card
-            size="small"
-            loading={loading}
-            title={`基层审方中心规则缺陷探查（共 ${gaps.length} 项）`}
-            extra={<Text type="secondary" style={{ fontSize: 12 }}>点击查看医院涉事处方</Text>}
-            style={{ height: "100%" }}
+      <div className="wb-subview-bar">
+        <div className="wb-filter-pills" role="tablist" aria-label="处方抽查视图切换">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={viewMode === "board"}
+            className={`wb-filter-pill ${viewMode === "board" ? "is-active" : ""}`}
+            onClick={() => setViewMode("board")}
           >
-            <div className="wb-viz-list">
-              {gaps.slice(0, 6).map((g) => {
-                const tone = g.gap_type?.includes("已生效") ? "green" : g.gap_type?.includes("漏拦") || g.gap_type?.includes("缺失") ? "red" : "amber";
-                const tagColor = tone === "green" ? "success" : tone === "red" ? "error" : "warning";
-                return (
-                  <button
-                    key={`${g.std_org_id}-${g.gap_type}`}
-                    type="button"
-                    className="wb-viz-row is-clickable"
-                    onClick={() => setSelectedGap(g)}
-                  >
-                    <div className="wb-viz-row-head">
-                      <span className="wb-viz-row-title">
-                        <span className="wb-hosp-name">{g.hospital}</span>
-                        <Tag color={tagColor} variant="filled" style={{ marginInlineEnd: 0, fontSize: 11 }}>
-                          {g.gap_type}
-                        </Tag>
-                      </span>
-                      <span className="wb-viz-row-meta tabular-nums">
-                        <Text strong>{g.count} 例</Text>
-                        <span className="wb-row-hint">
-                          <RightOutlined style={{ fontSize: 10 }} />
+            <BarChartOutlined style={{ marginRight: 5 }} />
+            图表看板
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={viewMode === "table"}
+            className={`wb-filter-pill ${viewMode === "table" ? "is-active" : ""}`}
+            onClick={() => setViewMode("table")}
+          >
+            <TableOutlined style={{ marginRight: 5 }} />
+            问题处方明细
+            <span className="wb-subview-count tabular-nums">{flagged.length}</span>
+          </button>
+        </div>
+        <Text type="secondary" style={{ fontSize: 12 }}>
+          {viewMode === "board"
+            ? "点击基层审方缺陷条查看医院涉事处方"
+            : "点击任意处方行查看双轨核查依据与拦截建议"}
+        </Text>
+      </div>
+
+      {viewMode === "board" ? (
+        <Row gutter={[14, 14]}>
+          <Col xs={24} lg={14}>
+            <Card
+              size="small"
+              loading={loading}
+              title={<SectionTitle icon={<AlertOutlined />} tone="red">基层审方中心规则缺陷探查（共 {gaps.length} 项）</SectionTitle>}
+              extra={<Text type="secondary" style={{ fontSize: 12 }}>点击查看医院涉事处方</Text>}
+              style={{ height: "100%" }}
+            >
+              <div className="wb-viz-list">
+                {gaps.slice(0, 6).map((g) => {
+                  const tone = g.gap_type?.includes("已生效") ? "green" : g.gap_type?.includes("漏拦") || g.gap_type?.includes("缺失") ? "red" : "amber";
+                  const tagColor = tone === "green" ? "success" : tone === "red" ? "error" : "warning";
+                  return (
+                    <button
+                      key={`${g.std_org_id}-${g.gap_type}`}
+                      type="button"
+                      className="wb-viz-row is-clickable"
+                      onClick={() => setSelectedGap(g)}
+                    >
+                      <div className="wb-viz-row-head">
+                        <span className="wb-viz-row-title">
+                          <span className="wb-hosp-name">{g.hospital}</span>
+                          <Tag color={tagColor} variant="filled" style={{ marginInlineEnd: 0, fontSize: 11 }}>
+                            {g.gap_type}
+                          </Tag>
                         </span>
-                      </span>
-                    </div>
-                    <TargetBar value={g.count} max={maxGapCount} tone={tone} />
-                    <div className="wb-cell-full-note" style={{ fontSize: 11.5, marginTop: 6 }}>
-                      代表品规：{g.sample_drug} · {g.detail}
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-          </Card>
-        </Col>
+                        <span className="wb-viz-row-meta tabular-nums">
+                          <Text strong>{g.count} 例</Text>
+                          <span className="wb-row-hint">
+                            <RightOutlined style={{ fontSize: 10 }} />
+                          </span>
+                        </span>
+                      </div>
+                      <TargetBar value={g.count} max={maxGapCount} tone={tone} />
+                      <div className="wb-cell-full-note" style={{ fontSize: 11.5, marginTop: 6 }}>
+                        代表品规：{g.sample_drug} · {g.detail}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </Card>
+          </Col>
 
-        <Col xs={24} lg={10}>
-          <Card size="small" loading={loading} title="双轨抽查问题构成分析" style={{ height: "100%" }}>
-            <Space orientation="vertical" size={18} style={{ width: "100%" }}>
-              <div>
-                <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 8 }}>按风险拦截级别分布（样本 {flagged.length} 例）</div>
-                <StackedCompositionBar segments={riskSegments} totalLabel="按风险级别分布" />
-              </div>
-              <div>
-                <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 8 }}>按双轨核查来源贡献</div>
-                <StackedCompositionBar segments={trackSegments} totalLabel="按双轨来源分布" />
-              </div>
-              <div className="wb-compare-tile">
-                <Text strong style={{ fontSize: 13 }}>抽查研判要点</Text>
-                <div className="wb-cell-full-note" style={{ marginTop: 6 }}>
-                  基层卫生院审方系统普遍对「缓控释剂型掰开」「儿科复方解热镇痛药重复联用」仅做软提示或未拦截；叠加省级自定义规则库后，可实时补齐基层审方盲区。
+          <Col xs={24} lg={10}>
+            <Card
+              size="small"
+              loading={loading}
+              title={<SectionTitle icon={<PieChartOutlined />} tone="purple">双轨抽查问题构成分析</SectionTitle>}
+              style={{ height: "100%" }}
+            >
+              <Space orientation="vertical" size={18} style={{ width: "100%" }}>
+                <div>
+                  <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 8 }}>按风险拦截级别分布（样本 {flagged.length} 例）</div>
+                  <StackedCompositionBar segments={riskSegments} totalLabel="按风险级别分布" />
                 </div>
-              </div>
-            </Space>
-          </Card>
-        </Col>
-      </Row>
-
-      <Card size="small">
-        <Flex justify="space-between" align="center" wrap="wrap" gap={12} style={{ marginBottom: 4 }}>
-          <Tabs
-            className="wb-card-tabs"
-            activeKey={trackFilter}
-            onChange={setTrackFilter}
-            style={{ flex: 1, minWidth: 280 }}
-            items={[
-              {
-                key: "all",
-                label: (
-                  <span>
-                    全部问题处方
-                    <span className="wb-tab-count">{flagged.length}</span>
-                  </span>
-                ),
-              },
-              {
-                key: "monograph",
-                label: (
-                  <span>
-                    说明书核查检出
-                    <span className="wb-tab-count">{flagged.filter((f) => f.track_monograph).length}</span>
-                  </span>
-                ),
-              },
-              {
-                key: "provincial",
-                label: (
-                  <span>
-                    省级规则命中
-                    <span className="wb-tab-count">{flagged.filter((f) => f.track_provincial).length}</span>
-                  </span>
-                ),
-              },
-            ]}
-          />
-          <Input
-            size="small"
-            allowClear
-            prefix={<SearchOutlined style={{ color: token.colorTextQuaternary }} />}
-            placeholder="搜处方 / 医院 / 药品 / 规则号"
-            style={{ width: 220, marginBottom: 12 }}
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-          />
-        </Flex>
-
-        <Table
+                <div>
+                  <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 8 }}>按双轨核查来源贡献</div>
+                  <StackedCompositionBar segments={trackSegments} totalLabel="按双轨来源分布" />
+                </div>
+                <div className="wb-compare-tile">
+                  <Text strong style={{ fontSize: 13 }}>抽查研判要点</Text>
+                  <div className="wb-cell-full-note" style={{ marginTop: 6 }}>
+                    基层卫生院审方系统普遍对「缓控释剂型掰开」「儿科复方解热镇痛药重复联用」仅做软提示或未拦截；叠加省级自定义规则库后，可实时补齐基层审方盲区。
+                  </div>
+                </div>
+              </Space>
+            </Card>
+          </Col>
+        </Row>
+      ) : (
+        <Card
           size="small"
-          rowKey="id"
-          columns={flaggedColumns}
-          dataSource={filteredFlagged}
-          loading={loading}
-          pagination={{ pageSize: 8, hideOnSinglePage: true }}
-          scroll={{ x: 1080 }}
-          rowClassName={() => "ds-table-row-clickable"}
-          onRow={(record) => ({
-            onClick: () => setSelectedFlagged(record),
-          })}
-        />
-      </Card>
+          title={<SectionTitle icon={<TableOutlined />} tone="blue">问题处方双轨抽查明细</SectionTitle>}
+        >
+          <Flex justify="space-between" align="center" wrap="wrap" gap={12} style={{ marginBottom: 4 }}>
+            <Tabs
+              className="wb-card-tabs"
+              activeKey={trackFilter}
+              onChange={setTrackFilter}
+              style={{ flex: 1, minWidth: 280 }}
+              items={[
+                {
+                  key: "all",
+                  label: (
+                    <span>
+                      全部问题处方
+                      <span className="wb-tab-count">{flagged.length}</span>
+                    </span>
+                  ),
+                },
+                {
+                  key: "monograph",
+                  label: (
+                    <span>
+                      说明书核查检出
+                      <span className="wb-tab-count">{flagged.filter((f) => f.track_monograph).length}</span>
+                    </span>
+                  ),
+                },
+                {
+                  key: "provincial",
+                  label: (
+                    <span>
+                      省级规则命中
+                      <span className="wb-tab-count">{flagged.filter((f) => f.track_provincial).length}</span>
+                    </span>
+                  ),
+                },
+              ]}
+            />
+            <Input
+              size="small"
+              allowClear
+              prefix={<SearchOutlined style={{ color: token.colorTextQuaternary }} />}
+              placeholder="搜处方 / 医院 / 药品 / 规则号"
+              style={{ width: 220, marginBottom: 12 }}
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+            />
+          </Flex>
+
+          <Table
+            size="small"
+            rowKey="id"
+            columns={flaggedColumns}
+            dataSource={filteredFlagged}
+            loading={loading}
+            pagination={{ pageSize: 10, hideOnSinglePage: true }}
+            scroll={{ x: 1080 }}
+            rowClassName={() => "ds-table-row-clickable"}
+            onRow={(record) => ({
+              onClick: () => setSelectedFlagged(record),
+            })}
+          />
+        </Card>
+      )}
 
       <Drawer
         title={selectedGap ? `医院审方缺陷明细 · ${selectedGap.hospital}` : "医院审方缺陷明细"}
@@ -1280,7 +1358,7 @@ export function AuditRulesPanel({
               </span>
             </Flex>
             <div className="dsh-kpi-footer">
-              <span>覆盖 {data?.scope_name || ""} {data?.month || ""}</span>
+              <span>按当前监测范围实时重算</span>
             </div>
           </Card>
         </Col>
@@ -1305,8 +1383,8 @@ export function AuditRulesPanel({
       <Card
         size="small"
         loading={loading}
-        title="省级审核规则本期实时命中排行（拨动下方开关实时重算）"
-        extra={<Text type="secondary" style={{ fontSize: 12 }}>点击规则条查看命中处方</Text>}
+        title={<SectionTitle icon={<BarChartOutlined />} tone="red">省级审核规则本期实时命中排行</SectionTitle>}
+        extra={<Text type="secondary" style={{ fontSize: 12 }}>拨动下方开关实时重算 · 点击查看命中处方</Text>}
       >
         <div className="wb-viz-list">
           {rankedRules.map((r) => {
@@ -1346,7 +1424,7 @@ export function AuditRulesPanel({
 
       <Card
         size="small"
-        title="湖北省自定义审核规则库（现场启停或新增规则即时生效）"
+        title={<SectionTitle icon={<SafetyCertificateOutlined />} tone="blue">湖北省自定义审核规则库</SectionTitle>}
         extra={
           canManageRules && (
             <Button type="primary" size="small" icon={<PlusOutlined />} onClick={handleOpenCreateModal}>
@@ -1503,13 +1581,22 @@ export function AuditRulesPanel({
 /**
  * 卫健委数据台账 · 2.3.1 公卫五大症候群预警（全面可视化：5卡总览 + 同环比预警看板 + SVG 多线趋势 + 驱动单品与区域分化）
  */
-export function SyndromeWarningPanel({ data, loading, onOpenMonograph, onAskReport }) {
+export function SyndromeWarningPanel({ data, loading, viewMode = "board", onOpenMonograph, onAskReport }) {
   const { token } = theme.useToken();
   const [selectedSyndrome, setSelectedSyndrome] = useState(null);
+  const [driverQuery, setDriverQuery] = useState("");
   const syndromes = data?.syndromes || [];
   const drivers = data?.top_driver_drugs || [];
   const byRegion = data?.by_region || [];
   const trend = data?.monthly_trend || [];
+
+  const filteredDrivers = useMemo(() => {
+    const q = driverQuery.trim().toLowerCase();
+    if (!q) return drivers;
+    return drivers.filter((d) =>
+      `${d.common_name || ""} ${d.spec || ""} ${d.category_l1 || ""}`.toLowerCase().includes(q)
+    );
+  }, [drivers, driverQuery]);
 
   const maxYoy = useMemo(
     () => Math.max(40, ...syndromes.map((s) => Math.abs(Number(s.yoy_pct) || 0))),
@@ -1619,206 +1706,411 @@ export function SyndromeWarningPanel({ data, loading, onOpenMonograph, onAskRepo
     },
   ];
 
+  const syndromeTableColumns = [
+    {
+      title: "法定五大症候群",
+      key: "name",
+      width: 220,
+      render: (_, s) => (
+        <div>
+          <Text strong style={{ fontSize: 13 }}>{s.syndrome_name}</Text>
+          <div style={{ fontSize: 11, color: token.colorTextTertiary }}>
+            哨点药：{(s.sentinel_drugs || []).join("、")}
+          </div>
+        </div>
+      ),
+    },
+    {
+      title: "预警等级",
+      dataIndex: "alert_label",
+      key: "alert_label",
+      width: 100,
+      align: "center",
+      render: (v, s) => (
+        <Tag color={SYNDROME_COLORS[s.alert_level] || "default"} variant="filled" style={{ marginInlineEnd: 0 }}>
+          {v}
+        </Tag>
+      ),
+    },
+    {
+      title: "当月哨点量",
+      dataIndex: "current_qty",
+      key: "current_qty",
+      width: 96,
+      align: "right",
+      render: (v) => <Text strong className="tabular-nums">{v}</Text>,
+    },
+    {
+      title: "同比",
+      dataIndex: "yoy_pct",
+      key: "yoy_pct",
+      width: 86,
+      align: "right",
+      render: (v, s) => (
+        <Text
+          strong
+          className="tabular-nums"
+          style={{ color: s.alert_level === "red" ? token.colorError : s.alert_level === "amber" ? token.colorWarning : token.colorSuccess }}
+        >
+          {fmtSignedPct(v)}
+        </Text>
+      ),
+    },
+    {
+      title: "环比",
+      dataIndex: "mom_pct",
+      key: "mom_pct",
+      width: 82,
+      align: "right",
+      render: (v) => <span className="tabular-nums">{fmtSignedPct(v)}</span>,
+    },
+    {
+      title: `${data?.next_month || "下月"}预测`,
+      dataIndex: "next_month_forecast_qty",
+      key: "forecast",
+      width: 96,
+      align: "right",
+      render: (v, s) => (
+        <Text strong className="tabular-nums" style={{ color: s.alert_level === "red" ? token.colorError : token.colorPrimary }}>
+          {v}
+        </Text>
+      ),
+    },
+    {
+      title: "疾病流行信号研判",
+      dataIndex: "clinical_signal",
+      key: "clinical_signal",
+      render: (v) => <div className="wb-cell-full-note">{v || "—"}</div>,
+    },
+    {
+      title: "",
+      key: "detail",
+      width: 60,
+      align: "right",
+      render: () => (
+        <span className="wb-row-hint">
+          明细 <RightOutlined style={{ fontSize: 10 }} />
+        </span>
+      ),
+    },
+  ];
+
+  const driverTableColumns = [
+    {
+      title: "异动品规（点药名查说明书）",
+      key: "drug",
+      width: 240,
+      render: (_, d) => (
+        <div>
+          <button type="button" className="wb-drug-link" onClick={() => onOpenMonograph?.(d.std_drug_id)}>
+            {d.common_name}
+          </button>
+          <div style={{ fontSize: 11, color: token.colorTextTertiary }}>{d.spec}</div>
+        </div>
+      ),
+    },
+    {
+      title: "药理分类",
+      dataIndex: "category_l1",
+      key: "category_l1",
+      width: 140,
+      render: (v) => <Tag variant="filled" style={{ marginInlineEnd: 0 }}>{v}</Tag>,
+    },
+    {
+      title: "当月用量",
+      key: "qty",
+      width: 110,
+      align: "right",
+      render: (_, d) => <Text strong className="tabular-nums">{d.current_qty}{d.pkg_unit}</Text>,
+    },
+    {
+      title: "同比增速",
+      dataIndex: "yoy_pct",
+      key: "yoy_pct",
+      width: 96,
+      align: "right",
+      render: (v) => (
+        <Text strong className="tabular-nums" style={{ color: (v ?? 0) >= 40 ? token.colorError : token.colorWarning }}>
+          {fmtSignedPct(v)}
+        </Text>
+      ),
+    },
+    {
+      title: "环比",
+      dataIndex: "mom_pct",
+      key: "mom_pct",
+      width: 86,
+      align: "right",
+      render: (v) => <span className="tabular-nums">{fmtSignedPct(v)}</span>,
+    },
+    {
+      title: "预计可撑",
+      dataIndex: "estimated_cover_days",
+      key: "cover",
+      width: 110,
+      align: "right",
+      render: (v) => (
+        <Text strong={v <= 14} className="tabular-nums" style={{ color: v <= 14 ? token.colorError : token.colorTextSecondary }}>
+          {v >= 999 ? "库存充裕" : `${v} 天`}
+        </Text>
+      ),
+    },
+  ];
+
   return (
     <Space orientation="vertical" size={14} style={{ width: "100%" }}>
-      <div className="wb-syndrome-grid">
-        {syndromes.map((s) => {
-          const isSelected = selectedSyndrome?.syndrome_code === s.syndrome_code;
-          return (
-            <Card
-              key={s.syndrome_code}
-              className={`dsh-kpi-card is-clickable ${isSelected ? "is-selected" : ""} ${s.alert_level === "red" ? "dsh-kpi-card--danger" : s.alert_level === "amber" ? "dsh-kpi-card--blue" : ""}`}
-              size="small"
-              loading={loading}
-              onClick={() => setSelectedSyndrome(s)}
-            >
-              <Flex justify="space-between" align="center" gap={4} style={{ marginBottom: 6 }}>
-                <Text strong style={{ fontSize: 13, whiteSpace: "nowrap" }}>
-                  {s.syndrome_name.replace("症候群", "")}
-                </Text>
-                <Tag color={SYNDROME_COLORS[s.alert_level] || "default"} variant="filled" style={{ marginInlineEnd: 0, fontSize: 11, flexShrink: 0 }}>
-                  {s.alert_label}
-                </Tag>
-              </Flex>
-              <div
-                className="tabular-nums"
-                style={{
-                  fontSize: 24,
-                  fontWeight: 700,
-                  lineHeight: 1.18,
-                  letterSpacing: "-0.025em",
-                  color: s.alert_level === "red" ? token.colorError : s.alert_level === "amber" ? token.colorWarning : token.colorText,
-                  whiteSpace: "nowrap",
-                }}
-              >
-                {fmtSignedPct(s.yoy_pct)}
-                <span style={{ fontSize: 11.5, fontWeight: 500, color: token.colorTextTertiary, marginLeft: 4 }}>同比</span>
-              </div>
-              <div className="dsh-kpi-footer tabular-nums">
-                <span style={{ whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-                  当月 {s.current_qty} · 环比 {fmtSignedPct(s.mom_pct)}
-                </span>
-                <span className="dsh-kpi-drill-hint">明细 ›</span>
-              </div>
-            </Card>
-          );
-        })}
-      </div>
+      {viewMode === "board" ? (
+        <>
+          <div className="wb-syndrome-grid">
+            {syndromes.map((s) => {
+              const isSelected = selectedSyndrome?.syndrome_code === s.syndrome_code;
+              return (
+                <Card
+                  key={s.syndrome_code}
+                  className={`dsh-kpi-card is-clickable ${isSelected ? "is-selected" : ""} ${s.alert_level === "red" ? "dsh-kpi-card--danger" : s.alert_level === "amber" ? "dsh-kpi-card--blue" : ""}`}
+                  size="small"
+                  loading={loading}
+                  onClick={() => setSelectedSyndrome(s)}
+                >
+                  <Flex justify="space-between" align="center" gap={4} style={{ marginBottom: 6 }}>
+                    <Text strong style={{ fontSize: 13, whiteSpace: "nowrap" }}>
+                      {s.syndrome_name.replace("症候群", "")}
+                    </Text>
+                    <Tag color={SYNDROME_COLORS[s.alert_level] || "default"} variant="filled" style={{ marginInlineEnd: 0, fontSize: 11, flexShrink: 0 }}>
+                      {s.alert_label}
+                    </Tag>
+                  </Flex>
+                  <div
+                    className="tabular-nums"
+                    style={{
+                      fontSize: 24,
+                      fontWeight: 700,
+                      lineHeight: 1.18,
+                      letterSpacing: "-0.025em",
+                      color: s.alert_level === "red" ? token.colorError : s.alert_level === "amber" ? token.colorWarning : token.colorText,
+                      whiteSpace: "nowrap",
+                    }}
+                  >
+                    {fmtSignedPct(s.yoy_pct)}
+                    <span style={{ fontSize: 11.5, fontWeight: 500, color: token.colorTextTertiary, marginLeft: 4 }}>同比</span>
+                  </div>
+                  <div className="dsh-kpi-footer tabular-nums">
+                    <span style={{ whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                      当月 {s.current_qty} · 环比 {fmtSignedPct(s.mom_pct)}
+                    </span>
+                    <span className="dsh-kpi-drill-hint">明细 ›</span>
+                  </div>
+                </Card>
+              );
+            })}
+          </div>
 
-      {/* 主可视化双栏：五大症候群异动预警可视化看板 + 近三月走势与下月预测折线图 */}
-      <Row gutter={[14, 14]}>
-        <Col xs={24} lg={14}>
+          <Row gutter={[14, 14]}>
+            <Col xs={24} lg={14}>
+              <Card
+                size="small"
+                loading={loading}
+                title={<SectionTitle icon={<RadarChartOutlined />} tone="red">五大症候群异动与研判看板</SectionTitle>}
+                extra={<Text type="secondary" style={{ fontSize: 12 }}>点击任意症候群查分院明细</Text>}
+                style={{ height: "100%" }}
+              >
+                <div className="wb-viz-list">
+                  {syndromes.map((s) => {
+                    const isSelected = selectedSyndrome?.syndrome_code === s.syndrome_code;
+                    const tone = SYNDROME_TONE[s.alert_level] || "green";
+                    return (
+                      <button
+                        key={s.syndrome_code}
+                        type="button"
+                        className={`wb-viz-row is-clickable ${isSelected ? "is-selected" : ""}`}
+                        onClick={() => setSelectedSyndrome(s)}
+                      >
+                        <div className="wb-viz-row-head">
+                          <span className="wb-viz-row-title">
+                            <Text strong style={{ fontSize: 13.5 }}>{s.syndrome_name}</Text>
+                            <Tag color={SYNDROME_COLORS[s.alert_level] || "default"} variant="filled" style={{ marginInlineEnd: 0, fontSize: 11 }}>
+                              {s.alert_label}
+                            </Tag>
+                          </span>
+                          <span className="wb-viz-row-meta tabular-nums">
+                            <Text
+                              strong
+                              style={{ color: s.alert_level === "red" ? token.colorError : s.alert_level === "amber" ? token.colorWarning : token.colorSuccess }}
+                            >
+                              同比 {fmtSignedPct(s.yoy_pct)}
+                            </Text>
+                            <span style={{ fontSize: 12, color: token.colorTextTertiary }}>环比 {fmtSignedPct(s.mom_pct)}</span>
+                            <span style={{ fontSize: 12 }}>
+                              <strong style={{ color: token.colorText }}>{s.current_qty}</strong>
+                              <span style={{ color: token.colorTextTertiary, margin: "0 3px" }}>→</span>
+                              <strong style={{ color: s.alert_level === "red" ? token.colorError : token.colorPrimary }}>
+                                {s.next_month_forecast_qty}
+                              </strong>
+                            </span>
+                            <span className="wb-row-hint">
+                              明细 <RightOutlined style={{ fontSize: 10 }} />
+                            </span>
+                          </span>
+                        </div>
+                        <TargetBar value={Math.max(0, Number(s.yoy_pct) || 0)} max={maxYoy} tone={tone} />
+                        <div className="wb-cell-full-note" style={{ fontSize: 12, marginTop: 6 }}>
+                          {s.clinical_signal}
+                        </div>
+                        <div style={{ fontSize: 11, color: token.colorTextTertiary, marginTop: 3 }}>
+                          哨点药：{(s.sentinel_drugs || []).join("、")}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </Card>
+            </Col>
+
+            <Col xs={24} lg={10}>
+              <Space orientation="vertical" size={14} style={{ width: "100%" }}>
+                <Card
+                  size="small"
+                  loading={loading}
+                  title={<SectionTitle icon={<LineChartOutlined />} tone="blue">近三月哨点用药走势与下月预测</SectionTitle>}
+                  extra={<Text type="secondary" style={{ fontSize: 11.5 }}>虚线为 {data?.next_month} 推演</Text>}
+                >
+                  <MultiLineTrendChart
+                    data={trendChartData}
+                    height={225}
+                    series={[
+                      { key: "respiratory_fever", label: "发热呼吸道", color: "#dc2626", area: true },
+                      { key: "diarrhea", label: "腹泻", color: "#d97706" },
+                      { key: "fever_rash", label: "发热出疹", color: "#0071e3" },
+                      { key: "encephalitis_meningitis", label: "脑炎脑膜炎", color: "#059669" },
+                    ]}
+                  />
+                </Card>
+
+                <Card
+                  size="small"
+                  loading={loading}
+                  title={<SectionTitle icon={<EnvironmentOutlined />} tone="amber">发热呼吸道症候群区域分化（按{data?.region_level || "区域"}）</SectionTitle>}
+                >
+                  <div className="wb-compare-grid">
+                    {byRegion.map((r) => (
+                      <div key={r.region_id} className="wb-compare-tile">
+                        <Flex justify="space-between" align="center" gap={6}>
+                          <span className="wb-hosp-name">{r.region_name}</span>
+                          <Tag color={SYNDROME_COLORS[r.alert_level] || "default"} variant="filled" style={{ marginInlineEnd: 0, fontSize: 11 }}>
+                            {r.alert_label}
+                          </Tag>
+                        </Flex>
+                        <div
+                          className="wb-compare-val tabular-nums"
+                          style={{ color: (r.yoy_pct ?? 0) >= 35 ? token.colorError : token.colorWarning }}
+                        >
+                          {fmtSignedPct(r.yoy_pct)}
+                          <span style={{ fontSize: 12, fontWeight: 500, color: token.colorTextTertiary, marginLeft: 5 }}>同比</span>
+                        </div>
+                        <div style={{ marginTop: 8 }}>
+                          <TargetBar value={r.respiratory_qty} max={maxRegionQty} tone={SYNDROME_TONE[r.alert_level] || "red"} />
+                        </div>
+                        <div className="tabular-nums" style={{ marginTop: 6, fontSize: 11.5, color: token.colorTextTertiary }}>
+                          呼吸道哨点量 <strong style={{ color: token.colorText }}>{r.respiratory_qty}</strong> · 环比 {fmtSignedPct(r.mom_pct)}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </Card>
+              </Space>
+            </Col>
+          </Row>
+
           <Card
             size="small"
             loading={loading}
-            title={`五大症候群异动与研判看板（${data?.scope_name || ""} · ${data?.month || ""}）`}
-            extra={<Text type="secondary" style={{ fontSize: 12 }}>点击任意症候群查分院明细</Text>}
-            style={{ height: "100%" }}
+            title={<SectionTitle icon={<FireOutlined />} tone="red">驱动预警的核心异动单品排行（Top 8）</SectionTitle>}
+            extra={<Text type="secondary" style={{ fontSize: 12 }}>按同比增速排序 · 点击蓝色药名查说明书</Text>}
           >
-            <div className="wb-viz-list">
-              {syndromes.map((s) => {
-                const isSelected = selectedSyndrome?.syndrome_code === s.syndrome_code;
-                const tone = SYNDROME_TONE[s.alert_level] || "green";
+            <Row gutter={[12, 10]}>
+              {drivers.map((d) => {
+                const isRed = (d.yoy_pct ?? 0) >= 40;
+                const lowCover = d.estimated_cover_days <= 14;
                 return (
-                  <button
-                    key={s.syndrome_code}
-                    type="button"
-                    className={`wb-viz-row is-clickable ${isSelected ? "is-selected" : ""}`}
-                    onClick={() => setSelectedSyndrome(s)}
-                  >
-                    <div className="wb-viz-row-head">
-                      <span className="wb-viz-row-title">
-                        <Text strong style={{ fontSize: 13.5 }}>{s.syndrome_name}</Text>
-                        <Tag color={SYNDROME_COLORS[s.alert_level] || "default"} variant="filled" style={{ marginInlineEnd: 0, fontSize: 11 }}>
-                          {s.alert_label}
-                        </Tag>
-                      </span>
-                      <span className="wb-viz-row-meta tabular-nums">
-                        <Text
-                          strong
-                          style={{ color: s.alert_level === "red" ? token.colorError : s.alert_level === "amber" ? token.colorWarning : token.colorSuccess }}
-                        >
-                          同比 {fmtSignedPct(s.yoy_pct)}
-                        </Text>
-                        <span style={{ fontSize: 12, color: token.colorTextTertiary }}>环比 {fmtSignedPct(s.mom_pct)}</span>
-                        <span style={{ fontSize: 12 }}>
-                          <strong style={{ color: token.colorText }}>{s.current_qty}</strong>
-                          <span style={{ color: token.colorTextTertiary, margin: "0 3px" }}>→</span>
-                          <strong style={{ color: s.alert_level === "red" ? token.colorError : token.colorPrimary }}>
-                            {s.next_month_forecast_qty}
-                          </strong>
+                  <Col key={d.std_drug_id} xs={24} md={12}>
+                    <div className="wb-viz-row">
+                      <div className="wb-viz-row-head">
+                        <span className="wb-viz-row-title">
+                          <button type="button" className="wb-drug-link" onClick={() => onOpenMonograph?.(d.std_drug_id)}>
+                            {d.common_name}
+                          </button>
+                          <Text type="secondary" style={{ fontSize: 11.5 }}>{d.spec}</Text>
+                          <Tag variant="filled" style={{ marginInlineEnd: 0, fontSize: 11 }}>{d.category_l1}</Tag>
                         </span>
-                        <span className="wb-row-hint">
-                          明细 <RightOutlined style={{ fontSize: 10 }} />
+                        <span className="wb-viz-row-meta tabular-nums">
+                          <Text strong style={{ color: isRed ? token.colorError : token.colorWarning }}>
+                            同比 {fmtSignedPct(d.yoy_pct)}
+                          </Text>
                         </span>
-                      </span>
+                      </div>
+                      <TargetBar value={Math.max(0, Number(d.yoy_pct) || 0)} max={maxDriverYoy} tone={isRed ? "red" : "amber"} />
+                      <Flex justify="space-between" className="tabular-nums" style={{ marginTop: 6, fontSize: 11.5, color: token.colorTextTertiary }}>
+                        <span>当月用量 <strong style={{ color: token.colorText }}>{d.current_qty}{d.pkg_unit}</strong> · 环比 {fmtSignedPct(d.mom_pct)}</span>
+                        <span style={{ color: lowCover ? token.colorError : token.colorTextSecondary, fontWeight: lowCover ? 600 : 400 }}>
+                          {d.estimated_cover_days >= 999 ? "库存充裕" : `预计可撑 ${d.estimated_cover_days} 天`}
+                        </span>
+                      </Flex>
                     </div>
-                    <TargetBar value={Math.max(0, Number(s.yoy_pct) || 0)} max={maxYoy} tone={tone} />
-                    <div className="wb-cell-full-note" style={{ fontSize: 12, marginTop: 6 }}>
-                      {s.clinical_signal}
-                    </div>
-                    <div style={{ fontSize: 11, color: token.colorTextTertiary, marginTop: 3 }}>
-                      哨点药：{(s.sentinel_drugs || []).join("、")}
-                    </div>
-                  </button>
+                  </Col>
                 );
               })}
-            </div>
+            </Row>
           </Card>
-        </Col>
-
-        <Col xs={24} lg={10}>
-          <Space orientation="vertical" size={14} style={{ width: "100%" }}>
-            <Card
+        </>
+      ) : (
+        <>
+          <Card
+            size="small"
+            loading={loading}
+            title={<SectionTitle icon={<TableOutlined />} tone="blue">五大症候群药品异动预警总表</SectionTitle>}
+            extra={<Text type="secondary" style={{ fontSize: 12 }}>点击任意行查分院明细</Text>}
+          >
+            <Table
               size="small"
-              loading={loading}
-              title="近三月哨点用药走势与下月预测"
-              extra={<Text type="secondary" style={{ fontSize: 11.5 }}>虚线为 {data?.next_month} 推演</Text>}
-            >
-              <MultiLineTrendChart
-                data={trendChartData}
-                height={225}
-                series={[
-                  { key: "respiratory_fever", label: "发热呼吸道", color: "#dc2626", area: true },
-                  { key: "diarrhea", label: "腹泻", color: "#d97706" },
-                  { key: "fever_rash", label: "发热出疹", color: "#0071e3" },
-                  { key: "encephalitis_meningitis", label: "脑炎脑膜炎", color: "#059669" },
-                ]}
+              rowKey="syndrome_code"
+              columns={syndromeTableColumns}
+              dataSource={syndromes}
+              pagination={false}
+              scroll={{ x: 1020 }}
+              rowClassName={() => "ds-table-row-clickable"}
+              onRow={(record) => ({
+                onClick: () => setSelectedSyndrome(record),
+              })}
+            />
+          </Card>
+
+          <Card
+            size="small"
+            loading={loading}
+            title={<SectionTitle icon={<MedicineBoxOutlined />} tone="amber">驱动预警异动品规明细（{filteredDrivers.length} 项）</SectionTitle>}
+            extra={
+              <Input
+                size="small"
+                allowClear
+                prefix={<SearchOutlined style={{ color: token.colorTextQuaternary }} />}
+                placeholder="搜药名 / 规格 / 药理分类"
+                style={{ width: 220 }}
+                value={driverQuery}
+                onChange={(e) => setDriverQuery(e.target.value)}
               />
-            </Card>
-
-            <Card size="small" loading={loading} title={`发热呼吸道症候群区域分化（按${data?.region_level || "区域"}）`}>
-              <div className="wb-compare-grid">
-                {byRegion.map((r) => (
-                  <div key={r.region_id} className="wb-compare-tile">
-                    <Flex justify="space-between" align="center" gap={6}>
-                      <span className="wb-hosp-name">{r.region_name}</span>
-                      <Tag color={SYNDROME_COLORS[r.alert_level] || "default"} variant="filled" style={{ marginInlineEnd: 0, fontSize: 11 }}>
-                        {r.alert_label}
-                      </Tag>
-                    </Flex>
-                    <div
-                      className="wb-compare-val tabular-nums"
-                      style={{ color: (r.yoy_pct ?? 0) >= 35 ? token.colorError : token.colorWarning }}
-                    >
-                      {fmtSignedPct(r.yoy_pct)}
-                      <span style={{ fontSize: 12, fontWeight: 500, color: token.colorTextTertiary, marginLeft: 5 }}>同比</span>
-                    </div>
-                    <div style={{ marginTop: 8 }}>
-                      <TargetBar value={r.respiratory_qty} max={maxRegionQty} tone={SYNDROME_TONE[r.alert_level] || "red"} />
-                    </div>
-                    <div className="tabular-nums" style={{ marginTop: 6, fontSize: 11.5, color: token.colorTextTertiary }}>
-                      呼吸道哨点量 <strong style={{ color: token.colorText }}>{r.respiratory_qty}</strong> · 环比 {fmtSignedPct(r.mom_pct)}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </Card>
-          </Space>
-        </Col>
-      </Row>
-
-      {/* 驱动预警的核心异动单品可视化排行 */}
-      <Card
-        size="small"
-        loading={loading}
-        title="驱动预警的核心异动单品排行（Top 8 · 按同比增速排序）"
-        extra={<Text type="secondary" style={{ fontSize: 12 }}>点击蓝色药名查看说明书与警示</Text>}
-      >
-        <Row gutter={[12, 10]}>
-          {drivers.map((d) => {
-            const isRed = (d.yoy_pct ?? 0) >= 40;
-            const lowCover = d.estimated_cover_days <= 14;
-            return (
-              <Col key={d.std_drug_id} xs={24} md={12}>
-                <div className="wb-viz-row">
-                  <div className="wb-viz-row-head">
-                    <span className="wb-viz-row-title">
-                      <button type="button" className="wb-drug-link" onClick={() => onOpenMonograph?.(d.std_drug_id)}>
-                        {d.common_name}
-                      </button>
-                      <Text type="secondary" style={{ fontSize: 11.5 }}>{d.spec}</Text>
-                      <Tag variant="filled" style={{ marginInlineEnd: 0, fontSize: 11 }}>{d.category_l1}</Tag>
-                    </span>
-                    <span className="wb-viz-row-meta tabular-nums">
-                      <Text strong style={{ color: isRed ? token.colorError : token.colorWarning }}>
-                        同比 {fmtSignedPct(d.yoy_pct)}
-                      </Text>
-                    </span>
-                  </div>
-                  <TargetBar value={Math.max(0, Number(d.yoy_pct) || 0)} max={maxDriverYoy} tone={isRed ? "red" : "amber"} />
-                  <Flex justify="space-between" className="tabular-nums" style={{ marginTop: 6, fontSize: 11.5, color: token.colorTextTertiary }}>
-                    <span>当月用量 <strong style={{ color: token.colorText }}>{d.current_qty}{d.pkg_unit}</strong> · 环比 {fmtSignedPct(d.mom_pct)}</span>
-                    <span style={{ color: lowCover ? token.colorError : token.colorTextSecondary, fontWeight: lowCover ? 600 : 400 }}>
-                      {d.estimated_cover_days >= 999 ? "库存充裕" : `预计可撑 ${d.estimated_cover_days} 天`}
-                    </span>
-                  </Flex>
-                </div>
-              </Col>
-            );
-          })}
-        </Row>
-      </Card>
+            }
+          >
+            <Table
+              size="small"
+              rowKey="std_drug_id"
+              columns={driverTableColumns}
+              dataSource={filteredDrivers}
+              pagination={{ pageSize: 10, hideOnSinglePage: true }}
+              scroll={{ x: 820 }}
+            />
+          </Card>
+        </>
+      )}
 
       <Drawer
         title={selectedSyndrome ? `${selectedSyndrome.syndrome_name} · 监测预警明细` : "症候群监测明细"}
@@ -1950,20 +2242,31 @@ export function SyndromeWarningPanel({ data, loading, onOpenMonograph, onAskRepo
 /**
  * 卫健委数据台账 · 2.3.3 国家基本药物配备使用情况分析（双目标基准线对标图 + 大类短板条 + 趋势图 + 非基药金额排行）
  */
-export function EssentialDrugPanel({ data, loading, onOpenMonograph }) {
+export function EssentialDrugPanel({ data, loading, viewMode = "board", onOpenMonograph }) {
   const { token } = theme.useToken();
   const [selectedHospital, setSelectedHospital] = useState(null);
   const [hospDrugFilter, setHospDrugFilter] = useState("all");
   const [selectedCategory, setSelectedCategory] = useState(null);
+  const [nonEssQuery, setNonEssQuery] = useState("");
   const sm = data?.summary || {};
   const byHospital = data?.by_hospital || [];
   const byCategory = data?.by_category || [];
   const nonEssTop = data?.non_essential_top_drugs || [];
   const trend = data?.monthly_trend || [];
 
+  const top5NonEss = useMemo(() => nonEssTop.slice(0, 5), [nonEssTop]);
+
+  const filteredNonEss = useMemo(() => {
+    const q = nonEssQuery.trim().toLowerCase();
+    if (!q) return nonEssTop;
+    return nonEssTop.filter((d) =>
+      `${d.common_name || ""} ${d.spec || ""} ${d.category_l1 || ""}`.toLowerCase().includes(q)
+    );
+  }, [nonEssTop, nonEssQuery]);
+
   const maxNonEssAmt = useMemo(
-    () => Math.max(1, ...nonEssTop.map((d) => Number(d.amt) || 0)),
-    [nonEssTop]
+    () => Math.max(1, ...top5NonEss.map((d) => Number(d.amt) || 0)),
+    [top5NonEss]
   );
 
   const trendChartData = useMemo(
@@ -2048,223 +2351,438 @@ export function EssentialDrugPanel({ data, loading, onOpenMonograph }) {
     { title: "金额(元)", dataIndex: "amt", key: "amt", width: 98, align: "right", render: (v) => <Text strong className="tabular-nums">¥{Number(v).toLocaleString()}</Text> },
   ];
 
+  const hospEssTableColumns = [
+    {
+      title: "医疗机构",
+      key: "hospital",
+      width: 220,
+      render: (_, h) => (
+        <div>
+          <span className="wb-hosp-name" title={h.hospital}>{h.hospital}</span>
+          <div style={{ fontSize: 11, color: token.colorTextTertiary }}>{h.hosp_level} · {h.ygt_name}</div>
+        </div>
+      ),
+    },
+    {
+      title: "目录配备率 / 目标",
+      key: "eq",
+      width: 150,
+      align: "right",
+      render: (_, h) => {
+        const ok = h.equipping_rate_pct >= h.target_equipping_pct;
+        return (
+          <span className="tabular-nums">
+            <Text strong style={{ color: ok ? token.colorSuccess : token.colorWarning }}>{h.equipping_rate_pct}%</Text>
+            <Text type="secondary" style={{ fontSize: 11.5 }}> / ≥{h.target_equipping_pct}%</Text>
+          </span>
+        );
+      },
+    },
+    {
+      title: "数量占比 / 目标",
+      key: "qty",
+      width: 150,
+      align: "right",
+      render: (_, h) => {
+        const ok = h.qty_share_pct >= h.target_usage_pct;
+        return (
+          <span className="tabular-nums">
+            <Text strong style={{ color: ok ? token.colorSuccess : token.colorError }}>{h.qty_share_pct}%</Text>
+            <Text type="secondary" style={{ fontSize: 11.5 }}> / ≥{h.target_usage_pct}%</Text>
+          </span>
+        );
+      },
+    },
+    {
+      title: "处方占比",
+      dataIndex: "pres_share_pct",
+      key: "pres",
+      width: 90,
+      align: "right",
+      render: (v) => <span className="tabular-nums">{v}%</span>,
+    },
+    {
+      title: "金额占比",
+      dataIndex: "amount_share_pct",
+      key: "amt",
+      width: 90,
+      align: "right",
+      render: (v) => <span className="tabular-nums">{v}%</span>,
+    },
+    {
+      title: "达标状态",
+      dataIndex: "compliance_status",
+      key: "status",
+      width: 96,
+      align: "center",
+      render: (v) => (
+        <Tag color={v === "达标" ? "success" : "warning"} variant="filled" style={{ marginInlineEnd: 0 }}>
+          {v}
+        </Tag>
+      ),
+    },
+    {
+      title: "",
+      key: "detail",
+      width: 60,
+      align: "right",
+      render: () => (
+        <span className="wb-row-hint">
+          明细 <RightOutlined style={{ fontSize: 10 }} />
+        </span>
+      ),
+    },
+  ];
+
+  const catEssTableColumns = [
+    { title: "药理大类", dataIndex: "category_l1", key: "cat", render: (v) => <Text strong>{v}</Text> },
+    {
+      title: "基药 / 总量",
+      key: "vol",
+      align: "right",
+      render: (_, c) => <span className="tabular-nums">{c.essential_qty} / {c.total_qty}</span>,
+    },
+    {
+      title: "数量占比",
+      dataIndex: "qty_share_pct",
+      key: "qty",
+      align: "right",
+      render: (v) => (
+        <Text strong className="tabular-nums" style={{ color: v < 30 ? token.colorError : v < 60 ? token.colorWarning : token.colorSuccess }}>
+          {v}%
+        </Text>
+      ),
+    },
+    {
+      title: "金额占比",
+      dataIndex: "amount_share_pct",
+      key: "amt",
+      align: "right",
+      render: (v) => <span className="tabular-nums">{v}%</span>,
+    },
+    {
+      title: "",
+      key: "detail",
+      width: 56,
+      align: "right",
+      render: () => (
+        <span className="wb-row-hint">
+          明细 <RightOutlined style={{ fontSize: 10 }} />
+        </span>
+      ),
+    },
+  ];
+
   return (
     <Space orientation="vertical" size={14} style={{ width: "100%" }}>
-      <Row gutter={[14, 14]}>
-        <Col xs={24} sm={12} lg={6}>
-          <Card className="dsh-kpi-card dsh-kpi-card--blue" size="small" loading={loading}>
-            <Flex align="flex-start" justify="space-between" gap={8}>
-              <Statistic title="基药目录配备率" value={sm.equipping_rate_pct ?? 0} suffix="%" />
-              <span className="dsh-kpi-icon" aria-hidden="true">
-                <MedicineBoxOutlined />
-              </span>
-            </Flex>
-            <div className="dsh-kpi-footer">
-              <span>基药 {sm.essential_catalog_count ?? 0} / {sm.total_catalog_count ?? 0} 品规（2018版）</span>
-            </div>
-          </Card>
-        </Col>
-        <Col xs={24} sm={12} lg={6}>
-          <Card className="dsh-kpi-card" size="small" loading={loading}>
-            <Flex align="flex-start" justify="space-between" gap={8}>
-              <Statistic title="基药处方量占比" value={sm.pres_share_pct ?? 0} suffix="%" />
-              <span className="dsh-kpi-icon" aria-hidden="true">
-                <FileTextOutlined />
-              </span>
-            </Flex>
-            <div className="dsh-kpi-footer">
-              <span>门急诊含基药处方比例</span>
-            </div>
-          </Card>
-        </Col>
-        <Col xs={24} sm={12} lg={6}>
-          <Card className="dsh-kpi-card" size="small" loading={loading}>
-            <Flex align="flex-start" justify="space-between" gap={8}>
-              <Statistic title="基药数量占比" value={sm.qty_share_pct ?? 0} suffix="%" />
-              <span className="dsh-kpi-icon" aria-hidden="true">
-                <CheckCircleOutlined />
-              </span>
-            </Flex>
-            <div className="dsh-kpi-footer">
-              <span>达标医疗机构 {sm.compliant_hospitals ?? 0} / {sm.total_hospitals ?? 0} 家</span>
-            </div>
-          </Card>
-        </Col>
-        <Col xs={24} sm={12} lg={6}>
-          <Card className="dsh-kpi-card" size="small" loading={loading}>
-            <Flex align="flex-start" justify="space-between" gap={8}>
-              <Statistic title="基药金额占比" value={sm.amount_share_pct ?? 0} suffix="%" />
-              <span className="dsh-kpi-icon" aria-hidden="true">
-                <SafetyCertificateOutlined />
-              </span>
-            </Flex>
-            <div className="dsh-kpi-footer">
-              <span>基药金额 ¥{Number(sm.essential_amount ?? 0).toLocaleString()}</span>
-            </div>
-          </Card>
-        </Col>
-      </Row>
-
-      {/* 核心可视化：各医疗机构双目标线达标对标看板 */}
-      <Card
-        size="small"
-        loading={loading}
-        title={`各医疗机构基药配备与使用达标对标（${data?.scope_name || ""} · ${data?.month || ""}）`}
-        extra={<Text type="secondary" style={{ fontSize: 12 }}>竖线为国家分级目标线 · 点击医院查明细</Text>}
-      >
-        <div className="wb-viz-list">
-          {byHospital.map((h) => {
-            const eqOk = h.equipping_rate_pct >= h.target_equipping_pct;
-            const qtyOk = h.qty_share_pct >= h.target_usage_pct;
-            return (
-              <button
-                key={h.std_org_id}
-                type="button"
-                className="wb-bench-row"
-                onClick={() => {
-                  setSelectedHospital(h);
-                  setHospDrugFilter("all");
-                }}
-              >
-                <div>
-                  <span className="wb-hosp-name" title={h.hospital}>{h.hospital}</span>
-                  <div style={{ fontSize: 11, color: token.colorTextTertiary, marginTop: 2 }}>
-                    {h.hosp_level} · {h.ygt_name}
-                  </div>
-                </div>
-
-                <div>
-                  <Flex justify="space-between" className="tabular-nums" style={{ fontSize: 12, marginBottom: 5 }}>
-                    <span style={{ color: token.colorTextSecondary }}>目录配备率</span>
-                    <span>
-                      <Text strong style={{ color: eqOk ? token.colorSuccess : token.colorWarning }}>{h.equipping_rate_pct}%</Text>
-                      <Text type="secondary" style={{ fontSize: 11, marginLeft: 5 }}>目标≥{h.target_equipping_pct}%</Text>
-                    </span>
-                  </Flex>
-                  <TargetBar value={h.equipping_rate_pct} max={100} target={h.target_equipping_pct} tone={eqOk ? "green" : "amber"} />
-                </div>
-
-                <div>
-                  <Flex justify="space-between" className="tabular-nums" style={{ fontSize: 12, marginBottom: 5 }}>
-                    <span style={{ color: token.colorTextSecondary }}>基药数量占比</span>
-                    <span>
-                      <Text strong style={{ color: qtyOk ? token.colorSuccess : token.colorError }}>{h.qty_share_pct}%</Text>
-                      <Text type="secondary" style={{ fontSize: 11, marginLeft: 5 }}>目标≥{h.target_usage_pct}%</Text>
-                    </span>
-                  </Flex>
-                  <TargetBar value={h.qty_share_pct} max={100} target={h.target_usage_pct} tone={qtyOk ? "blue" : "red"} />
-                </div>
-
-                <Flex vertical align="flex-end" gap={4} className="tabular-nums">
-                  <Tag color={h.compliance_status === "达标" ? "success" : "warning"} variant="filled" style={{ marginInlineEnd: 0 }}>
-                    {h.compliance_status}
-                  </Tag>
-                  <span style={{ fontSize: 11, color: token.colorTextTertiary }}>
-                    处方 {h.pres_share_pct}% · 金额 {h.amount_share_pct}%
+      {viewMode === "board" ? (
+        <>
+          <Row gutter={[14, 14]}>
+            <Col xs={24} sm={12} lg={6}>
+              <Card className="dsh-kpi-card dsh-kpi-card--blue" size="small" loading={loading}>
+                <Flex align="flex-start" justify="space-between" gap={8}>
+                  <Statistic title="基药目录配备率" value={sm.equipping_rate_pct ?? 0} suffix="%" />
+                  <span className="dsh-kpi-icon" aria-hidden="true">
+                    <MedicineBoxOutlined />
                   </span>
                 </Flex>
+                <div className="dsh-kpi-footer">
+                  <span>基药 {sm.essential_catalog_count ?? 0} / {sm.total_catalog_count ?? 0} 品规（2018版）</span>
+                </div>
+              </Card>
+            </Col>
+            <Col xs={24} sm={12} lg={6}>
+              <Card className="dsh-kpi-card" size="small" loading={loading}>
+                <Flex align="flex-start" justify="space-between" gap={8}>
+                  <Statistic title="基药处方量占比" value={sm.pres_share_pct ?? 0} suffix="%" />
+                  <span className="dsh-kpi-icon" aria-hidden="true">
+                    <FileTextOutlined />
+                  </span>
+                </Flex>
+                <div className="dsh-kpi-footer">
+                  <span>门急诊含基药处方比例</span>
+                </div>
+              </Card>
+            </Col>
+            <Col xs={24} sm={12} lg={6}>
+              <Card className="dsh-kpi-card" size="small" loading={loading}>
+                <Flex align="flex-start" justify="space-between" gap={8}>
+                  <Statistic title="基药数量占比" value={sm.qty_share_pct ?? 0} suffix="%" />
+                  <span className="dsh-kpi-icon" aria-hidden="true">
+                    <CheckCircleOutlined />
+                  </span>
+                </Flex>
+                <div className="dsh-kpi-footer">
+                  <span>达标医疗机构 {sm.compliant_hospitals ?? 0} / {sm.total_hospitals ?? 0} 家</span>
+                </div>
+              </Card>
+            </Col>
+            <Col xs={24} sm={12} lg={6}>
+              <Card className="dsh-kpi-card" size="small" loading={loading}>
+                <Flex align="flex-start" justify="space-between" gap={8}>
+                  <Statistic title="基药金额占比" value={sm.amount_share_pct ?? 0} suffix="%" />
+                  <span className="dsh-kpi-icon" aria-hidden="true">
+                    <SafetyCertificateOutlined />
+                  </span>
+                </Flex>
+                <div className="dsh-kpi-footer">
+                  <span>基药金额 ¥{Number(sm.essential_amount ?? 0).toLocaleString()}</span>
+                </div>
+              </Card>
+            </Col>
+          </Row>
 
-                <span className="wb-row-hint" style={{ justifySelf: "end" }}>
-                  明细 <RightOutlined style={{ fontSize: 10 }} />
-                </span>
-              </button>
-            );
-          })}
-        </div>
-      </Card>
-
-      <Row gutter={[14, 14]}>
-        <Col xs={24} lg={12}>
-          <Space orientation="vertical" size={14} style={{ width: "100%" }}>
-            <Card
-              size="small"
-              loading={loading}
-              title="按药理大类基药使用占比（短板优先）"
-              extra={<Text type="secondary" style={{ fontSize: 12 }}>点击查看替代重点</Text>}
-            >
-              <div className="wb-viz-list">
-                {byCategory.map((c) => {
-                  const tone = c.qty_share_pct < 30 ? "red" : c.qty_share_pct < 60 ? "amber" : "green";
-                  return (
-                    <button
-                      key={c.category_l1}
-                      type="button"
-                      className="wb-viz-row is-clickable"
-                      onClick={() => setSelectedCategory(c)}
-                    >
-                      <div className="wb-viz-row-head">
-                        <span className="wb-viz-row-title">
-                          <Text strong style={{ fontSize: 13 }}>{c.category_l1}</Text>
-                          <Text type="secondary" className="tabular-nums" style={{ fontSize: 11.5 }}>
-                            基药 {c.essential_qty} / 总量 {c.total_qty}
-                          </Text>
-                        </span>
-                        <span className="wb-viz-row-meta tabular-nums">
-                          <Text strong style={{ color: tone === "red" ? token.colorError : tone === "amber" ? token.colorWarning : token.colorSuccess }}>
-                            {c.qty_share_pct}%
-                          </Text>
-                          <Text type="secondary" style={{ fontSize: 11.5 }}>金额 {c.amount_share_pct}%</Text>
-                          <span className="wb-row-hint"><RightOutlined style={{ fontSize: 10 }} /></span>
-                        </span>
-                      </div>
-                      <TargetBar value={c.qty_share_pct} max={100} target={50} tone={tone} />
-                    </button>
-                  );
-                })}
-              </div>
-            </Card>
-
-            <Card size="small" loading={loading} title="近三月基药使用占比走势">
-              <MultiLineTrendChart
-                data={trendChartData}
-                height={185}
-                yMaxOverride={100}
-                valueFormatter={(v) => `${v}%`}
-                series={[
-                  { key: "qty_share_pct", label: "数量占比", color: "#0071e3", area: true },
-                  { key: "amount_share_pct", label: "金额占比", color: "#059669" },
-                ]}
-              />
-            </Card>
-          </Space>
-        </Col>
-
-        <Col xs={24} lg={12}>
           <Card
             size="small"
             loading={loading}
-            title="高金额非基本药物使用 Top（优先评估基药替代）"
-            extra={<Text type="secondary" style={{ fontSize: 12 }}>点击蓝色药名查说明书</Text>}
-            style={{ height: "100%" }}
+            title={<SectionTitle icon={<BankOutlined />} tone="blue">各医疗机构基药配备与使用达标对标</SectionTitle>}
+            extra={
+              <Flex align="center" gap={12}>
+                <TargetLegend text="国家分级目标线" />
+                <Text type="secondary" style={{ fontSize: 12 }}>点击医院查明细</Text>
+              </Flex>
+            }
           >
             <div className="wb-viz-list">
-              {nonEssTop.map((d, idx) => (
-                <div key={d.std_drug_id} className="wb-viz-row">
-                  <div className="wb-viz-row-head">
-                    <span className="wb-viz-row-title">
-                      <Tag color={idx < 2 ? "warning" : "default"} variant="filled" style={{ marginInlineEnd: 0, fontSize: 11 }}>
-                        #{idx + 1}
+              {byHospital.map((h) => {
+                const eqOk = h.equipping_rate_pct >= h.target_equipping_pct;
+                const qtyOk = h.qty_share_pct >= h.target_usage_pct;
+                return (
+                  <button
+                    key={h.std_org_id}
+                    type="button"
+                    className="wb-bench-row"
+                    onClick={() => {
+                      setSelectedHospital(h);
+                      setHospDrugFilter("all");
+                    }}
+                  >
+                    <div>
+                      <span className="wb-hosp-name" title={h.hospital}>{h.hospital}</span>
+                      <div style={{ fontSize: 11, color: token.colorTextTertiary, marginTop: 2 }}>
+                        {h.hosp_level} · {h.ygt_name}
+                      </div>
+                    </div>
+
+                    <div>
+                      <Flex justify="space-between" className="tabular-nums" style={{ fontSize: 12, marginBottom: 5 }}>
+                        <span style={{ color: token.colorTextSecondary }}>目录配备率</span>
+                        <span>
+                          <Text strong style={{ color: eqOk ? token.colorSuccess : token.colorWarning }}>{h.equipping_rate_pct}%</Text>
+                          <Text type="secondary" style={{ fontSize: 11, marginLeft: 5 }}>目标≥{h.target_equipping_pct}%</Text>
+                        </span>
+                      </Flex>
+                      <TargetBar value={h.equipping_rate_pct} max={100} target={h.target_equipping_pct} tone={eqOk ? "green" : "amber"} />
+                    </div>
+
+                    <div>
+                      <Flex justify="space-between" className="tabular-nums" style={{ fontSize: 12, marginBottom: 5 }}>
+                        <span style={{ color: token.colorTextSecondary }}>基药数量占比</span>
+                        <span>
+                          <Text strong style={{ color: qtyOk ? token.colorSuccess : token.colorError }}>{h.qty_share_pct}%</Text>
+                          <Text type="secondary" style={{ fontSize: 11, marginLeft: 5 }}>目标≥{h.target_usage_pct}%</Text>
+                        </span>
+                      </Flex>
+                      <TargetBar value={h.qty_share_pct} max={100} target={h.target_usage_pct} tone={qtyOk ? "blue" : "red"} />
+                    </div>
+
+                    <Flex vertical align="flex-end" gap={4} className="tabular-nums">
+                      <Tag color={h.compliance_status === "达标" ? "success" : "warning"} variant="filled" style={{ marginInlineEnd: 0 }}>
+                        {h.compliance_status}
                       </Tag>
-                      <button type="button" className="wb-drug-link" onClick={() => onOpenMonograph?.(d.std_drug_id)}>
-                        {d.common_name}
-                      </button>
-                      <Text type="secondary" style={{ fontSize: 11.5 }}>{d.spec}</Text>
+                      <span style={{ fontSize: 11, color: token.colorTextTertiary }}>
+                        处方 {h.pres_share_pct}% · 金额 {h.amount_share_pct}%
+                      </span>
+                    </Flex>
+
+                    <span className="wb-row-hint" style={{ justifySelf: "end" }}>
+                      明细 <RightOutlined style={{ fontSize: 10 }} />
                     </span>
-                    <span className="wb-viz-row-meta tabular-nums">
-                      <Text strong style={{ fontSize: 14 }}>¥{Number(d.amt).toLocaleString()}</Text>
-                    </span>
-                  </div>
-                  <TargetBar value={Number(d.amt) || 0} max={maxNonEssAmt} tone={idx < 2 ? "amber" : "blue"} />
-                  <Flex justify="space-between" className="tabular-nums" style={{ marginTop: 6, fontSize: 11.5, color: token.colorTextTertiary }}>
-                    <span>{d.category_l1}</span>
-                    <span>处方 {d.pres_cnt} 张 · 发药 {d.qty}{d.pkg_unit}</span>
-                  </Flex>
-                </div>
-              ))}
+                  </button>
+                );
+              })}
             </div>
           </Card>
-        </Col>
-      </Row>
+
+          <Row gutter={[14, 14]}>
+            <Col xs={24} lg={12}>
+              <Space orientation="vertical" size={14} style={{ width: "100%" }}>
+                <Card
+                  size="small"
+                  loading={loading}
+                  title={<SectionTitle icon={<AppstoreOutlined />} tone="amber">按药理大类基药使用占比</SectionTitle>}
+                  extra={
+                    <Flex align="center" gap={10}>
+                      <TargetLegend text="50% 参考线" />
+                      <Text type="secondary" style={{ fontSize: 12 }}>点击看替代重点</Text>
+                    </Flex>
+                  }
+                >
+                  <div className="wb-viz-list">
+                    {byCategory.map((c) => {
+                      const tone = c.qty_share_pct < 30 ? "red" : c.qty_share_pct < 60 ? "amber" : "green";
+                      return (
+                        <button
+                          key={c.category_l1}
+                          type="button"
+                          className="wb-viz-row is-clickable"
+                          onClick={() => setSelectedCategory(c)}
+                        >
+                          <div className="wb-viz-row-head">
+                            <span className="wb-viz-row-title">
+                              <Text strong style={{ fontSize: 13 }}>{c.category_l1}</Text>
+                              <Text type="secondary" className="tabular-nums" style={{ fontSize: 11.5 }}>
+                                基药 {c.essential_qty} / 总量 {c.total_qty}
+                              </Text>
+                            </span>
+                            <span className="wb-viz-row-meta tabular-nums">
+                              <Text strong style={{ color: tone === "red" ? token.colorError : tone === "amber" ? token.colorWarning : token.colorSuccess }}>
+                                {c.qty_share_pct}%
+                              </Text>
+                              <Text type="secondary" style={{ fontSize: 11.5 }}>金额 {c.amount_share_pct}%</Text>
+                              <span className="wb-row-hint"><RightOutlined style={{ fontSize: 10 }} /></span>
+                            </span>
+                          </div>
+                          <TargetBar value={c.qty_share_pct} max={100} target={50} tone={tone} />
+                        </button>
+                      );
+                    })}
+                  </div>
+                </Card>
+
+                <Card
+                  size="small"
+                  loading={loading}
+                  title={<SectionTitle icon={<LineChartOutlined />} tone="green">近三月基药使用占比走势</SectionTitle>}
+                >
+                  <MultiLineTrendChart
+                    data={trendChartData}
+                    height={185}
+                    yMaxOverride={100}
+                    valueFormatter={(v) => `${v}%`}
+                    series={[
+                      { key: "qty_share_pct", label: "数量占比", color: "#0071e3", area: true },
+                      { key: "amount_share_pct", label: "金额占比", color: "#059669" },
+                    ]}
+                  />
+                </Card>
+              </Space>
+            </Col>
+
+            <Col xs={24} lg={12}>
+              <Card
+                size="small"
+                loading={loading}
+                title={<SectionTitle icon={<FireOutlined />} tone="amber">高金额非基本药物使用 Top 5</SectionTitle>}
+                extra={<Text type="secondary" style={{ fontSize: 12 }}>优先评估基药替代 · 点击蓝色药名查说明书</Text>}
+                style={{ height: "100%" }}
+              >
+                <div className="wb-viz-list">
+                  {top5NonEss.map((d, idx) => (
+                    <div key={d.std_drug_id} className="wb-viz-row">
+                      <div className="wb-viz-row-head">
+                        <span className="wb-viz-row-title">
+                          <Tag color={idx < 2 ? "warning" : "default"} variant="filled" style={{ marginInlineEnd: 0, fontSize: 11 }}>
+                            #{idx + 1}
+                          </Tag>
+                          <button type="button" className="wb-drug-link" onClick={() => onOpenMonograph?.(d.std_drug_id)}>
+                            {d.common_name}
+                          </button>
+                          <Text type="secondary" style={{ fontSize: 11.5 }}>{d.spec}</Text>
+                        </span>
+                        <span className="wb-viz-row-meta tabular-nums">
+                          <Text strong style={{ fontSize: 14 }}>¥{Number(d.amt).toLocaleString()}</Text>
+                        </span>
+                      </div>
+                      <TargetBar value={Number(d.amt) || 0} max={maxNonEssAmt} tone={idx < 2 ? "amber" : "blue"} />
+                      <Flex justify="space-between" className="tabular-nums" style={{ marginTop: 6, fontSize: 11.5, color: token.colorTextTertiary }}>
+                        <span>{d.category_l1}</span>
+                        <span>处方 {d.pres_cnt} 张 · 发药 {d.qty}{d.pkg_unit}</span>
+                      </Flex>
+                    </div>
+                  ))}
+                </div>
+              </Card>
+            </Col>
+          </Row>
+        </>
+      ) : (
+        <>
+          <Card
+            size="small"
+            loading={loading}
+            title={<SectionTitle icon={<BankOutlined />} tone="blue">各医疗机构基本药物考核明细表</SectionTitle>}
+            extra={<Text type="secondary" style={{ fontSize: 12 }}>点击医院查看基药 / 非基药明细</Text>}
+          >
+            <Table
+              size="small"
+              rowKey="std_org_id"
+              columns={hospEssTableColumns}
+              dataSource={byHospital}
+              pagination={false}
+              scroll={{ x: 860 }}
+              rowClassName={() => "ds-table-row-clickable"}
+              onRow={(record) => ({
+                onClick: () => {
+                  setSelectedHospital(record);
+                  setHospDrugFilter("all");
+                },
+              })}
+            />
+          </Card>
+
+          <Row gutter={[14, 14]}>
+            <Col xs={24} lg={10}>
+              <Card
+                size="small"
+                loading={loading}
+                title={<SectionTitle icon={<AppstoreOutlined />} tone="amber">按药理大类基药占比明细</SectionTitle>}
+                style={{ height: "100%" }}
+              >
+                <Table
+                  size="small"
+                  rowKey="category_l1"
+                  columns={catEssTableColumns}
+                  dataSource={byCategory}
+                  pagination={false}
+                  rowClassName={() => "ds-table-row-clickable"}
+                  onRow={(record) => ({
+                    onClick: () => setSelectedCategory(record),
+                  })}
+                />
+              </Card>
+            </Col>
+            <Col xs={24} lg={14}>
+              <Card
+                size="small"
+                loading={loading}
+                title={<SectionTitle icon={<TableOutlined />} tone="purple">高金额非基本药物完整清单（{filteredNonEss.length} 项）</SectionTitle>}
+                extra={
+                  <Input
+                    size="small"
+                    allowClear
+                    prefix={<SearchOutlined style={{ color: token.colorTextQuaternary }} />}
+                    placeholder="搜药名 / 规格 / 大类"
+                    style={{ width: 200 }}
+                    value={nonEssQuery}
+                    onChange={(e) => setNonEssQuery(e.target.value)}
+                  />
+                }
+                style={{ height: "100%" }}
+              >
+                <Table
+                  size="small"
+                  rowKey="std_drug_id"
+                  columns={nonEssColumns}
+                  dataSource={filteredNonEss}
+                  pagination={{ pageSize: 8, hideOnSinglePage: true }}
+                  scroll={{ x: 540 }}
+                />
+              </Card>
+            </Col>
+          </Row>
+        </>
+      )}
 
       <Drawer
         title={selectedHospital ? `医院基药配备与使用明细 · ${selectedHospital.hospital}` : "医院基药明细"}
