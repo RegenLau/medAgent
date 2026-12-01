@@ -371,11 +371,15 @@ def seed_all(*, force_reset: bool = False) -> dict[str, int]:
                         (img_url, drug_id),
                     )
             if not new_orgs:
+                _seed_delivery_orders(conn, force_reset=False)
+                _seed_usage_yoy_baseline(conn, force_reset=False)
                 seed_ops_data(conn, force_reset=False)
                 return _row_counts(conn)
 
         if force_reset:
             for tbl in (
+                "drug_usage_yoy_baseline",
+                "drug_delivery_orders",
                 "agent_attachments",
                 "agent_threads",
                 "agent_sessions",
@@ -842,8 +846,244 @@ def seed_all(*, force_reset: bool = False) -> dict[str, int]:
             """,
             audit_rows,
         )
+        _seed_delivery_orders(conn, force_reset=True)
+        _seed_usage_yoy_baseline(conn, force_reset=True)
         seed_ops_data(conn, force_reset=force_reset)
         return _row_counts(conn)
+
+
+def _seed_delivery_orders(conn, *, force_reset: bool = False) -> None:
+    """生成 2026-09 至 2026-11 库内试点机构 × 5 家配送企业的采购计划与配送履约仿真记录。"""
+    present_orgs = {r[0] for r in conn.execute("SELECT std_org_id FROM orgs").fetchall()}
+    present_drugs = {r[0] for r in conn.execute("SELECT std_drug_id FROM drug_master").fetchall()}
+    if not force_reset:
+        seeded_orgs = {r[0] for r in conn.execute("SELECT DISTINCT std_org_id FROM drug_delivery_orders").fetchall()}
+        if present_orgs and present_orgs.issubset(seeded_orgs):
+            return
+    conn.execute("DELETE FROM drug_delivery_orders")
+
+    rng = random.Random(20261201)
+    org_meta = {
+        "tc_lead": ("4212", "咸宁市", "421222", "通城县", False),
+        "tc_js": ("4212", "咸宁市", "421222", "通城县", True),
+        "tc_ms": ("4212", "咸宁市", "421222", "通城县", True),
+        "hf_lead": ("4228", "恩施州", "422828", "鹤峰县", False),
+        "hf_rm": ("4228", "恩施州", "422828", "鹤峰县", True),
+        "hf_zm": ("4228", "恩施州", "422828", "鹤峰县", True),
+    }
+    # 5 家仿真湖北省医药配送企业（形成 优秀 -> 合格 -> 重点关注 -> 重点督办 合理梯队）
+    # (企业名称, 覆盖市州集合, 基础履约率, 基础配送时效小时, 11月承压系数)
+    distributors = [
+        ("荆楚国控物流有限公司", {"4212", "4228"}, 0.992, 19.0, 0.015),
+        ("楚天医药配送有限公司", {"4212", "4228"}, 0.982, 23.0, 0.025),
+        ("鄂南康联医药有限公司", {"4212"}, 0.955, 28.5, 0.045),
+        ("汉江冷链医药配送有限公司", {"4212", "4228"}, 0.942, 31.0, 0.075),
+        ("武陵山医药供应链有限公司", {"4228"}, 0.915, 36.0, 0.165),
+    ]
+    focus_drugs = [
+        ("YP-1001", True, 24),   # 布洛芬混悬液（儿科退热紧缺）
+        ("YP-1002", True, 48),   # 孟鲁司特钠咀嚼片
+        ("YP-1003", True, 24),   # 预混胰岛素（2-8℃冷链）
+        ("YP-1004", True, 48),   # 二甲双胍 0.5g
+        ("YP-1006", True, 24),   # 阿奇霉素干混悬剂
+        ("YP-1007", False, 48),  # 小儿豉翘清热颗粒
+        ("YP-1008", False, 48),  # 硫酸沙丁胺醇吸入气雾剂
+        ("YP-1010", False, 48),  # 氨氯地平片
+        ("YP-1011", False, 48),  # 阿托伐他汀钙片
+        ("YP-1014", False, 48),  # 阿莫西林胶囊
+    ]
+    month_profiles = [
+        ("2026-09", 28, 0.00, 1.00),
+        ("2026-10", 29, 0.45, 1.14),
+        ("2026-11", 27, 1.00, 1.32),
+    ]
+    delay_reasons_mountain = [
+        "山区乡镇冷链干线运力紧张",
+        "上游厂家儿科剂型产能排期延后",
+        "偏远基层拼车发运凑单延迟",
+        "季节性集中采购激增导致分拣积压",
+    ]
+    delay_reasons_plain = [
+        "季节性高峰订单集中导致出库排队",
+        "上游批签发到货晚于计划 24 小时",
+        "冷链温控复核及交接耗时增加",
+    ]
+
+    rows: list[tuple] = []
+    seq = 1
+    for month_str, max_day, stress, qty_scale in month_profiles:
+        year_i, mon_i = map(int, month_str.split("-"))
+        for org_id, (city_code, city_name, county_code, county_name, is_grassroots) in org_meta.items():
+            if org_id not in present_orgs:
+                continue
+            eligible = [d for d in distributors if city_code in d[1]]
+            for idx, (drug_id, is_shortage, base_sla) in enumerate(focus_drugs):
+                if drug_id not in present_drugs:
+                    continue
+                # 冷链胰岛素由冷链企业或武陵山承运，其余在辖区合规配送商中轮转
+                if drug_id == "YP-1003":
+                    comp = eligible[-1] if (city_code == "4228" and is_grassroots) else next(
+                        (d for d in eligible if "冷链" in d[0]), eligible[0]
+                    )
+                else:
+                    comp = eligible[(idx + (1 if is_grassroots else 0)) % len(eligible)]
+                comp_name, _, base_rate, base_hours, comp_stress = comp
+                sla_hours = base_sla + (24 if (is_grassroots and base_sla >= 48) else 0)
+
+                base_plan = (120 if not is_grassroots else 48) if is_shortage else (90 if not is_grassroots else 36)
+                plan_qty = max(16, int(round(base_plan * qty_scale * rng.uniform(0.84, 1.18))))
+
+                # 计算当笔履约率与配送时效：仅在 11 月高峰对偏远基层/短缺药/承压企业叠加明显缺配
+                area_penalty = 0.022 if city_code == "4228" else 0.0
+                grassroots_penalty = 0.016 if is_grassroots else 0.0
+                shortage_penalty = 0.028 * stress if is_shortage else 0.004 * stress
+                eff_rate = base_rate - comp_stress * stress - area_penalty * stress - grassroots_penalty * stress - shortage_penalty
+                eff_rate = max(0.55, min(1.0, eff_rate + rng.uniform(-0.02, 0.025)))
+
+                rush_scale = 0.65 if base_sla == 24 else 1.0
+                hour_extra = (
+                    (4.5 if city_code == "4228" else 1.0)
+                    + (3.0 if is_grassroots else 0.0)
+                    + (7.5 * stress if is_shortage else 2.0 * stress)
+                    + comp_stress * 85.0 * stress
+                )
+                delivery_hours = round(max(8.0, base_hours * rush_scale + hour_extra * rush_scale * rng.uniform(0.72, 1.18)), 1)
+
+                day = min(max_day, 2 + ((idx * 3 + seq) % (max_day - 3)))
+                order_dt = date(year_i, mon_i, day)
+                exp_dt = order_dt + timedelta(days=max(1, sla_hours // 24))
+
+                # 确定最终履约状态与实配量
+                if month_str == "2026-11" and city_code == "4228" and is_grassroots and is_shortage and comp_name == "武陵山医药供应链有限公司" and drug_id in ("YP-1001", "YP-1003"):
+                    delivered_qty = int(round(plan_qty * rng.uniform(0.45, 0.62)))
+                    delivery_hours = round(max(delivery_hours, 64.0 + rng.uniform(4.0, 14.0)), 1)
+                    status = "部分缺配"
+                    actual_dt_str = (order_dt + timedelta(days=max(3, int(delivery_hours // 24)))).isoformat()
+                    reason = "山区乡镇冷链/儿科紧缺品规分批断配，超承诺时限"
+                elif eff_rate < 0.78 and month_str == "2026-11" and is_shortage:
+                    delivered_qty = 0 if (seq % 11 == 0) else int(round(plan_qty * eff_rate))
+                    status = "超期未到" if delivered_qty == 0 else "部分缺配"
+                    actual_dt_str = "" if delivered_qty == 0 else (order_dt + timedelta(days=max(2, int(delivery_hours // 24)))).isoformat()
+                    reason = rng.choice(delay_reasons_mountain if city_code == "4228" else delay_reasons_plain)
+                elif eff_rate < 0.90:
+                    delivered_qty = int(round(plan_qty * eff_rate))
+                    status = "部分缺配"
+                    actual_dt_str = (order_dt + timedelta(days=max(1, int(round(delivery_hours / 24))))).isoformat()
+                    reason = rng.choice(delay_reasons_mountain if city_code == "4228" else delay_reasons_plain)
+                elif delivery_hours > sla_hours:
+                    delivered_qty = plan_qty
+                    status = "延迟送达"
+                    actual_dt_str = (order_dt + timedelta(days=max(2, int(round(delivery_hours / 24))))).isoformat()
+                    reason = rng.choice(delay_reasons_mountain if city_code == "4228" else delay_reasons_plain)
+                else:
+                    delivered_qty = plan_qty
+                    status = "按期足量"
+                    actual_dt_str = min(exp_dt, order_dt + timedelta(days=max(1, int(round(delivery_hours / 24))))).isoformat()
+                    reason = ""
+
+                rows.append(
+                    (
+                        f"DLV-{month_str.replace('-', '')}-{seq:04d}",
+                        f"CG{month_str.replace('-', '')}{seq:05d}",
+                        month_str,
+                        order_dt.isoformat(),
+                        exp_dt.isoformat(),
+                        actual_dt_str,
+                        org_id,
+                        city_code,
+                        city_name,
+                        county_code,
+                        county_name,
+                        drug_id,
+                        comp_name,
+                        plan_qty,
+                        delivered_qty,
+                        delivery_hours,
+                        sla_hours,
+                        status,
+                        1 if is_shortage else 0,
+                        reason,
+                    )
+                )
+                seq += 1
+
+    conn.executemany(
+        """
+        INSERT INTO drug_delivery_orders(
+            id, order_no, order_month, order_date, expected_delivery_date, actual_delivery_date,
+            std_org_id, city_code, city_name, county_code, county_name,
+            std_drug_id, company_name_ps, plan_qty, delivered_qty,
+            delivery_hours, sla_hours, status, is_shortage_drug, delay_reason
+        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+        """,
+        rows,
+    )
+
+
+def _seed_usage_yoy_baseline(conn, *, force_reset: bool = False) -> None:
+    """基于现有门急诊处方明细生成去年同期（2025-09 至 2025-11）药理分类用量基线，用于确定性同比异动监测。"""
+    present_orgs = {r[0] for r in conn.execute("SELECT std_org_id FROM orgs").fetchall()}
+    if not force_reset:
+        seeded_orgs = {r[0] for r in conn.execute("SELECT DISTINCT std_org_id FROM drug_usage_yoy_baseline").fetchall()}
+        if present_orgs and present_orgs.issubset(seeded_orgs):
+            return
+    conn.execute("DELETE FROM drug_usage_yoy_baseline")
+
+    rng = random.Random(20261202)
+    # 不同说明书药理大类在 9/10/11 月相对去年同期的增长倍数（用于反推去年同期基线）
+    category_growth: dict[str, tuple[float, float, float]] = {
+        "肌肉骨骼系统": (1.08, 1.32, 1.62),     # 布洛芬混悬液等儿科退热：11月同比飙升 ~+62%
+        "儿科（中成药）": (1.07, 1.28, 1.56),   # 小儿豉翘清热颗粒：11月同比飙升 ~+56%
+        "全身用抗感染药": (1.06, 1.26, 1.51),   # 阿奇霉素/阿莫西林：11月同比飙升 ~+51%
+        "呼吸系统": (1.05, 1.22, 1.44),         # 孟鲁司特钠/沙丁胺醇：11月同比飙升 ~+44%
+        "消化道和代谢": (1.05, 1.14, 1.24),     # 二甲双胍/胰岛素：秋冬季慢病稳健增长 ~+24%
+        "心血管系统": (1.04, 1.13, 1.22),       # 氨氯地平/阿托伐他汀：寒潮血压管理 ~+22%
+    }
+    month_idx = {"2026-09": 0, "2026-10": 1, "2026-11": 2}
+    baseline_map = {"2026-09": "2025-09", "2026-10": "2025-10", "2026-11": "2025-11"}
+
+    agg_rows = conn.execute(
+        """
+        SELECT substr(p.pres_date, 1, 7) AS ym, p.std_org_id, p.std_drug_id,
+               d.category_l1, COUNT(DISTINCT p.pres_no) AS pres_cnt, SUM(p.disp_qty) AS qty
+        FROM outp_pres_detail_clean p
+        JOIN drug_master d ON d.std_drug_id = p.std_drug_id
+        GROUP BY ym, p.std_org_id, p.std_drug_id, d.category_l1
+        ORDER BY ym, p.std_org_id, p.std_drug_id
+        """
+    ).fetchall()
+
+    out_rows: list[tuple] = []
+    for r in agg_rows:
+        ym = r["ym"]
+        if ym not in month_idx:
+            continue
+        m_i = month_idx[ym]
+        growth = category_growth.get(r["category_l1"], (1.03, 1.06, 1.09))[m_i]
+        jitter = rng.uniform(0.95, 1.05)
+        eff_growth = max(0.8, growth * jitter)
+        yoy_qty = max(1.0, round(float(r["qty"]) / eff_growth, 1))
+        yoy_pres = max(1, int(round(int(r["pres_cnt"]) / eff_growth)))
+        out_rows.append(
+            (
+                f"YOY-{ym}-{r['std_org_id']}-{r['std_drug_id']}",
+                ym,
+                baseline_map[ym],
+                r["std_org_id"],
+                r["std_drug_id"],
+                yoy_pres,
+                yoy_qty,
+            )
+        )
+
+    conn.executemany(
+        """
+        INSERT INTO drug_usage_yoy_baseline(
+            id, stat_month, baseline_month, std_org_id, std_drug_id, yoy_pres_count, yoy_disp_qty
+        ) VALUES (?,?,?,?,?,?,?)
+        """,
+        out_rows,
+    )
 
 
 def _row_counts(conn) -> dict[str, int]:
@@ -858,5 +1098,7 @@ def _row_counts(conn) -> dict[str, int]:
         "ygt_dispatch_apply",
         "outp_pres_detail_clean",
         "audit_intervention_summary",
+        "drug_delivery_orders",
+        "drug_usage_yoy_baseline",
     ]
     return {t: conn.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in tables}

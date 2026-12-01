@@ -428,8 +428,8 @@ class PharmacyWorkbenchTests(unittest.TestCase):
 
             ov = client.get("/api/admin/overview", headers=admin_hdr)
             self.assertEqual(ov.status_code, 200)
-            self.assertGreaterEqual(ov.json()["kpi"]["accounts_active"], 8)
-            self.assertEqual(ov.json()["kpi"]["skills_enabled"], 4)
+            self.assertGreaterEqual(ov.json()["kpi"]["accounts_active"], 12)
+            self.assertEqual(ov.json()["kpi"]["skills_enabled"], 6)
 
             # 创建自定义医院药师账号并模拟登录
             created = client.post(
@@ -2402,6 +2402,85 @@ class PharmacyWorkbenchTests(unittest.TestCase):
                 },
             )
             self.assertEqual(reopen.status_code, 403)
+
+    def test_51_commission_three_tier_delivery_and_usage_anomaly(self):
+        """验证省-市州-区县三级卫健委监管隔离、企业配送履约分析、说明书分类同环比异动及固定报告 Skill。"""
+        from backend import agent_app, dsh_agent, mcp_server, shortage_app
+
+        with TestClient(agent_app.app) as prov_client, TestClient(agent_app.app) as city_client, TestClient(
+            agent_app.app
+        ) as county_client, TestClient(shortage_app.app) as s_client:
+            # 1. 省级/市州/区县三级卫健委登录与 bootstrap 检验
+            self.assertEqual(prov_client.post("/api/session", json={"scope": "hubei"}).status_code, 200)
+            self.assertEqual(city_client.post("/api/session", json={"scope": "CITY_4212"}).status_code, 200)
+            self.assertEqual(county_client.post("/api/session", json={"scope": "COUNTY_421222"}).status_code, 200)
+
+            boot = prov_client.get("/api/bootstrap").json()
+            scope_ids = [s["id"] for s in boot["commission_scopes"]]
+            self.assertEqual(scope_ids, ["hubei", "CITY_4212", "CITY_4228", "COUNTY_421222", "COUNTY_422828"])
+            enabled_ids = [s["id"] for s in boot["enabled_skills"]]
+            self.assertIn("delivery-performance-report", enabled_ids)
+            self.assertIn("usage-anomaly-report", enabled_ids)
+
+            # 2. 严格层级向下包含与横向越权拦截
+            self.assertEqual(city_client.get("/api/delivery-performance?scope=CITY_4212&month=2026-11").status_code, 200)
+            self.assertEqual(city_client.get("/api/delivery-performance?scope=COUNTY_421222&month=2026-11").status_code, 200)
+            self.assertEqual(city_client.get("/api/delivery-performance?scope=tc_lead&month=2026-11").status_code, 200)
+            self.assertEqual(city_client.get("/api/delivery-performance?scope=CITY_4228&month=2026-11").status_code, 403)
+            self.assertEqual(city_client.get("/api/delivery-performance?scope=hubei&month=2026-11").status_code, 403)
+
+            self.assertEqual(county_client.get("/api/usage-anomaly?scope=COUNTY_421222&month=2026-11").status_code, 200)
+            self.assertEqual(county_client.get("/api/usage-anomaly?scope=tc_lead&month=2026-11").status_code, 200)
+            self.assertEqual(county_client.get("/api/usage-anomaly?scope=CITY_4212&month=2026-11").status_code, 403)
+            self.assertEqual(county_client.get("/api/usage-anomaly?scope=COUNTY_422828&month=2026-11").status_code, 403)
+
+            # 3. 缺药登记服务（8916）严格隔离，不暴露卫健委履约与异动接口
+            self.assertEqual(s_client.post("/api/session", json={"scope": "tc_lead"}).status_code, 200)
+            self.assertEqual(s_client.get("/api/delivery-performance").status_code, 404)
+            self.assertEqual(s_client.get("/api/usage-anomaly").status_code, 404)
+
+            # 4. 企业配送履约：核对省级横向市州对比、近三月纵向趋势与企业考核评级
+            dlv_prov = prov_client.get("/api/delivery-performance?scope=hubei&month=2026-11").json()
+            self.assertEqual(dlv_prov["region_level"], "市州")
+            self.assertEqual({r["region_name"] for r in dlv_prov["by_region"]}, {"咸宁市", "恩施州"})
+            self.assertEqual([t["month"] for t in dlv_prov["monthly_trend"]], ["2026-09", "2026-10", "2026-11"])
+            self.assertEqual(dlv_prov["kpi"]["company_count"], 5)
+            self.assertTrue(any(c["grade"] in ("重点关注", "重点督办") for c in dlv_prov["by_company"]))
+            self.assertTrue(len(dlv_prov["alert_orders"]) > 0)
+
+            dlv_city = city_client.get("/api/delivery-performance?scope=CITY_4212&month=2026-11").json()
+            self.assertEqual(dlv_city["region_level"], "区县")
+            self.assertEqual([r["region_name"] for r in dlv_city["by_region"]], ["通城县"])
+
+            # 5. 说明书药理分类用量同环比异动：核对红牌飙升大类、同比/环比、下月预测与说明书依据
+            anm_prov = prov_client.get("/api/usage-anomaly?scope=hubei&month=2026-11").json()
+            self.assertEqual(anm_prov["baseline_month"], "2025-11")
+            self.assertEqual(anm_prov["next_month"], "2026-12")
+            self.assertGreaterEqual(anm_prov["summary"]["red_alert_categories"], 2)
+            self.assertIsNotNone(anm_prov["summary"]["overall_yoy_pct"])
+            self.assertIsNotNone(anm_prov["summary"]["overall_mom_pct"])
+            self.assertTrue(all(c["monograph_basis"] for c in anm_prov["categories"]))
+            self.assertGreater(len(anm_prov["top_surge_drugs"]), 0)
+
+            # 6. 核对 2 份固定报告 Skill 同步至沙箱及对应 MCP 工具返回值
+            with tempfile.TemporaryDirectory() as tmp:
+                ws = dsh_agent._prepare_workspace(Path(tmp), ("delivery-performance-report", "usage-anomaly-report"))
+                dlv_md = (ws / ".dsh" / "skills" / "delivery-performance-report" / "SKILL.md").read_text(encoding="utf-8")
+                anm_md = (ws / ".dsh" / "skills" / "usage-anomaly-report" / "SKILL.md").read_text(encoding="utf-8")
+                self.assertIn("配送企业横向排名与考核评级", dlv_md)
+                self.assertIn("按说明书药理分类同环比异动监测表", anm_md)
+
+            orig_scope = mcp_server.SCOPE
+            try:
+                mcp_server.SCOPE = "CITY_4228"
+                mcp_dlv = mcp_server.query_delivery_performance(month="2026-11")
+                mcp_anm = mcp_server.query_usage_anomaly(month="2026-11")
+                self.assertEqual(mcp_dlv["scope_name"], "恩施州卫健委")
+                self.assertEqual(mcp_anm["scope_name"], "恩施州卫健委")
+                self.assertGreater(mcp_dlv["kpi"]["order_count"], 0)
+                self.assertGreater(mcp_anm["summary"]["total_categories"], 0)
+            finally:
+                mcp_server.SCOPE = orig_scope
 
 
 if __name__ == "__main__":

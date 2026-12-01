@@ -161,6 +161,16 @@ export default function AdminOpsView({
   const canViewAudit = perms.has("view_audit_log");
 
   const scopeOptions = useMemo(() => {
+    const adminScopes =
+      boot?.commission_scopes?.length > 0
+        ? boot.commission_scopes
+        : [
+            { id: "hubei", label: "湖北省卫健委药政处（全省试点）", tier_label: "省级" },
+            { id: "CITY_4212", label: "咸宁市卫健委", tier_label: "市州级" },
+            { id: "CITY_4228", label: "恩施州卫健委", tier_label: "市州级" },
+            { id: "COUNTY_421222", label: "通城县卫健局", tier_label: "区县级" },
+            { id: "COUNTY_422828", label: "鹤峰县卫健局", tier_label: "区县级" },
+          ];
     const ygts = [];
     const seen = new Set();
     for (const o of orgs) {
@@ -171,15 +181,22 @@ export default function AdminOpsView({
     }
     return [
       {
-        label: "省级与医共体",
-        options: [{ value: "hubei", label: "湖北省卫健委（全省试点）" }, ...ygts],
+        label: "省 / 市州 / 区县卫健委",
+        options: adminScopes.map((s) => ({
+          value: s.id,
+          label: `${s.label}（${s.tier_label || "监管"}）`,
+        })),
+      },
+      {
+        label: "医共体统筹",
+        options: ygts,
       },
       {
         label: "试点医疗机构",
         options: orgs.map((o) => ({ value: o.std_org_id, label: `${o.dept_name}（${o.hosp_level}）` })),
       },
     ];
-  }, [orgs]);
+  }, [orgs, boot?.commission_scopes]);
 
   const loadAll = useCallback(async () => {
     setLoading(true);

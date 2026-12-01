@@ -21,21 +21,26 @@ if str(ROOT) not in sys.path:
 
 from backend.analytics import (
     build_monthly_facts,
+    get_delivery_performance,
     get_inventory_and_forecast,
     get_monograph_detail,
     get_prescription_demand_summary,
     get_shortage_substitution_check,
     get_surplus_matching,
+    get_usage_anomaly_analysis,
     month_bounds,
     list_drugs,
     list_patient_shortages,
 )
-from backend.config import DEFAULT_MONTH, MONTHS
+from backend.config import DEFAULT_MONTH, MONTHS, is_commission_scope
 
-SCOPE = sys.argv[1] if len(sys.argv) > 1 else "hubei"
-TRACE_FILE = Path(sys.argv[2]) if len(sys.argv) > 2 else None
-LOCKED_FACTS_FILE = Path(sys.argv[3]) if len(sys.argv) > 3 and sys.argv[3] else None
-ALLOWED_TOOLS = {t.strip() for t in (sys.argv[4] if len(sys.argv) > 4 else "").split(",") if t.strip()}
+_IS_MCP_CLI = Path(sys.argv[0]).name == "mcp_server.py" if sys.argv else False
+SCOPE = sys.argv[1] if (_IS_MCP_CLI and len(sys.argv) > 1) else "hubei"
+TRACE_FILE = Path(sys.argv[2]) if (_IS_MCP_CLI and len(sys.argv) > 2 and sys.argv[2]) else None
+LOCKED_FACTS_FILE = Path(sys.argv[3]) if (_IS_MCP_CLI and len(sys.argv) > 3 and sys.argv[3]) else None
+ALLOWED_TOOLS = {
+    t.strip() for t in (sys.argv[4] if (_IS_MCP_CLI and len(sys.argv) > 4) else "").split(",") if t.strip()
+}
 
 # 模型省略月份时，沿用当前任务的截止日。
 if LOCKED_FACTS_FILE and LOCKED_FACTS_FILE.is_file():
@@ -43,6 +48,8 @@ if LOCKED_FACTS_FILE and LOCKED_FACTS_FILE.is_file():
 
 TOOL_LABELS = {
     "get_locked_monthly_facts": "读取本期锁定月度事实快照",
+    "query_delivery_performance": "核查企业配送完成率、时效与市州对比",
+    "query_usage_anomaly": "监测说明书药理分类用量同比与环比异动",
     "query_supply_shortage": "查询患者缺药登记与处置台账",
     "query_inventory_forecast": "测算库存效期、14天需求与余缺撮合",
     "query_prescription_demand": "汇总脱敏门急诊处方消耗与人群需求",
@@ -95,6 +102,38 @@ def get_locked_monthly_facts() -> dict[str, Any]:
         facts,
     )
     return facts
+
+
+@_register_tool
+def query_delivery_performance(month: str = DEFAULT_MONTH, company: str = "") -> dict[str, Any]:
+    """查询当前权限范围内医院采购计划与配送企业的配送完成率、配送时效、区域横纵向对比与重点超期单据。"""
+    m = month if month in MONTHS else DEFAULT_MONTH
+    res = get_delivery_performance(SCOPE, month=m, company=company)
+    kpi = res["kpi"]
+    _record_trace(
+        "query_delivery_performance",
+        {"month": m, "company": company},
+        f"核查 {res['scope_name']} {m} 配送 {kpi['order_count']} 单（完成率 {kpi['completion_rate']}%、均时 {kpi['avg_delivery_hours']}h、及时率 {kpi['on_time_rate']}%）",
+        res,
+    )
+    return res
+
+
+@_register_tool
+def query_usage_anomaly(month: str = DEFAULT_MONTH, category: str = "") -> dict[str, Any]:
+    """结合药品说明书药理分类监测当月用量同比（YoY）与环比（MoM）异动、单品飙升与下月趋势预测。"""
+    m = month if month in MONTHS else DEFAULT_MONTH
+    res = get_usage_anomaly_analysis(SCOPE, month=m, category=category)
+    sm = res["summary"]
+    yoy_txt = f"{sm['overall_yoy_pct']:+.1f}%" if sm["overall_yoy_pct"] is not None else "—"
+    mom_txt = f"{sm['overall_mom_pct']:+.1f}%" if sm["overall_mom_pct"] is not None else "—"
+    _record_trace(
+        "query_usage_anomaly",
+        {"month": m, "category": category},
+        f"监测 {res['scope_name']} {m} 共 {sm['total_categories']} 个药理大类（红牌飙升 {sm['red_alert_categories']} 类，整体同比 {yoy_txt} / 环比 {mom_txt}）",
+        res,
+    )
+    return res
 
 
 @_register_tool
@@ -261,7 +300,7 @@ def lookup_drug_monograph(
         "hospital_stocks": detail["hospital_stocks"],
     }
     org_for_check = check_substitution_for_org.strip()
-    if not org_for_check and SCOPE != "hubei" and not SCOPE.startswith("YGT_"):
+    if not org_for_check and not is_commission_scope(SCOPE):
         org_for_check = SCOPE
     if org_for_check:
         res["substitution_safety_card"] = get_shortage_substitution_check(target_id, org_for_check, as_of=cutoff)

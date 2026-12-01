@@ -179,6 +179,37 @@ def reset_demo(actor_ctx: dict[str, Any] = Depends(current_actor_ctx)):
     return {"ok": True, "counts": counts, "sample_count": len(samples)}
 
 
+# ---------------- 卫健委监管数据接口（配送履约考核 + 说明书分类用量同环比异动） ----------------
+
+
+@agent_router.get("/api/delivery-performance")
+def delivery_performance(
+    scope: str | None = None,
+    month: str = DEFAULT_MONTH,
+    company: str = "",
+    actor: str = Depends(overview_actor),
+):
+    """查询权限范围内企业配送完成率、配送时效、市州/区县横纵向对比与超期缺配清单。"""
+    target_scope = staff_scope(actor, scope)
+    if month not in MONTHS:
+        raise HTTPException(422, f"不支持的月份：{month}")
+    return analytics.get_delivery_performance(target_scope, month=month, company=company)
+
+
+@agent_router.get("/api/usage-anomaly")
+def usage_anomaly(
+    scope: str | None = None,
+    month: str = DEFAULT_MONTH,
+    category: str = "",
+    actor: str = Depends(overview_actor),
+):
+    """查询按药品说明书药理分类汇总的当月用量同比/环比异动监测与下月趋势预测。"""
+    target_scope = staff_scope(actor, scope)
+    if month not in MONTHS:
+        raise HTTPException(422, f"不支持的月份：{month}")
+    return analytics.get_usage_anomaly_analysis(target_scope, month=month, category=category)
+
+
 # ---------------- 药事智能体 DSH SSE Streaming Chat, Attachments, Threads & Office Reports ----------------
 
 

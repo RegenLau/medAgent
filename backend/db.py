@@ -389,6 +389,41 @@ CREATE TABLE IF NOT EXISTS ops_audit_logs (
     detail_json TEXT NOT NULL DEFAULT '{{}}'
 );
 
+-- 19. 卫健委监管：医疗机构采购计划与企业配送履约记录表（支持完成率、时效、市州横纵向对比）
+CREATE TABLE IF NOT EXISTS drug_delivery_orders (
+    id TEXT PRIMARY KEY,
+    order_no TEXT NOT NULL UNIQUE,
+    order_month TEXT NOT NULL,          -- YYYY-MM (2026-09 / 2026-10 / 2026-11)
+    order_date TEXT NOT NULL,           -- YYYY-MM-DD
+    expected_delivery_date TEXT NOT NULL,
+    actual_delivery_date TEXT DEFAULT '',
+    std_org_id TEXT NOT NULL REFERENCES orgs(std_org_id),
+    city_code TEXT NOT NULL,            -- 4212 / 4228
+    city_name TEXT NOT NULL,            -- 咸宁市 / 恩施州
+    county_code TEXT NOT NULL,          -- 421222 / 422828
+    county_name TEXT NOT NULL,          -- 通城县 / 鹤峰县
+    std_drug_id TEXT NOT NULL REFERENCES drug_master(std_drug_id),
+    company_name_ps TEXT NOT NULL,      -- 配送企业名称
+    plan_qty INTEGER NOT NULL,          -- 采购计划数量（包装单位）
+    delivered_qty INTEGER NOT NULL,     -- 实际配送入库数量
+    delivery_hours REAL NOT NULL,       -- 实际配送响应时长（小时）
+    sla_hours INTEGER NOT NULL DEFAULT 48, -- 承诺配送时限（急抢救/冷链24h，常规48h，山区基层72h）
+    status TEXT NOT NULL,               -- 按期足量 / 延迟送达 / 部分缺配 / 超期未到
+    is_shortage_drug INTEGER NOT NULL DEFAULT 0,
+    delay_reason TEXT DEFAULT ''
+);
+
+-- 20. 卫健委监管：去年同期门急诊药品用量基线表（支持按说明书药理分类计算同比/环比异动）
+CREATE TABLE IF NOT EXISTS drug_usage_yoy_baseline (
+    id TEXT PRIMARY KEY,
+    stat_month TEXT NOT NULL,           -- 对应当年月份 2026-09 / 2026-10 / 2026-11
+    baseline_month TEXT NOT NULL,       -- 去年同期月份 2025-09 / 2025-10 / 2025-11
+    std_org_id TEXT NOT NULL REFERENCES orgs(std_org_id),
+    std_drug_id TEXT NOT NULL REFERENCES drug_master(std_drug_id),
+    yoy_pres_count INTEGER NOT NULL,
+    yoy_disp_qty REAL NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_inv_org_drug ON his_hos_drug_inventory(std_org_id, std_drug_id);
 CREATE INDEX IF NOT EXISTS idx_req_org_created ON patient_shortage_requests(std_org_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_pres_org_date ON outp_pres_detail_clean(std_org_id, pres_date);
@@ -399,6 +434,9 @@ CREATE INDEX IF NOT EXISTS idx_ops_audit_created ON ops_audit_logs(created_at DE
 CREATE INDEX IF NOT EXISTS idx_ops_audit_cat ON ops_audit_logs(category, result);
 CREATE INDEX IF NOT EXISTS idx_agent_threads_scope ON agent_threads(scope, portal, month, updated_at DESC);
 CREATE INDEX IF NOT EXISTS idx_agent_att_scope ON agent_attachments(scope, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_delivery_month_org ON drug_delivery_orders(order_month, std_org_id);
+CREATE INDEX IF NOT EXISTS idx_delivery_company ON drug_delivery_orders(order_month, company_name_ps);
+CREATE INDEX IF NOT EXISTS idx_yoy_month_org ON drug_usage_yoy_baseline(stat_month, std_org_id);
 """
 
 

@@ -14,6 +14,7 @@ from typing import Any
 from uuid import NAMESPACE_URL, uuid4, uuid5
 
 from .config import (
+    COMMISSION_ADMIN_SCOPE_MAP,
     DEFAULT_MONTH,
     MONOGRAPH_37_FIELDS,
     MONTHS,
@@ -50,11 +51,17 @@ SURPLUS_STATES = {
 
 
 def resolve_scope_orgs(scope: str) -> tuple[str, list[dict[str, Any]]]:
-    """解析权限范围：全省 / 医共体 / 单家医院。"""
+    """解析权限范围：省卫健委 / 市州卫健委 / 区县卫健局 / 医共体 / 单家医院。"""
     with get_conn() as conn:
         rows = [dict(r) for r in conn.execute("SELECT * FROM orgs ORDER BY ygt_id, is_ld_org DESC, dept_id")]
     if scope == PROVINCE_SCOPE:
         return PROVINCE_NAME, rows
+    admin_meta = COMMISSION_ADMIN_SCOPE_MAP.get(scope)
+    if admin_meta:
+        prefix = admin_meta["area_prefix"]
+        area_matches = [r for r in rows if str(r.get("area_code") or "").startswith(prefix)]
+        if area_matches:
+            return admin_meta["label"], area_matches
     # 支持按医共体ID筛选
     ygt_matches = [r for r in rows if r["ygt_id"] == scope]
     if ygt_matches:
@@ -87,11 +94,17 @@ def get_alliance_lead_org(std_org_id: str) -> dict[str, Any] | None:
 
 
 def resolve_shortage_review_orgs(scope: str) -> tuple[str, list[dict[str, Any]]]:
-    """解析缺药审批汇聚范围：牵头医院中心药房汇聚全医共体，成员机构仅看本院。"""
+    """解析缺药审批汇聚范围：省/市/县卫健委与医共体牵头院汇聚辖区机构，成员机构仅看本院。"""
     with get_conn() as conn:
         rows = [dict(r) for r in conn.execute("SELECT * FROM orgs ORDER BY ygt_id, is_ld_org DESC, dept_id")]
     if scope == PROVINCE_SCOPE:
         return PROVINCE_NAME, rows
+    admin_meta = COMMISSION_ADMIN_SCOPE_MAP.get(scope)
+    if admin_meta:
+        prefix = admin_meta["area_prefix"]
+        area_matches = [r for r in rows if str(r.get("area_code") or "").startswith(prefix)]
+        if area_matches:
+            return admin_meta["label"], area_matches
     ygt_matches = [r for r in rows if r["ygt_id"] == scope]
     if ygt_matches:
         return ygt_matches[0]["ygt_name"], ygt_matches
@@ -2662,4 +2675,528 @@ def build_monthly_facts(scope: str, month: str = DEFAULT_MONTH) -> dict[str, Any
         "pres_by_age": demand["by_age_group"],
         "pres_by_category": demand["by_category"][:6],
         "monthly_pres_trend": demand["monthly_trend"],
+    }
+
+
+def _delivery_grade(completion_rate: float, on_time_rate: float) -> str:
+    if completion_rate >= 95.0 and on_time_rate >= 85.0:
+        return "优秀"
+    if completion_rate >= 90.0 and on_time_rate >= 75.0:
+        return "合格"
+    if completion_rate >= 83.0:
+        return "重点关注"
+    return "重点督办"
+
+
+def get_delivery_performance(
+    scope: str,
+    month: str = DEFAULT_MONTH,
+    company: str = "",
+) -> dict[str, Any]:
+    """卫健委监管：计算权限范围内的企业配送完成率、配送时效、市州/区县横向对比与近三月纵向走势。"""
+    m = month if month in MONTHS else DEFAULT_MONTH
+    scope_name, orgs = resolve_scope_orgs(scope)
+    _, cutoff = month_bounds(m)
+    org_ids = [o["std_org_id"] for o in orgs]
+    org_map = {o["std_org_id"]: o for o in orgs}
+    ph = ",".join("?" for _ in org_ids)
+    company_kw = (company or "").strip()
+
+    ordered_months = sorted(MONTHS)
+    trend_months = [mm for mm in ordered_months if mm <= m]
+    prev_month = trend_months[-2] if len(trend_months) >= 2 else ""
+
+    with get_conn() as conn:
+        sql = f"""
+            SELECT o.*, d.common_name, d.spec, d.pkg_unit, d.category_l1, d.storage_mode
+            FROM drug_delivery_orders o
+            JOIN drug_master d ON d.std_drug_id = o.std_drug_id
+            WHERE o.std_org_id IN ({ph}) AND o.order_month <= ?
+            ORDER BY o.order_date DESC, o.id DESC
+        """
+        all_rows = [dict(r) for r in conn.execute(sql, (*org_ids, m)).fetchall()]
+
+    if company_kw:
+        all_rows = [r for r in all_rows if company_kw in r["company_name_ps"]]
+
+    cur_rows = [r for r in all_rows if r["order_month"] == m]
+    prev_rows = [r for r in all_rows if prev_month and r["order_month"] == prev_month]
+
+    def _agg(rows_subset: list[dict[str, Any]]) -> dict[str, Any]:
+        order_cnt = len(rows_subset)
+        plan_total = sum(int(r["plan_qty"]) for r in rows_subset)
+        deliv_total = sum(int(r["delivered_qty"]) for r in rows_subset)
+        comp_rate = round(deliv_total / plan_total * 100, 1) if plan_total else 0.0
+        on_time_cnt = sum(
+            1
+            for r in rows_subset
+            if float(r["delivery_hours"]) <= float(r["sla_hours"]) and r["status"] != "超期未到"
+        )
+        on_time_rate = round(on_time_cnt / order_cnt * 100, 1) if order_cnt else 0.0
+        avg_hours = round(sum(float(r["delivery_hours"]) for r in rows_subset) / order_cnt, 1) if order_cnt else 0.0
+        delayed_cnt = sum(1 for r in rows_subset if float(r["delivery_hours"]) > float(r["sla_hours"]) or r["status"] == "超期未到")
+        shortfall_cnt = sum(1 for r in rows_subset if int(r["delivered_qty"]) < int(r["plan_qty"]))
+        alert_cnt = sum(1 for r in rows_subset if r["status"] != "按期足量")
+        return {
+            "order_count": order_cnt,
+            "plan_qty": plan_total,
+            "delivered_qty": deliv_total,
+            "completion_rate": comp_rate,
+            "on_time_rate": on_time_rate,
+            "avg_delivery_hours": avg_hours,
+            "delayed_orders": delayed_cnt,
+            "shortfall_orders": shortfall_cnt,
+            "alert_orders_count": alert_cnt,
+        }
+
+    cur_kpi = _agg(cur_rows)
+    prev_kpi = _agg(prev_rows) if prev_rows else None
+    cur_kpi["company_count"] = len({r["company_name_ps"] for r in cur_rows})
+    cur_kpi["mom_completion_diff"] = (
+        round(cur_kpi["completion_rate"] - prev_kpi["completion_rate"], 1) if prev_kpi else None
+    )
+    cur_kpi["mom_hours_diff"] = (
+        round(cur_kpi["avg_delivery_hours"] - prev_kpi["avg_delivery_hours"], 1) if prev_kpi else None
+    )
+
+    # 1. 企业横向考核排名（完成率低/超期多者突出警示，默认按完成率从高到低展示排名）
+    by_comp_groups: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for r in cur_rows:
+        by_comp_groups[r["company_name_ps"]].append(r)
+
+    by_company = []
+    for comp_name, group in by_comp_groups.items():
+        st = _agg(group)
+        prev_comp_rows = [r for r in prev_rows if r["company_name_ps"] == comp_name]
+        prev_st = _agg(prev_comp_rows) if prev_comp_rows else None
+        cities = sorted({r["city_name"] for r in group})
+        by_company.append(
+            {
+                "company_name": comp_name,
+                "cities": cities,
+                **st,
+                "mom_completion_diff": round(st["completion_rate"] - prev_st["completion_rate"], 1) if prev_st else None,
+                "grade": _delivery_grade(st["completion_rate"], st["on_time_rate"]),
+            }
+        )
+    by_company.sort(key=lambda x: (-x["completion_rate"], x["avg_delivery_hours"], x["company_name"]))
+
+    # 2. 横向区域对比：省级看市州，市州看区县，区县/医共体看医疗机构
+    admin_meta = COMMISSION_ADMIN_SCOPE_MAP.get(scope)
+    if scope == PROVINCE_SCOPE:
+        region_level = "市州"
+        region_key = lambda r: (f"CITY_{r['city_code']}", r["city_name"])
+    elif admin_meta and admin_meta["tier"] == "city":
+        region_level = "区县"
+        region_key = lambda r: (f"COUNTY_{r['county_code']}", r["county_name"])
+    else:
+        region_level = "医疗机构"
+        region_key = lambda r: (r["std_org_id"], org_map.get(r["std_org_id"], {}).get("dept_name", r["std_org_id"]))
+
+    by_region_groups: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
+    for r in cur_rows:
+        by_region_groups[region_key(r)].append(r)
+
+    by_region = []
+    for (rid, rname), group in by_region_groups.items():
+        st = _agg(group)
+        by_region.append(
+            {
+                "region_id": rid,
+                "region_name": rname,
+                "region_level": region_level,
+                **st,
+            }
+        )
+    by_region.sort(key=lambda x: (x["completion_rate"], -x["avg_delivery_hours"]))
+
+    # 3. 纵向近三月趋势
+    monthly_trend = []
+    for mm in trend_months:
+        m_rows = [r for r in all_rows if r["order_month"] == mm]
+        st = _agg(m_rows)
+        monthly_trend.append({"month": mm, **st})
+
+    # 4. 重点超期与缺配告警清单（优先展示未到/缺配与超期最长单据）
+    risk_orders = [
+        r for r in cur_rows if r["status"] in ("超期未到", "部分缺配", "延迟送达")
+    ]
+    status_priority = {"超期未到": 0, "部分缺配": 1, "延迟送达": 2}
+    risk_orders.sort(
+        key=lambda r: (
+            status_priority.get(r["status"], 9),
+            -float(r["delivery_hours"]),
+            r["order_date"],
+        )
+    )
+    alert_orders = [
+        {
+            "id": r["id"],
+            "order_no": r["order_no"],
+            "order_date": r["order_date"],
+            "std_org_id": r["std_org_id"],
+            "hospital": org_map.get(r["std_org_id"], {}).get("dept_name", r["std_org_id"]),
+            "city_name": r["city_name"],
+            "county_name": r["county_name"],
+            "std_drug_id": r["std_drug_id"],
+            "common_name": r["common_name"],
+            "spec": r["spec"],
+            "pkg_unit": r["pkg_unit"],
+            "storage_mode": r["storage_mode"],
+            "company_name": r["company_name_ps"],
+            "plan_qty": int(r["plan_qty"]),
+            "delivered_qty": int(r["delivered_qty"]),
+            "completion_rate": round(int(r["delivered_qty"]) / max(1, int(r["plan_qty"])) * 100, 1),
+            "delivery_hours": float(r["delivery_hours"]),
+            "sla_hours": int(r["sla_hours"]),
+            "status": r["status"],
+            "delay_reason": r["delay_reason"] or "超承诺配送时限",
+        }
+        for r in risk_orders[:15]
+    ]
+
+    return {
+        "scope": scope,
+        "scope_name": scope_name,
+        "month": m,
+        "prev_month": prev_month,
+        "as_of": cutoff,
+        "region_level": region_level,
+        "kpi": cur_kpi,
+        "by_company": by_company,
+        "by_region": by_region,
+        "monthly_trend": monthly_trend,
+        "alert_orders": alert_orders,
+    }
+
+
+def _anomaly_level(yoy_pct: float | None, mom_pct: float | None) -> tuple[str, str]:
+    yoy = yoy_pct if yoy_pct is not None else 0.0
+    mom = mom_pct if mom_pct is not None else 0.0
+    if yoy >= 40.0 or mom >= 35.0:
+        return "red", "红牌飙升"
+    if yoy >= 20.0 or mom >= 15.0:
+        return "amber", "橙牌关注"
+    if yoy <= -15.0 or (mom_pct is not None and mom <= -15.0):
+        return "drop", "明显回落"
+    return "normal", "平稳运行"
+
+
+def _next_month_str(month: str) -> str:
+    year_i, mon_i = map(int, month.split("-"))
+    if mon_i == 12:
+        return f"{year_i + 1}-01"
+    return f"{year_i}-{mon_i + 1:02d}"
+
+
+def get_usage_anomaly_analysis(
+    scope: str,
+    month: str = DEFAULT_MONTH,
+    category: str = "",
+) -> dict[str, Any]:
+    """卫健委监管：结合药品说明书药理分类统计当月用量同比/环比异动、单品飙升与下月趋势预测。"""
+    m = month if month in MONTHS else DEFAULT_MONTH
+    scope_name, orgs = resolve_scope_orgs(scope)
+    _, cutoff = month_bounds(m)
+    org_ids = [o["std_org_id"] for o in orgs]
+    org_map = {o["std_org_id"]: o for o in orgs}
+    ph = ",".join("?" for _ in org_ids)
+    cat_kw = (category or "").strip()
+
+    ordered_months = sorted(MONTHS)
+    trend_months = [mm for mm in ordered_months if mm <= m]
+    prev_month = trend_months[-2] if len(trend_months) >= 2 else ""
+    year_i, mon_i = map(int, m.split("-"))
+    baseline_month = f"{year_i - 1}-{mon_i:02d}"
+    next_month = _next_month_str(m)
+
+    with get_conn() as conn:
+        pres_rows = [
+            dict(r)
+            for r in conn.execute(
+                f"""
+                SELECT substr(p.pres_date, 1, 7) AS ym, p.std_org_id, p.std_drug_id,
+                       p.age_group, COUNT(DISTINCT p.pres_no) AS pres_cnt, SUM(p.disp_qty) AS qty,
+                       d.common_name, d.spec, d.pkg_unit, d.drug_type, d.category_l1, d.storage_mode,
+                       COALESCE(m.indication, '') AS indication,
+                       COALESCE(m.warningsChildren, '') AS warnings_children
+                FROM outp_pres_detail_clean p
+                JOIN drug_master d ON d.std_drug_id = p.std_drug_id
+                LEFT JOIN drug_monographs m ON m.std_drug_id = d.std_drug_id
+                WHERE p.std_org_id IN ({ph}) AND substr(p.pres_date, 1, 7) <= ?
+                GROUP BY ym, p.std_org_id, p.std_drug_id, p.age_group
+                """,
+                (*org_ids, m),
+            ).fetchall()
+        ]
+        yoy_rows = [
+            dict(r)
+            for r in conn.execute(
+                f"""
+                SELECT y.stat_month, y.std_org_id, y.std_drug_id, y.yoy_pres_count, y.yoy_disp_qty,
+                       d.category_l1
+                FROM drug_usage_yoy_baseline y
+                JOIN drug_master d ON d.std_drug_id = y.std_drug_id
+                WHERE y.std_org_id IN ({ph}) AND y.stat_month = ?
+                """,
+                (*org_ids, m),
+            ).fetchall()
+        ]
+        inv_rows = [
+            dict(r)
+            for r in conn.execute(
+                f"""
+                SELECT std_drug_id, SUM(inventory_num) AS total_inv, SUM(expend_num) AS total_exp30
+                FROM his_hos_drug_inventory
+                WHERE std_org_id IN ({ph})
+                GROUP BY std_drug_id
+                """,
+                (*org_ids,),
+            ).fetchall()
+        ]
+
+    if cat_kw:
+        pres_rows = [r for r in pres_rows if cat_kw in r["category_l1"]]
+        yoy_rows = [r for r in yoy_rows if cat_kw in r["category_l1"]]
+
+    inv_by_drug = {r["std_drug_id"]: r for r in inv_rows}
+
+    # 按说明书药理大类聚合当期、上期、去年同期及人群结构
+    cat_cur: dict[str, dict[str, Any]] = {}
+    cat_prev: dict[str, float] = defaultdict(float)
+    cat_yoy: dict[str, float] = defaultdict(float)
+    drug_cur: dict[str, dict[str, Any]] = {}
+    drug_prev: dict[str, float] = defaultdict(float)
+    drug_yoy: dict[str, float] = defaultdict(float)
+    month_cat_qty: dict[str, dict[str, float]] = defaultdict(lambda: defaultdict(float))
+    month_total_qty: dict[str, float] = defaultdict(float)
+
+    admin_meta = COMMISSION_ADMIN_SCOPE_MAP.get(scope)
+    if scope == PROVINCE_SCOPE:
+        region_level = "市州"
+        def _org_region(oid: str) -> tuple[str, str]:
+            area = str(org_map.get(oid, {}).get("area_code") or "")
+            if area.startswith("4212"):
+                return ("CITY_4212", "咸宁市")
+            return ("CITY_4228", "恩施州")
+    elif admin_meta and admin_meta["tier"] == "city":
+        region_level = "区县"
+        def _org_region(oid: str) -> tuple[str, str]:
+            o = org_map.get(oid, {})
+            return (f"COUNTY_{o.get('area_code', '')}", str(o.get("area_name") or "").replace("咸宁市", "").replace("恩施州", "") or oid)
+    else:
+        region_level = "医疗机构"
+        def _org_region(oid: str) -> tuple[str, str]:
+            return (oid, org_map.get(oid, {}).get("dept_name", oid))
+
+    region_cur: dict[tuple[str, str], float] = defaultdict(float)
+    region_prev: dict[tuple[str, str], float] = defaultdict(float)
+    region_yoy: dict[tuple[str, str], float] = defaultdict(float)
+
+    for r in pres_rows:
+        ym = r["ym"]
+        cat = r["category_l1"]
+        did = r["std_drug_id"]
+        qty = float(r["qty"])
+        pres = int(r["pres_cnt"])
+        month_total_qty[ym] += qty
+        month_cat_qty[ym][cat] += qty
+
+        if ym == m:
+            if cat not in cat_cur:
+                cat_cur[cat] = {
+                    "category_l1": cat,
+                    "drug_type_label": "中成药" if r["drug_type"] == "2" else "西药",
+                    "drugs": set(),
+                    "qty": 0.0,
+                    "pres": 0,
+                    "ped_qty": 0.0,
+                    "elderly_qty": 0.0,
+                    "indications": [],
+                }
+            cc = cat_cur[cat]
+            cc["drugs"].add(did)
+            cc["qty"] += qty
+            cc["pres"] += pres
+            if r["age_group"] == "儿童":
+                cc["ped_qty"] += qty
+            elif r["age_group"] == "老年":
+                cc["elderly_qty"] += qty
+            ind = str(r["indication"] or "").strip()
+            if ind and len(cc["indications"]) < 2 and ind not in cc["indications"]:
+                cc["indications"].append(ind[:44].rstrip("，。；; "))
+
+            if did not in drug_cur:
+                drug_cur[did] = {
+                    "std_drug_id": did,
+                    "common_name": r["common_name"],
+                    "spec": r["spec"],
+                    "pkg_unit": r["pkg_unit"],
+                    "category_l1": cat,
+                    "storage_mode": r["storage_mode"],
+                    "indication": ind[:52].rstrip("，。；; "),
+                    "qty": 0.0,
+                    "pres": 0,
+                    "ped_qty": 0.0,
+                }
+            dc = drug_cur[did]
+            dc["qty"] += qty
+            dc["pres"] += pres
+            if r["age_group"] == "儿童":
+                dc["ped_qty"] += qty
+
+            region_cur[_org_region(r["std_org_id"])] += qty
+        elif prev_month and ym == prev_month:
+            cat_prev[cat] += qty
+            drug_prev[did] += qty
+            region_prev[_org_region(r["std_org_id"])] += qty
+
+    for r in yoy_rows:
+        qty = float(r["yoy_disp_qty"])
+        cat_yoy[r["category_l1"]] += qty
+        drug_yoy[r["std_drug_id"]] += qty
+        region_yoy[_org_region(r["std_org_id"])] += qty
+
+    # 单品规异动列表
+    drug_list: list[dict[str, Any]] = []
+    for did, dc in drug_cur.items():
+        cur_q = round(dc["qty"], 1)
+        prev_q = round(drug_prev.get(did, 0.0), 1)
+        yoy_q = round(drug_yoy.get(did, 0.0), 1)
+        mom_pct = round((cur_q - prev_q) / prev_q * 100, 1) if (prev_month and prev_q > 0) else None
+        yoy_pct = round((cur_q - yoy_q) / yoy_q * 100, 1) if yoy_q > 0 else None
+        lvl, lbl = _anomaly_level(yoy_pct, mom_pct)
+        inv_info = inv_by_drug.get(did, {})
+        total_inv = round(float(inv_info.get("total_inv") or 0.0), 1)
+        exp30 = float(inv_info.get("total_exp30") or 0.0)
+        cover_days = round(total_inv / (exp30 / 30.0), 1) if exp30 > 0 else 999.0
+        drug_list.append(
+            {
+                "std_drug_id": did,
+                "common_name": dc["common_name"],
+                "spec": dc["spec"],
+                "pkg_unit": dc["pkg_unit"],
+                "category_l1": dc["category_l1"],
+                "storage_mode": dc["storage_mode"],
+                "current_qty": cur_q,
+                "prev_qty": prev_q,
+                "mom_pct": mom_pct,
+                "yoy_qty": yoy_q,
+                "yoy_pct": yoy_pct,
+                "alert_level": lvl,
+                "alert_label": lbl,
+                "pediatric_share_pct": round(dc["ped_qty"] / cur_q * 100, 1) if cur_q > 0 else 0.0,
+                "total_inventory": total_inv,
+                "estimated_cover_days": cover_days,
+                "indication": dc["indication"],
+            }
+        )
+    drug_list.sort(key=lambda x: (-(x["yoy_pct"] if x["yoy_pct"] is not None else -999), -x["current_qty"]))
+
+    # 说明书药理大类同环比异动表
+    categories_out: list[dict[str, Any]] = []
+    total_next_forecast = 0.0
+    for cat, cc in cat_cur.items():
+        cur_q = round(cc["qty"], 1)
+        prev_q = round(cat_prev.get(cat, 0.0), 1)
+        yoy_q = round(cat_yoy.get(cat, 0.0), 1)
+        mom_pct = round((cur_q - prev_q) / prev_q * 100, 1) if (prev_month and prev_q > 0) else None
+        yoy_pct = round((cur_q - yoy_q) / yoy_q * 100, 1) if yoy_q > 0 else None
+        lvl, lbl = _anomaly_level(yoy_pct, mom_pct)
+        # 基于环比动量推演下月预测用量（受控在 0.90–1.28 之间避免指数失真）
+        momentum = 1.0 + max(-0.10, min(0.28, ((mom_pct or 0.0) / 100.0) * 0.55))
+        next_q = round(cur_q * momentum, 1)
+        total_next_forecast += next_q
+        cat_top_drugs = [
+            f"{d['common_name']}({d['yoy_pct']:+.1f}%)" if d["yoy_pct"] is not None else d["common_name"]
+            for d in drug_list
+            if d["category_l1"] == cat
+        ][:3]
+        categories_out.append(
+            {
+                "category_l1": cat,
+                "drug_type_label": cc["drug_type_label"],
+                "drug_count": len(cc["drugs"]),
+                "current_qty": cur_q,
+                "current_pres": cc["pres"],
+                "prev_qty": prev_q,
+                "mom_pct": mom_pct,
+                "yoy_qty": yoy_q,
+                "yoy_pct": yoy_pct,
+                "alert_level": lvl,
+                "alert_label": lbl,
+                "pediatric_share_pct": round(cc["ped_qty"] / cur_q * 100, 1) if cur_q > 0 else 0.0,
+                "elderly_share_pct": round(cc["elderly_qty"] / cur_q * 100, 1) if cur_q > 0 else 0.0,
+                "top_drugs": cat_top_drugs,
+                "monograph_basis": "；".join(cc["indications"]) if cc["indications"] else "按说明书药理分类归集",
+                "next_month_forecast_qty": next_q,
+            }
+        )
+    categories_out.sort(key=lambda x: (-(x["yoy_pct"] if x["yoy_pct"] is not None else -999), -x["current_qty"]))
+
+    # 区域异动对比
+    by_region = []
+    for (rid, rname), cur_q in region_cur.items():
+        prev_q = region_prev.get((rid, rname), 0.0)
+        yoy_q = region_yoy.get((rid, rname), 0.0)
+        mom_pct = round((cur_q - prev_q) / prev_q * 100, 1) if (prev_month and prev_q > 0) else None
+        yoy_pct = round((cur_q - yoy_q) / yoy_q * 100, 1) if yoy_q > 0 else None
+        lvl, lbl = _anomaly_level(yoy_pct, mom_pct)
+        by_region.append(
+            {
+                "region_id": rid,
+                "region_name": rname,
+                "region_level": region_level,
+                "current_qty": round(cur_q, 1),
+                "prev_qty": round(prev_q, 1),
+                "mom_pct": mom_pct,
+                "yoy_qty": round(yoy_q, 1),
+                "yoy_pct": yoy_pct,
+                "alert_level": lvl,
+                "alert_label": lbl,
+            }
+        )
+    by_region.sort(key=lambda x: (-(x["yoy_pct"] if x["yoy_pct"] is not None else -999), -x["current_qty"]))
+
+    total_cur = round(sum(c["current_qty"] for c in categories_out), 1)
+    total_prev = round(sum(c["prev_qty"] for c in categories_out), 1)
+    total_yoy = round(sum(c["yoy_qty"] for c in categories_out), 1)
+    top_cat_names = [c["category_l1"] for c in categories_out[:4]]
+    monthly_trend = [
+        {
+            "month": mm,
+            "total_qty": round(month_total_qty.get(mm, 0.0), 1),
+            "by_top_category": {
+                cname: round(month_cat_qty[mm].get(cname, 0.0), 1)
+                for cname in top_cat_names
+            },
+        }
+        for mm in trend_months
+    ]
+
+    return {
+        "scope": scope,
+        "scope_name": scope_name,
+        "month": m,
+        "prev_month": prev_month,
+        "baseline_month": baseline_month,
+        "next_month": next_month,
+        "as_of": cutoff,
+        "region_level": region_level,
+        "summary": {
+            "total_categories": len(categories_out),
+            "red_alert_categories": sum(1 for c in categories_out if c["alert_level"] == "red"),
+            "amber_alert_categories": sum(1 for c in categories_out if c["alert_level"] == "amber"),
+            "total_disp_qty": total_cur,
+            "prev_disp_qty": total_prev,
+            "yoy_disp_qty": total_yoy,
+            "overall_mom_pct": round((total_cur - total_prev) / total_prev * 100, 1) if (prev_month and total_prev > 0) else None,
+            "overall_yoy_pct": round((total_cur - total_yoy) / total_yoy * 100, 1) if total_yoy > 0 else None,
+            "next_month_label": next_month,
+            "next_month_forecast_qty": round(total_next_forecast, 1),
+        },
+        "categories": categories_out,
+        "top_surge_drugs": drug_list[:10],
+        "by_region": by_region,
+        "monthly_trend": monthly_trend,
     }

@@ -194,6 +194,14 @@ export const api = {
 
   overview: (scope, month) =>
     request(`/api/overview?scope=${encodeURIComponent(scope)}&month=${encodeURIComponent(month)}`),
+  deliveryPerformance: (scope, month, company = "") =>
+    request(
+      `/api/delivery-performance?scope=${encodeURIComponent(scope)}&month=${encodeURIComponent(month)}&company=${encodeURIComponent(company)}`
+    ),
+  usageAnomaly: (scope, month, category = "") =>
+    request(
+      `/api/usage-anomaly?scope=${encodeURIComponent(scope)}&month=${encodeURIComponent(month)}&category=${encodeURIComponent(category)}`
+    ),
   inventory: (scope, queryOrOpts = "", riskFilter = "", category = "") => {
     if (queryOrOpts && typeof queryOrOpts === "object") {
       const {

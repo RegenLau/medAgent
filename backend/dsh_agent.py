@@ -53,6 +53,8 @@ DISABLED_BUILTIN_PLUGINS = (
 )
 
 SKILL_LIST = (
+    "delivery-performance-report",
+    "usage-anomaly-report",
     "monthly-redhead-report",
     "adhoc-topic-report",
     "shortage-substitution",

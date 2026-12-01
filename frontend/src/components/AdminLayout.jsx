@@ -85,14 +85,19 @@ export default function AdminLayout({
   }, [activeNav, activeScopeKey, portal, activeThreadId, scrollResetKey]);
 
   const orgSwitchMenu = useMemo(() => {
-    const ygts = [];
-    const seen = new Set();
-    for (const o of orgs) {
-      if (o.ygt_id && !seen.has(o.ygt_id)) {
-        seen.add(o.ygt_id);
-        ygts.push({ id: o.ygt_id, name: o.ygt_name });
-      }
-    }
+    const adminScopes =
+      boot?.commission_scopes?.length > 0
+        ? boot.commission_scopes
+        : [
+            { id: "hubei", label: "湖北省卫健委药政处（全省试点）", tier: "province" },
+            { id: "CITY_4212", label: "咸宁市卫健委", tier: "city" },
+            { id: "CITY_4228", label: "恩施州卫健委", tier: "city" },
+            { id: "COUNTY_421222", label: "通城县卫健局", tier: "county" },
+            { id: "COUNTY_422828", label: "鹤峰县卫健局", tier: "county" },
+          ];
+    const provScopes = adminScopes.filter((s) => s.tier === "province");
+    const cityScopes = adminScopes.filter((s) => s.tier === "city");
+    const countyScopes = adminScopes.filter((s) => s.tier === "county");
 
     const currentKey =
       portal === "admin"
@@ -107,25 +112,41 @@ export default function AdminLayout({
 
     const items = [];
     if (serviceMode !== "shortage") {
-      items.push({
-        key: "grp-commission",
-        type: "group",
-        label: "省级与医共体监管",
-        children: [
-          {
-            key: "commission:hubei",
+      items.push(
+        {
+          key: "grp-prov",
+          type: "group",
+          label: "省级卫健委",
+          children: provScopes.map((s) => ({
+            key: `commission:${s.id}`,
             icon: <BankOutlined />,
-            label: "省卫健委药政处（全省试点）",
-            onClick: () => onSwitchOrganization?.("commission", "hubei"),
-          },
-          ...ygts.map((y) => ({
-            key: `commission:${y.id}`,
-            icon: <BankOutlined />,
-            label: y.name,
-            onClick: () => onSwitchOrganization?.("commission", y.id),
+            label: s.label,
+            onClick: () => onSwitchOrganization?.("commission", s.id),
           })),
-        ],
-      });
+        },
+        {
+          key: "grp-city",
+          type: "group",
+          label: "市州卫健委",
+          children: cityScopes.map((s) => ({
+            key: `commission:${s.id}`,
+            icon: <BankOutlined />,
+            label: s.label,
+            onClick: () => onSwitchOrganization?.("commission", s.id),
+          })),
+        },
+        {
+          key: "grp-county",
+          type: "group",
+          label: "区县卫健局",
+          children: countyScopes.map((s) => ({
+            key: `commission:${s.id}`,
+            icon: <BankOutlined />,
+            label: s.label,
+            onClick: () => onSwitchOrganization?.("commission", s.id),
+          })),
+        }
+      );
     }
     if (serviceMode !== "agent") {
       items.push({
@@ -205,7 +226,7 @@ export default function AdminLayout({
       selectedKeys: [currentKey],
       items,
     };
-  }, [orgs, portal, serviceMode, peerUrls, activeScopeKey, onSwitchOrganization, onSwitchPortal]);
+  }, [orgs, boot?.commission_scopes, portal, serviceMode, peerUrls, activeScopeKey, onSwitchOrganization, onSwitchPortal]);
 
   const roleSubLabel =
     portal === "admin"
@@ -213,8 +234,12 @@ export default function AdminLayout({
       : portal === "hospital"
         ? "临床药学工作站"
         : activeScopeKey === "hubei"
-          ? "省级药政统筹监管"
-          : "医共体药事统筹";
+          ? "省级卫健委监管"
+          : String(activeScopeKey || "").startsWith("CITY_")
+            ? "市州级卫健委监管"
+            : String(activeScopeKey || "").startsWith("COUNTY_")
+              ? "区县级卫健局监管"
+              : "医共体药事统筹";
 
   return (
     <div className={`wb-shell ${isDark ? "wb-dark" : ""}`} data-portal={portal}>

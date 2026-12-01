@@ -554,11 +554,20 @@ function AgentShell({ isDark, onToggleTheme }) {
     if (!res) return null;
     const docScope = res.scope || visibleScope;
     if (turn.exportedDoc?.id) return { doc: turn.exportedDoc, scope: docScope };
+    const skillUsed = res.skills_used || turn.skillsUsed || [];
+    const monthLabel = (res.month || month).replace("-", "年");
+    const defaultTitle = skillUsed.includes("delivery-performance-report")
+      ? `${monthLabel}月药品企业配送履约考核报告`
+      : skillUsed.includes("usage-anomaly-report")
+        ? `${monthLabel}月药品用量同环比异动监测报告`
+        : skillUsed.includes("monthly-redhead-report")
+          ? `${monthLabel}月药品供需监测月度分析报告`
+          : `${monthLabel}月数字药政专题分析报告`;
     const out = await api.exportTopicBrief({
       turn_id: res.turn_id,
       scope: docScope,
       month: res.month || month,
-      title: `${(res.month || month).replace("-", "年")}月药事数据分析报告`,
+      title: defaultTitle,
     });
     if (activeThreadId) {
       updateTurnInThread(activeThreadId, turn.id, (tr) => ({ ...tr, exportedDoc: out }));

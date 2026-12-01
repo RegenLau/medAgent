@@ -27,6 +27,8 @@ from . import analytics, ops_service
 from .config import (
     AGENT_SERVICE_URL,
     ALLOWED_HOSTS,
+    COMMISSION_ADMIN_SCOPES,
+    COMMISSION_ADMIN_SCOPE_MAP,
     DATA_DIR,
     DEFAULT_MONTH,
     MONTHS,
@@ -35,6 +37,7 @@ from .config import (
     REDHEAD_TITLE,
     SHORTAGE_SERVICE_URL,
     SNAPSHOT_DATE,
+    is_commission_scope,
 )
 from .seed_data import seed_all
 
@@ -104,11 +107,30 @@ def _sign(payload: str) -> str:
 
 def _valid_identities() -> set[str]:
     orgs = analytics.list_orgs()
-    return {PROVINCE_SCOPE, *{o["std_org_id"] for o in orgs}, *{o["ygt_id"] for o in orgs}}
+    return {
+        PROVINCE_SCOPE,
+        *COMMISSION_ADMIN_SCOPE_MAP.keys(),
+        *{o["std_org_id"] for o in orgs},
+        *{o["ygt_id"] for o in orgs},
+    }
+
+
+def _scope_tier_rank(scope: str) -> int:
+    if scope == PROVINCE_SCOPE:
+        return 4
+    meta = COMMISSION_ADMIN_SCOPE_MAP.get(scope)
+    if meta:
+        if meta["tier"] == "city":
+            return 3
+        if meta["tier"] == "county":
+            return 2
+    if scope.startswith("YGT_"):
+        return 1
+    return 0
 
 
 def _portal_for_scope(scope: str) -> str:
-    if scope == PROVINCE_SCOPE or scope.startswith("YGT_"):
+    if is_commission_scope(scope):
         return "commission"
     if scope == "patient":
         return ""
@@ -170,8 +192,14 @@ def staff_scope(actor: str, requested: str | None) -> str:
         raise HTTPException(422, "所选统计范围无效。")
     if actor == PROVINCE_SCOPE:
         return target
-    if any(org["ygt_id"] == actor and org["std_org_id"] == target for org in analytics.list_orgs()):
-        return target
+    # 严格执行行政层级向下包含（省 > 市州 > 区县 > 医共体 > 医院）且目标机构集必须为当前辖区子集
+    if _scope_tier_rank(actor) > _scope_tier_rank(target):
+        _, actor_orgs = analytics.resolve_scope_orgs(actor)
+        _, target_orgs = analytics.resolve_scope_orgs(target)
+        actor_ids = {o["std_org_id"] for o in actor_orgs}
+        target_ids = {o["std_org_id"] for o in target_orgs}
+        if target_ids and target_ids.issubset(actor_ids):
+            return target
     raise HTTPException(403, "当前演示身份不能访问该机构。")
 
 
@@ -213,6 +241,7 @@ def register_base_routes(
             "current_scope": actor,
             "actor": actor_ctx,
             "province": {"id": PROVINCE_SCOPE, "name": PROVINCE_NAME, "redhead_title": REDHEAD_TITLE},
+            "commission_scopes": list(COMMISSION_ADMIN_SCOPES),
             "orgs": orgs,
             "months": MONTHS,
             "default_month": DEFAULT_MONTH,

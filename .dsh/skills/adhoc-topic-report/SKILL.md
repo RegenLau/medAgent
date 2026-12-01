@@ -6,6 +6,8 @@ description: 领导临时专题问数与专报技能：自主调用多个只读�
 # 领导临时专题问数与专报
 
 1. 根据用户问题，自主组合调用以下只读工具（至少调用 1 个真实业务工具，绝不凭空作答）：
+   - `mcp__pharmacy__query_delivery_performance`（医院采购计划与企业配送完成率、配送时效、市州横向对比及近三月纵向走势）
+   - `mcp__pharmacy__query_usage_anomaly`（按药品说明书药理分类监测当月用量同比/环比异动、单品飙升与下月趋势预测）
    - `mcp__pharmacy__query_supply_shortage`（缺药登记、机构分布与近三月趋势）
    - `mcp__pharmacy__query_inventory_forecast`（实时库存、效期、可撑天数、14天备药预测与跨院余缺撮合）
    - `mcp__pharmacy__query_prescription_demand`（脱敏门急诊处方消耗、诊断趋势、14西药/11中成药治疗领域与人群分布）

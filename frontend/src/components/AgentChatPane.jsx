@@ -420,19 +420,27 @@ function StreamingMarkdown({ content = "", running = false, revealDone = false, 
  * 2) 对话态（已提问）：上方 Bubble.List 独立滚动展示逐步显现的正文与默认收起的思考/工具链，
  *    支持一键下载无红头的普通 Word 版报告（.docx），Sender 始终固定在视口最底部。
  */
-const WORK_SCENES = [
+const COMMISSION_WORK_SCENES = [
+  { id: "delivery-audit", label: "配送履约考核" },
+  { id: "usage-anomaly", label: "用量同环比异动" },
+  { id: "write-report", label: "固定报告编制" },
+  { id: "data-analysis", label: "领导专题问数" },
+];
+
+const HOSPITAL_WORK_SCENES = [
   { id: "data-analysis", label: "数据分析" },
   { id: "write-report", label: "撰写报告" },
   { id: "plan-drafting", label: "方案制定" },
   { id: "drug-lookup", label: "用药查询" },
-  { id: "deep-research", label: "深度研判" },
 ];
 
 const SKILL_PLACEHOLDERS = {
-  "adhoc-topic-report": "输入要分析的专题、机构或指标，如：本月儿科呼吸道用药的缺药与处方趋势",
+  "delivery-performance-report": "直接发送生成本期固定模板配送履约报告，或指定市州/配送企业（如：重点分析恩施州与武陵山医药）",
+  "usage-anomaly-report": "直接发送生成本期固定模板用量异动报告，或指定说明书药理大类（如：聚焦呼吸系统与儿科用药）",
+  "adhoc-topic-report": "输入要分析的专题、区域或指标，如：对比咸宁与恩施 11 月配送完成率及儿科退热药同比异动",
   "shortage-substitution": "输入缺药医院与药品，如：鹤峰布洛芬混悬液的说明书备选与禁忌",
   "restock-dispatch": "输入备药或调剂重点，如：未来 14 天断货高危品规备药与冷链、临期撮合建议",
-  "monthly-redhead-report": "可直接发送生成本期月报，或补充重点关注方向（如：突出儿科与冷链品规）",
+  "monthly-redhead-report": "可直接发送生成本期供需月报，或补充重点关注方向（如：突出儿科与冷链品规）",
 };
 
 export default function AgentChatPane({
@@ -649,200 +657,192 @@ export default function AgentChatPane({
     [allSkills, scopeOptions]
   );
 
+  const isHospitalScope = useMemo(
+    () =>
+      scope !== "hubei" &&
+      !String(scope || "").startsWith("CITY_") &&
+      !String(scope || "").startsWith("COUNTY_") &&
+      !String(scope || "").startsWith("YGT_"),
+    [scope]
+  );
+
+  const activeWorkScenes = isHospitalScope ? HOSPITAL_WORK_SCENES : COMMISSION_WORK_SCENES;
+
   const recommendedPrompts = useMemo(() => {
-    const isHospitalScope = scope !== "hubei" && !scope.startsWith("YGT_");
+    if (!isHospitalScope) {
+      const shortRegion =
+        scope === "hubei"
+          ? "全省"
+          : currentScopeLabel.replace(/（.*?）/g, "").replace(/(卫健委|卫健局).*$/, "");
 
-    if (selectedSceneId === "data-analysis") {
-      return isHospitalScope
-        ? [
-            {
-              text: `统计${currentScopeLabel} ${month} 月患者缺药登记来源、待处理笔数与高频缺药品规`,
-              skillId: "adhoc-topic-report",
-            },
-            {
-              text: `分析${currentScopeLabel} ${month} 月门急诊处方消耗分布及儿童、老年用药占比`,
-              skillId: "adhoc-topic-report",
-            },
-            {
-              text: `盘点${currentScopeLabel}当前库存告急与 90 天内近效期批次品规明细`,
-              skillId: "restock-dispatch",
-            },
-          ]
-        : [
-            {
-              text: `对比 ${month} 月各试点医院的缺药登记、已满足与待处理进度，列出缺口前五品规`,
-              skillId: "adhoc-topic-report",
-            },
-            {
-              text: `统计 ${month} 月门急诊脱敏处方消耗结构，梳理增长最快的西药与中成药大类`,
-              skillId: "adhoc-topic-report",
-            },
-            {
-              text: "分析近三个月儿童与老年重点人群的缺药登记与门急诊用药变化趋势",
-              skillId: "adhoc-topic-report",
-            },
-          ];
-    }
+      if (selectedSceneId === "delivery-audit") {
+        return [
+          {
+            text: `生成${shortRegion} ${month} 企业配送履约考核报告`,
+            skillId: "delivery-performance-report",
+          },
+          {
+            text: `对比 ${month} 各区域配送完成率与平均时效`,
+            skillId: "delivery-performance-report",
+          },
+          {
+            text: `筛查 ${month} 超期与缺配单据及督办企业`,
+            skillId: "delivery-performance-report",
+          },
+        ];
+      }
 
-    if (selectedSceneId === "write-report") {
-      return isHospitalScope
-        ? [
-            {
-              text: `编制${currentScopeLabel} ${month} 月缺药监测与智能备药月度分析报告`,
-              skillId: "monthly-redhead-report",
-            },
-            {
-              text: `起草${currentScopeLabel} ${month} 月待处理缺药清单与药师跟进汇报摘要`,
-              skillId: "adhoc-topic-report",
-            },
-            {
-              text: `整理${currentScopeLabel}未来 14 天高危品规备药申请说明与测算依据`,
-              skillId: "restock-dispatch",
-            },
-          ]
-        : [
-            {
-              text: `编制 ${currentScopeLabel} ${month} 月药品供需监测、断货预警与余缺撮合月度分析报告`,
-              skillId: "monthly-redhead-report",
-            },
-            {
-              text: `起草一份面向委领导的 ${month} 月儿科呼吸道与退热用药专题研判简报`,
-              skillId: "adhoc-topic-report",
-            },
-            {
-              text: `整理 ${month} 月跨院余缺调剂与冷链、临期批次消化专项推进摘要`,
-              skillId: "restock-dispatch",
-            },
-          ];
-    }
+      if (selectedSceneId === "usage-anomaly") {
+        return [
+          {
+            text: `生成${shortRegion} ${month} 药品用量同环比异动报告`,
+            skillId: "usage-anomaly-report",
+          },
+          {
+            text: `按说明书分类列出 ${month} 同比飙升大类与预测`,
+            skillId: "usage-anomaly-report",
+          },
+          {
+            text: `排查 ${month} 用量异动且库存偏紧的重点品规`,
+            skillId: "usage-anomaly-report",
+          },
+        ];
+      }
 
-    if (selectedSceneId === "plan-drafting") {
-      return isHospitalScope
-        ? [
-            {
-              text: `测算${currentScopeLabel}未来 14 天断货高危品规的建议备药量及计算依据`,
-              skillId: "restock-dispatch",
-            },
-            {
-              text: `梳理${currentScopeLabel}可从医共体兄弟医院调入的余缺品规与对接建议`,
-              skillId: "restock-dispatch",
-            },
-            {
-              text: `制定${currentScopeLabel}近效期库存（90 天内）优先消化与跨院调出方案`,
-              skillId: "restock-dispatch",
-            },
-          ]
-        : [
-            {
-              text: "起草未来 14 天高危品规智能备药与跨院余缺调剂建议单，标出临期优先消化批次",
-              skillId: "restock-dispatch",
-            },
-            {
-              text: "针对预混胰岛素等 2-8℃ 冷链品规，制定医共体内跨院调剂与温控核查方案",
-              skillId: "restock-dispatch",
-            },
-            {
-              text: "结合当前未满足缺药登记，给出分医院、分品规的下阶段保供跟进清单",
-              skillId: "adhoc-topic-report",
-            },
-          ];
-    }
+      if (selectedSceneId === "write-report") {
+        return [
+          {
+            text: `编制 ${month} 企业配送履约考核报告（固定模板）`,
+            skillId: "delivery-performance-report",
+          },
+          {
+            text: `编制 ${month} 药品用量异动监测报告（固定模板）`,
+            skillId: "usage-anomaly-report",
+          },
+          {
+            text: `编制 ${month} 药品供需与缺药保供月度报告`,
+            skillId: "monthly-redhead-report",
+          },
+        ];
+      }
 
-    if (selectedSceneId === "drug-lookup") {
-      return isHospitalScope
-        ? [
-            {
-              text: `核查${currentScopeLabel}当前缺药品规的说明书备选参考与合规红线`,
-              skillId: "shortage-substitution",
-            },
-            {
-              text: "查询二甲双胍 0.5g 与缓控释片、0.25g 规格的替换禁忌与换算提醒",
-              skillId: "shortage-substitution",
-            },
-            {
-              text: "查询布洛芬混悬液与预混胰岛素的特殊人群用药、冷链储运及 DDI 相互作用",
-              skillId: "shortage-substitution",
-            },
-          ]
-        : [
-            {
-              text: "鹤峰布洛芬混悬液告急，按药品说明书核查儿童退热备选方案与用药禁忌",
-              skillId: "shortage-substitution",
-            },
-            {
-              text: "隽水镇二甲双胍 0.5g 零库存，核查普通片与缓控释片、0.25g 规格换算安全红线",
-              skillId: "shortage-substitution",
-            },
-            {
-              text: "查询阿奇霉素干混悬剂说明书、DDI 相互作用及肺炎支原体替代注意事项",
-              skillId: "shortage-substitution",
-            },
-          ];
-    }
+      if (selectedSceneId === "data-analysis") {
+        return [
+          {
+            text: `关联 ${month} 配送缺配与用量飙升，梳理保供重点`,
+            skillId: "adhoc-topic-report",
+          },
+          {
+            text: `统计 ${month} 未满足缺药笔数及高频缺药品规`,
+            skillId: "adhoc-topic-report",
+          },
+          {
+            text: `核查 ${month} 冷链胰岛素与儿科退热药配送及库存`,
+            skillId: "adhoc-topic-report",
+          },
+        ];
+      }
 
-    if (selectedSceneId === "deep-research") {
-      return isHospitalScope
-        ? [
-            {
-              text: `综合研判${currentScopeLabel} ${month} 月缺药热点、处方消耗走势与 14 天断货风险`,
-              skillId: "adhoc-topic-report",
-            },
-            {
-              text: `结合${currentScopeLabel}处方需求与库存效期，排查潜在供需错配与替代风险`,
-              skillId: "adhoc-topic-report",
-            },
-            {
-              text: `复盘${currentScopeLabel}近三个月反复缺药品规，给出备药与替代联动建议`,
-              skillId: "adhoc-topic-report",
-            },
-          ]
-        : [
-            {
-              text: `围绕儿科呼吸道与退热用药，综合研判 ${month} 月缺药登记、处方趋势与跨院调剂能力`,
-              skillId: "adhoc-topic-report",
-            },
-            {
-              text: "综合评估基层慢病降糖、降压用药的断货风险、规格替代红线与备药缺口",
-              skillId: "adhoc-topic-report",
-            },
-            {
-              text: "联动库存预测与近三月缺药趋势，研判各医共体保供薄弱环节与调度优先级",
-              skillId: "adhoc-topic-report",
-            },
-          ];
-    }
-
-    if (isHospitalScope) {
+      // 卫健委智能体默认首屏 3 条核心推荐（简短单行，直击三大固定报告场景）
       return [
         {
-          text: `盘点${currentScopeLabel}当前待处理的患者缺药登记及跨院可调剂余量`,
-          skillId: "adhoc-topic-report",
+          text: `生成${shortRegion} ${month} 企业配送履约考核报告`,
+          skillId: "delivery-performance-report",
         },
         {
-          text: `核查${currentScopeLabel}未来 14 天断货高危品规与补货测算依据`,
-          skillId: "restock-dispatch",
+          text: `生成${shortRegion} ${month} 药品用量同环比异动报告`,
+          skillId: "usage-anomaly-report",
         },
         {
-          text: `编制${currentScopeLabel} ${month} 月缺药监测与智能备药月度分析报告`,
+          text: `编制${shortRegion} ${month} 药品供需与缺药月度报告`,
           skillId: "monthly-redhead-report",
         },
       ];
     }
+
+    if (selectedSceneId === "data-analysis") {
+      return [
+        {
+          text: `统计${currentScopeLabel} ${month} 月患者缺药登记来源、待处理笔数与高频缺药品规`,
+          skillId: "adhoc-topic-report",
+        },
+        {
+          text: `分析${currentScopeLabel} ${month} 月门急诊处方消耗分布及儿童、老年用药占比`,
+          skillId: "adhoc-topic-report",
+        },
+        {
+          text: `盘点${currentScopeLabel}当前库存告急与 90 天内近效期批次品规明细`,
+          skillId: "restock-dispatch",
+        },
+      ];
+    }
+
+    if (selectedSceneId === "write-report") {
+      return [
+        {
+          text: `编制${currentScopeLabel} ${month} 月缺药监测与智能备药月度分析报告`,
+          skillId: "monthly-redhead-report",
+        },
+        {
+          text: `起草${currentScopeLabel} ${month} 月待处理缺药清单与药师跟进汇报摘要`,
+          skillId: "adhoc-topic-report",
+        },
+        {
+          text: `整理${currentScopeLabel}未来 14 天高危品规备药申请说明与测算依据`,
+          skillId: "restock-dispatch",
+        },
+      ];
+    }
+
+    if (selectedSceneId === "plan-drafting") {
+      return [
+        {
+          text: `测算${currentScopeLabel}未来 14 天断货高危品规的建议备药量及计算依据`,
+          skillId: "restock-dispatch",
+        },
+        {
+          text: `梳理${currentScopeLabel}可从医共体兄弟医院调入的余缺品规与对接建议`,
+          skillId: "restock-dispatch",
+        },
+        {
+          text: `制定${currentScopeLabel}近效期库存（90 天内）优先消化与跨院调出方案`,
+          skillId: "restock-dispatch",
+        },
+      ];
+    }
+
+    if (selectedSceneId === "drug-lookup") {
+      return [
+        {
+          text: `核查${currentScopeLabel}当前缺药品规的说明书备选参考与合规红线`,
+          skillId: "shortage-substitution",
+        },
+        {
+          text: "查询二甲双胍 0.5g 与缓控释片、0.25g 规格的替换禁忌与换算提醒",
+          skillId: "shortage-substitution",
+        },
+        {
+          text: "查询布洛芬混悬液与预混胰岛素的特殊人群用药、冷链储运及 DDI 相互作用",
+          skillId: "shortage-substitution",
+        },
+      ];
+    }
+
     return [
       {
-        text: `分析 ${month} 月试点医共体儿科呼吸道与退热用药的缺药趋势及跨院调剂建议`,
+        text: `盘点${currentScopeLabel}当前待处理的患者缺药登记及跨院可调剂余量`,
         skillId: "adhoc-topic-report",
       },
       {
-        text: "鹤峰布洛芬混悬液告急、隽水镇二甲双胍 0.5g 零库存，给出说明书备选核查",
-        skillId: "shortage-substitution",
-      },
-      {
-        text: "列出未来 14 天断货高危品规与预混胰岛素 2-8℃ 冷链、临期批次优先撮合方案",
+        text: `核查${currentScopeLabel}未来 14 天断货高危品规与补货测算依据`,
         skillId: "restock-dispatch",
       },
+      {
+        text: `编制${currentScopeLabel} ${month} 月缺药监测与智能备药月度分析报告`,
+        skillId: "monthly-redhead-report",
+      },
     ];
-  }, [scope, currentScopeLabel, month, selectedSceneId]);
+  }, [isHospitalScope, currentScopeLabel, month, selectedSceneId]);
 
   const addSkill = (id, { stripTrigger = false } = {}) => {
     if (!allSkills.some((s) => s.id === id)) return;
@@ -1560,12 +1560,12 @@ export default function AgentChatPane({
                 root: { justifyContent: "center", textAlign: "center", padding: 0 },
                 title: { fontSize: 28, fontWeight: 700, letterSpacing: -0.3 },
               }}
-              title="药事智能体，我帮你"
+              title={isHospitalScope ? "药事智能体，我帮你" : "数字药政智能体，请提问"}
             />
           </div>
 
           <Flex wrap="wrap" gap={8} justify="center" style={{ marginBottom: 16 }}>
-            {WORK_SCENES.map((scene) => {
+            {activeWorkScenes.map((scene) => {
               const isSel = selectedSceneId === scene.id;
               return (
                 <button

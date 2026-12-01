@@ -40,6 +40,60 @@ PROVINCE_SCOPE = "hubei"
 PROVINCE_NAME = "湖北省卫生健康委员会（试点监测）"
 REDHEAD_TITLE = "湖北省药品供需监测与智能分析简报"
 
+# 卫健委三级监管行政区划范围：省卫健委 -> 市州卫健委 -> 区县卫健局
+COMMISSION_ADMIN_SCOPES: tuple[dict[str, str], ...] = (
+    {
+        "id": PROVINCE_SCOPE,
+        "label": "湖北省卫健委药政处（全省试点）",
+        "short_label": "省卫健委",
+        "tier": "province",
+        "tier_label": "省级",
+        "area_prefix": "",
+        "parent_id": "",
+    },
+    {
+        "id": "CITY_4212",
+        "label": "咸宁市卫健委",
+        "short_label": "咸宁市",
+        "tier": "city",
+        "tier_label": "市州级",
+        "area_prefix": "4212",
+        "parent_id": PROVINCE_SCOPE,
+    },
+    {
+        "id": "CITY_4228",
+        "label": "恩施州卫健委",
+        "short_label": "恩施州",
+        "tier": "city",
+        "tier_label": "市州级",
+        "area_prefix": "4228",
+        "parent_id": PROVINCE_SCOPE,
+    },
+    {
+        "id": "COUNTY_421222",
+        "label": "通城县卫健局",
+        "short_label": "通城县",
+        "tier": "county",
+        "tier_label": "区县级",
+        "area_prefix": "421222",
+        "parent_id": "CITY_4212",
+    },
+    {
+        "id": "COUNTY_422828",
+        "label": "鹤峰县卫健局",
+        "short_label": "鹤峰县",
+        "tier": "county",
+        "tier_label": "区县级",
+        "area_prefix": "422828",
+        "parent_id": "CITY_4228",
+    },
+)
+COMMISSION_ADMIN_SCOPE_MAP: dict[str, dict[str, str]] = {item["id"]: item for item in COMMISSION_ADMIN_SCOPES}
+
+
+def is_commission_scope(scope: str) -> bool:
+    return scope == PROVINCE_SCOPE or scope.startswith(("CITY_", "COUNTY_", "YGT_"))
+
 DEFAULT_MODEL = "deepseek-flash"
 DEFAULT_BASE_URL = "https://api.deepseek.com/anthropic"
 DEFAULT_REASONING_EFFORT = ""

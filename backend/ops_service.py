@@ -14,6 +14,8 @@ from urllib.parse import urlsplit
 from uuid import uuid4
 
 from .config import (
+    COMMISSION_ADMIN_SCOPES,
+    COMMISSION_ADMIN_SCOPE_MAP,
     DEFAULT_REASONING_EFFORT,
     MODEL_CATALOG,
     PROVINCE_NAME,
@@ -24,6 +26,7 @@ from .config import (
     VALID_REASONING_EFFORTS,
     clear_local_llm_secret,
     get_llm_settings,
+    is_commission_scope,
     write_local_llm_secret,
 )
 from .db import get_conn
@@ -84,6 +87,18 @@ ALL_PERMISSIONS: tuple[dict[str, str], ...] = (
 VALID_PERMISSION_KEYS: frozenset[str] = frozenset(p["key"] for p in ALL_PERMISSIONS)
 
 MCP_TOOL_CATALOG: tuple[dict[str, str], ...] = (
+    {
+        "id": "query_delivery_performance",
+        "label": "核查企业配送履约与时效",
+        "access": "只读 · 按省市县权限隔离",
+        "description": "统计医疗机构采购计划与配送企业完成率、配送时效、市州横向对比及近三月纵向走势。",
+    },
+    {
+        "id": "query_usage_anomaly",
+        "label": "监测说明书分类用量异动",
+        "access": "只读 · 结合说明书药理分类",
+        "description": "按说明书药理大类计算当月/当季用量同比与环比异动、单品飙升告警及下月趋势预测。",
+    },
     {
         "id": "query_supply_shortage",
         "label": "查询缺药登记台账",
@@ -147,13 +162,35 @@ BUILTIN_ROLES: tuple[dict[str, Any], ...] = (
         "role_id": "province_regulator",
         "role_name": "省级药政监管员",
         "portal_type": "commission",
-        "description": "省卫健委药政处业务人员，查看全省监测、调度撮合、智能体研判与红头月报编制。",
+        "description": "省卫健委药政处业务人员，查看全省配送履约、用量异动监测、智能体研判与定期报告编制。",
         "permissions": [
             "view_overview",
             "approve_shortage",
             "use_agent",
             "generate_report",
             "view_audit_log",
+        ],
+    },
+    {
+        "role_id": "city_regulator",
+        "role_name": "市州卫健委药政员",
+        "portal_type": "commission",
+        "description": "市州卫健委药政科业务人员，查看本市州辖区配送履约、用量同环比异动监测与专题报告生成。",
+        "permissions": [
+            "view_overview",
+            "use_agent",
+            "generate_report",
+        ],
+    },
+    {
+        "role_id": "county_regulator",
+        "role_name": "区县卫健局药政员",
+        "portal_type": "commission",
+        "description": "区县卫健局药政股业务人员，查看本区县医疗机构配送履约、缺药进展与用量异动监测。",
+        "permissions": [
+            "view_overview",
+            "use_agent",
+            "generate_report",
         ],
     },
     {
@@ -213,6 +250,50 @@ BUILTIN_ACCOUNTS: tuple[dict[str, str], ...] = (
         "phone": "027-87576312",
         "status": "active",
         "last_login_at": "2026-11-28T15:18:00+08:00",
+    },
+    {
+        "account_id": "acc_city_xn",
+        "username": "wjw.xn.liu",
+        "display_name": "刘科长（咸宁市卫健委药政科）",
+        "role_id": "city_regulator",
+        "scope_id": "CITY_4212",
+        "org_label": "咸宁市卫健委",
+        "phone": "0715-8126301",
+        "status": "active",
+        "last_login_at": "2026-11-28T14:52:00+08:00",
+    },
+    {
+        "account_id": "acc_city_es",
+        "username": "wjw.es.wu",
+        "display_name": "吴科长（恩施州卫健委药政科）",
+        "role_id": "city_regulator",
+        "scope_id": "CITY_4228",
+        "org_label": "恩施州卫健委",
+        "phone": "0718-8222618",
+        "status": "active",
+        "last_login_at": "2026-11-28T14:35:00+08:00",
+    },
+    {
+        "account_id": "acc_county_tc",
+        "username": "wjj.tc.huang",
+        "display_name": "黄股长（通城县卫健局药政股）",
+        "role_id": "county_regulator",
+        "scope_id": "COUNTY_421222",
+        "org_label": "通城县卫健局",
+        "phone": "0715-4328106",
+        "status": "active",
+        "last_login_at": "2026-11-28T13:18:00+08:00",
+    },
+    {
+        "account_id": "acc_county_hf",
+        "username": "wjj.hf.tang",
+        "display_name": "唐股长（鹤峰县卫健局药政股）",
+        "role_id": "county_regulator",
+        "scope_id": "COUNTY_422828",
+        "org_label": "鹤峰县卫健局",
+        "phone": "0718-5286109",
+        "status": "active",
+        "last_login_at": "2026-11-28T12:40:00+08:00",
     },
     {
         "account_id": "acc_ygt_hf",
@@ -284,13 +365,44 @@ BUILTIN_ACCOUNTS: tuple[dict[str, str], ...] = (
 
 BUILTIN_SKILLS_META: tuple[dict[str, Any], ...] = (
     {
+        "skill_id": "delivery-performance-report",
+        "name": "企业配送履约考核报告",
+        "category": "report",
+        "description": "固定 5 节卫健委通报模板：分析企业配送完成率、配送时效、市州横向对比、近三月纵向变化及超期督办清单。",
+        "prompt_template": "按固定报告模板编制本期药品企业配送履约考核分析报告，列出配送企业横向排名、区域对比、近三月走势及重点超期督办单据。",
+        "allowed_portals": ["commission"],
+        "allowed_tools": [
+            "query_delivery_performance",
+        ],
+        "required_tool": "query_delivery_performance",
+        "sort_order": 5,
+        "version": "v1.0",
+    },
+    {
+        "skill_id": "usage-anomaly-report",
+        "name": "药品用量异动监测报告",
+        "category": "report",
+        "description": "固定 5 节卫健委监测模板：按说明书药理分类统计当月用量同比/环比异动、飙升单品临床解读及下月用量预测。",
+        "prompt_template": "按固定报告模板编制本期药品用量同环比异动监测报告，结合药品说明书药理分类列出红橙牌飙升大类、单品异动与下月预测。",
+        "allowed_portals": ["commission"],
+        "allowed_tools": [
+            "query_usage_anomaly",
+            "lookup_drug_monograph",
+        ],
+        "required_tool": "query_usage_anomaly",
+        "sort_order": 8,
+        "version": "v1.0",
+    },
+    {
         "skill_id": "adhoc-topic-report",
         "name": "领导专题问数",
         "category": "chat",
-        "description": "自主组合调用只读药学工具查库、查药品说明书与预测撮合，输出带出处的研判结论。",
-        "prompt_template": "分析 11 月试点医共体儿科呼吸道与退热用药的缺药、处方消耗趋势，以及可跨院调剂的余量情况。",
+        "description": "自主组合调用配送履约、用量异动、缺药台账与药品说明书等只读工具，输出带出处的研判结论。",
+        "prompt_template": "结合 11 月企业配送履约、按说明书分类的用量同环比异动及患者缺药情况，梳理当前全省重点风险与保供建议。",
         "allowed_portals": ["commission", "hospital"],
         "allowed_tools": [
+            "query_delivery_performance",
+            "query_usage_anomaly",
             "query_supply_shortage",
             "query_inventory_forecast",
             "query_prescription_demand",
@@ -298,7 +410,7 @@ BUILTIN_SKILLS_META: tuple[dict[str, Any], ...] = (
         ],
         "required_tool": "",
         "sort_order": 10,
-        "version": "v1.2",
+        "version": "v1.3",
     },
     {
         "skill_id": "shortage-substitution",
@@ -475,51 +587,52 @@ def seed_ops_data(conn, *, force_reset: bool = False) -> None:
 
     now = "2026-11-28T09:00:00+08:00"
 
-    if conn.execute("SELECT COUNT(*) FROM ops_roles").fetchone()[0] == 0:
-        for role in BUILTIN_ROLES:
-            conn.execute(
-                """
-                INSERT INTO ops_roles(
-                    role_id, role_name, portal_type, description, permissions_json, is_builtin, updated_at
-                ) VALUES (?,?,?,?,?,1,?)
-                """,
-                (
-                    role["role_id"],
-                    role["role_name"],
-                    role["portal_type"],
-                    role["description"],
-                    json.dumps(role["permissions"], ensure_ascii=False),
-                    now,
-                ),
-            )
+    for role in BUILTIN_ROLES:
+        conn.execute(
+            """
+            INSERT INTO ops_roles(
+                role_id, role_name, portal_type, description, permissions_json, is_builtin, updated_at
+            ) VALUES (?,?,?,?,?,1,?)
+            ON CONFLICT(role_id) DO NOTHING
+            """,
+            (
+                role["role_id"],
+                role["role_name"],
+                role["portal_type"],
+                role["description"],
+                json.dumps(role["permissions"], ensure_ascii=False),
+                now,
+            ),
+        )
 
-    if conn.execute("SELECT COUNT(*) FROM ops_accounts").fetchone()[0] == 0:
-        for acc in BUILTIN_ACCOUNTS:
-            conn.execute(
-                """
-                INSERT INTO ops_accounts(
-                    account_id, username, display_name, role_id, scope_id, org_label,
-                    phone, status, last_login_at, created_at, updated_at
-                ) VALUES (?,?,?,?,?,?,?,?,?,?,?)
-                """,
-                (
-                    acc["account_id"],
-                    acc["username"],
-                    acc["display_name"],
-                    acc["role_id"],
-                    acc["scope_id"],
-                    acc["org_label"],
-                    acc["phone"],
-                    acc["status"],
-                    acc["last_login_at"],
-                    now,
-                    now,
-                ),
-            )
+    for acc in BUILTIN_ACCOUNTS:
+        conn.execute(
+            """
+            INSERT INTO ops_accounts(
+                account_id, username, display_name, role_id, scope_id, org_label,
+                phone, status, last_login_at, created_at, updated_at
+            ) VALUES (?,?,?,?,?,?,?,?,?,?,?)
+            ON CONFLICT(account_id) DO NOTHING
+            """,
+            (
+                acc["account_id"],
+                acc["username"],
+                acc["display_name"],
+                acc["role_id"],
+                acc["scope_id"],
+                acc["org_label"],
+                acc["phone"],
+                acc["status"],
+                acc["last_login_at"],
+                now,
+                now,
+            ),
+        )
 
-    if conn.execute("SELECT COUNT(*) FROM ops_skills").fetchone()[0] == 0:
-        for sk in BUILTIN_SKILLS_META:
-            md_body = _read_builtin_skill_md(sk["skill_id"], sk["description"])
+    existing_skills = {r[0] for r in conn.execute("SELECT skill_id FROM ops_skills").fetchall()}
+    for sk in BUILTIN_SKILLS_META:
+        md_body = _read_builtin_skill_md(sk["skill_id"], sk["description"])
+        if sk["skill_id"] not in existing_skills:
             conn.execute(
                 """
                 INSERT INTO ops_skills(
@@ -544,28 +657,25 @@ def seed_ops_data(conn, *, force_reset: bool = False) -> None:
                     "系统预置",
                 ),
             )
-    else:
-        for sk in BUILTIN_SKILLS_META:
-            md_body = _read_builtin_skill_md(sk["skill_id"], sk["description"])
+        else:
+            # 仅对未被管理员手工修改过的预置技能同步最新工具授权与口径
             conn.execute(
                 """
                 UPDATE ops_skills
-                SET description = ?, prompt_template = ?, instruction_md = ?
+                SET description = ?, prompt_template = ?, instruction_md = ?,
+                    allowed_tools_json = ?, sort_order = ?
                 WHERE skill_id = ?
                   AND is_builtin = 1
                   AND updated_by = '系统预置'
-                  AND (
-                    description LIKE '%院内制剂%'
-                    OR instruction_md LIKE '%院内制剂%'
-                    OR description LIKE '%37 字段%'
-                    OR description LIKE '%37字段%'
-                    OR prompt_template LIKE '%37 字段%'
-                    OR prompt_template LIKE '%37字段%'
-                    OR instruction_md LIKE '%37 字段%'
-                    OR instruction_md LIKE '%37字段%'
-                  )
                 """,
-                (sk["description"], sk["prompt_template"], md_body, sk["skill_id"]),
+                (
+                    sk["description"],
+                    sk["prompt_template"],
+                    md_body,
+                    json.dumps(sk["allowed_tools"], ensure_ascii=False),
+                    sk["sort_order"],
+                    sk["skill_id"],
+                ),
             )
 
     if conn.execute("SELECT COUNT(*) FROM ops_runtime_config").fetchone()[0] == 0:
@@ -614,6 +724,9 @@ def seed_ops_data(conn, *, force_reset: bool = False) -> None:
 
 def _scope_label_map(conn) -> dict[str, str]:
     labels: dict[str, str] = {PROVINCE_SCOPE: PROVINCE_NAME}
+    for item in COMMISSION_ADMIN_SCOPES:
+        if item["id"] != PROVINCE_SCOPE:
+            labels[item["id"]] = item["label"]
     for row in conn.execute("SELECT std_org_id, dept_name, ygt_id, ygt_name FROM orgs").fetchall():
         labels[row["std_org_id"]] = row["dept_name"]
         labels[row["ygt_id"]] = row["ygt_name"]
@@ -623,6 +736,12 @@ def _scope_label_map(conn) -> dict[str, str]:
 def _default_role_for_scope(scope: str) -> str:
     if scope == PROVINCE_SCOPE:
         return "platform_admin"
+    meta = COMMISSION_ADMIN_SCOPE_MAP.get(scope)
+    if meta:
+        if meta["tier"] == "city":
+            return "city_regulator"
+        if meta["tier"] == "county":
+            return "county_regulator"
     if scope.startswith("YGT_"):
         return "ygt_manager"
     return "hospital_pharmacist"
@@ -679,7 +798,7 @@ def resolve_actor_context(scope: str, account_id: str | None = None) -> dict[str
         role_row = conn.execute("SELECT * FROM ops_roles WHERE role_id = ?", (role_id,)).fetchone()
         perms = json.loads(role_row["permissions_json"] or "[]") if role_row else [p["key"] for p in ALL_PERMISSIONS]
         role_name = role_row["role_name"] if role_row else "演示管理员"
-        portal_type = role_row["portal_type"] if role_row else ("commission" if scope in (PROVINCE_SCOPE,) or scope.startswith("YGT_") else "hospital")
+        portal_type = role_row["portal_type"] if role_row else ("commission" if is_commission_scope(scope) else "hospital")
         return {
             "scope": scope,
             "account_id": "",
@@ -805,9 +924,11 @@ def list_roles() -> list[dict[str, Any]]:
             ORDER BY CASE r.role_id
                 WHEN 'platform_admin' THEN 1
                 WHEN 'province_regulator' THEN 2
-                WHEN 'ygt_manager' THEN 3
-                WHEN 'hospital_pharmacist' THEN 4
-                WHEN 'hospital_viewer' THEN 5
+                WHEN 'city_regulator' THEN 3
+                WHEN 'county_regulator' THEN 4
+                WHEN 'ygt_manager' THEN 5
+                WHEN 'hospital_pharmacist' THEN 6
+                WHEN 'hospital_viewer' THEN 7
                 ELSE 99 END, r.role_id
             """
         ).fetchall()
