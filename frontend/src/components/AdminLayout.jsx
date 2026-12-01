@@ -126,6 +126,7 @@ export default function AdminLayout({
   resetting = false,
   boot,
   pageTitle,
+  titleExtra = null,
   scrollResetKey = "",
   headerExtra = null,
   headerViewSwitch = null,
@@ -636,6 +637,7 @@ export default function AdminLayout({
                 ) : (
                   pageTitle
                 )}
+                {titleExtra}
               </div>
 
               <div className="wb-topbar-actions">

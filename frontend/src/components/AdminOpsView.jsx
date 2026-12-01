@@ -702,10 +702,10 @@ export default function AdminOpsView({
       resetting={resetting}
       boot={boot}
       pageTitle={pageTitleText}
+      titleExtra={subTabsNode}
       scrollResetKey={`${activeNav}:${accessTab}:${skillsTab}`}
       headerExtra={
         <Space size={8}>
-          {subTabsNode}
           <Button className="wb-topbar-pill-btn" onClick={() => onSwitchOrganization?.("commission", "hubei")}>
             前往省级工作台
           </Button>

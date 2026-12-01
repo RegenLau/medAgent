@@ -36,11 +36,13 @@ import AdminLayout from "./AdminLayout";
 import AgentChatPane from "./AgentChatPane";
 import { DeliveryLedgerPanel } from "./commission/CommissionLedgerPanels";
 import {
+  AuditRulesPanel,
   CatalogGovernancePanel,
   EssentialDrugPanel,
-  PrescriptionAuditRulesPanel,
+  PrescriptionAuditPanel,
   SyndromeWarningPanel,
 } from "./commission/CommissionGovernancePanels";
+import { TargetBar } from "./commission/CommissionCharts";
 
 const { Text } = Typography;
 
@@ -69,7 +71,8 @@ const FALLBACK_COMMISSION_SCOPES = [
 
 const GOV_AUDIT_SUBTABS = [
   { key: "governance", label: "目录治理", icon: <DatabaseOutlined /> },
-  { key: "audit", label: "处方抽查与规则", icon: <AuditOutlined /> },
+  { key: "audit", label: "处方抽查", icon: <AuditOutlined /> },
+  { key: "rules", label: "抽查规则", icon: <SafetyCertificateOutlined /> },
 ];
 
 const MODULE_TITLES = {
@@ -145,6 +148,7 @@ export default function CommissionView({
 
   const [inventorySubTab, setInventorySubTab] = useState("alerts");
   const [invRiskFilter, setInvRiskFilter] = useState("alert");
+  const [invOrgFilter, setInvOrgFilter] = useState("");
   const [invQuery, setInvQuery] = useState("");
   const [shortageOrgFilter, setShortageOrgFilter] = useState("all");
   const [shortageStatusFilter, setShortageStatusFilter] = useState("all");
@@ -348,9 +352,39 @@ export default function CommissionView({
     },
   ];
 
+  const invHospitalSummary = useMemo(() => {
+    const byOrg = new Map();
+    for (const r of invItems) {
+      const key = r.std_org_id || r.dept_name;
+      const cur = byOrg.get(key) || {
+        std_org_id: key,
+        dept_name: r.dept_name,
+        ygt_name: r.ygt_name,
+        high: 0,
+        medium: 0,
+        total: 0,
+      };
+      cur.total += 1;
+      if (r.risk_level === "high") cur.high += 1;
+      else if (r.risk_level === "medium") cur.medium += 1;
+      byOrg.set(key, cur);
+    }
+    const list = Array.from(byOrg.values()).sort((a, b) => b.high - a.high || b.medium - a.medium);
+    const maxAlert = Math.max(1, ...list.map((x) => x.high + x.medium));
+    return list.map((x) => ({ ...x, alertTotal: x.high + x.medium, maxAlert }));
+  }, [invItems]);
+
+  const urgentInvWatchlist = useMemo(() => {
+    return [...invItems]
+      .filter((r) => r.risk_level === "high" || r.risk_level === "medium")
+      .sort((a, b) => (a.estimated_cover_days ?? 999) - (b.estimated_cover_days ?? 999))
+      .slice(0, 6);
+  }, [invItems]);
+
   const filteredInvItems = useMemo(() => {
     const q = invQuery.trim().toLowerCase();
     return invItems.filter((r) => {
+      if (invOrgFilter && r.dept_name !== invOrgFilter) return false;
       if (invRiskFilter === "alert" && r.risk_level === "safe" && !r.near_expiry) return false;
       if (invRiskFilter === "high" && r.risk_level !== "high") return false;
       if (invRiskFilter === "near_expiry" && !r.near_expiry) return false;
@@ -361,7 +395,7 @@ export default function CommissionView({
       }
       return true;
     });
-  }, [invItems, invRiskFilter, invQuery]);
+  }, [invItems, invOrgFilter, invRiskFilter, invQuery]);
 
   const filteredShortages = useMemo(() => {
     const q = shortageQuery.trim().toLowerCase();
@@ -703,7 +737,7 @@ export default function CommissionView({
           ),
       };
     }
-    if (activeNav === "gov-audit" && govSubTab === "audit") {
+    if (activeNav === "gov-audit" && (govSubTab === "audit" || govSubTab === "rules")) {
       return {
         label: "生成双轨抽查报告",
         icon: <FileTextOutlined />,
@@ -804,6 +838,7 @@ export default function CommissionView({
       isChatView={isChatView}
       scrollResetKey={`${activeNav}-${govSubTab}`}
       pageTitle={resolvedPageTitle}
+      titleExtra={activeNav === "gov-audit" && canView ? govSubTabBar : null}
       headerExtra={
         <Space size={8}>
           {!isChatView && (
@@ -821,7 +856,6 @@ export default function CommissionView({
           )}
         </Space>
       }
-      headerViewSwitch={activeNav === "gov-audit" && canView ? govSubTabBar : null}
       headerPrimaryAction={
         moduleReportAction ? (
           <button type="button" className="wb-primary-btn" onClick={moduleReportAction.onClick}>
@@ -866,23 +900,25 @@ export default function CommissionView({
         />
       )}
 
-      {/* 模块 1：目录与处方抽查（目录治理 / 处方抽查与规则） */}
+      {/* 模块 1：目录与处方抽查（目录治理 / 处方抽查 / 抽查规则） */}
       {activeNav === "gov-audit" && canView && govSubTab === "governance" && (
         <CatalogGovernancePanel
           data={governanceData}
           loading={ledgerLoading && !governanceData}
           onOpenMonograph={onOpenMonograph}
-          onAskReport={() =>
-            triggerAgentReport(
-              "catalog-governance-check",
-              `核查${currentScopeLabel}医疗机构药品目录数据治理情况，列出各院清洗率、典型脏数据对照与待复核项。`
-            )
-          }
         />
       )}
 
       {activeNav === "gov-audit" && canView && govSubTab === "audit" && (
-        <PrescriptionAuditRulesPanel
+        <PrescriptionAuditPanel
+          data={auditData}
+          loading={ledgerLoading && !auditData}
+          onOpenMonograph={onOpenMonograph}
+        />
+      )}
+
+      {activeNav === "gov-audit" && canView && govSubTab === "rules" && (
+        <AuditRulesPanel
           data={auditData}
           loading={ledgerLoading && !auditData}
           mutatingRuleId={mutatingRuleId}
@@ -890,12 +926,6 @@ export default function CommissionView({
           onToggleRule={handleToggleAuditRule}
           onCreateRule={handleCreateAuditRule}
           onOpenMonograph={onOpenMonograph}
-          onAskReport={() =>
-            triggerAgentReport(
-              "prescription-audit-check",
-              `结合药品说明书与湖北省自定义审核规则库，抽查${currentScopeLabel} ${month} 月医共体处方问题并探查基层审方中心规则缺陷。`
-            )
-          }
         />
       )}
 
@@ -950,14 +980,7 @@ export default function CommissionView({
         <Space orientation="vertical" size={14} style={{ width: "100%" }}>
           <Row gutter={[14, 14]}>
             <Col xs={24} sm={12} lg={6}>
-              <Card
-                className={`dsh-kpi-card dsh-kpi-card--danger is-clickable ${inventorySubTab === "alerts" && invRiskFilter === "high" ? "is-selected" : ""}`}
-                size="small"
-                onClick={() => {
-                  setInventorySubTab("alerts");
-                  setInvRiskFilter("high");
-                }}
-              >
+              <Card className="dsh-kpi-card dsh-kpi-card--danger" size="small">
                 <Flex align="flex-start" justify="space-between" gap={8}>
                   <Statistic title="14天断货高危品规" value={invSummary.high_risk_count ?? 0} suffix="项" />
                   <span className="dsh-kpi-icon" aria-hidden="true">
@@ -966,16 +989,11 @@ export default function CommissionView({
                 </Flex>
                 <div className="dsh-kpi-footer">
                   <span>库存偏紧关注 {invSummary.medium_risk_count ?? 0} 项 · 监测 {invSummary.total_records ?? 0} 项</span>
-                  <span className="dsh-kpi-drill-hint">查看高危</span>
                 </div>
               </Card>
             </Col>
             <Col xs={24} sm={12} lg={6}>
-              <Card
-                className={`dsh-kpi-card dsh-kpi-card--blue is-clickable ${inventorySubTab === "patient" ? "is-selected" : ""}`}
-                size="small"
-                onClick={() => setInventorySubTab("patient")}
-              >
+              <Card className="dsh-kpi-card dsh-kpi-card--blue" size="small">
                 <Flex align="flex-start" justify="space-between" gap={8}>
                   <Statistic title="患者缺药登记" value={kpi?.registered ?? shortages.length} suffix="笔" />
                   <span className="dsh-kpi-icon" aria-hidden="true">
@@ -984,7 +1002,6 @@ export default function CommissionView({
                 </Flex>
                 <div className="dsh-kpi-footer">
                   <span>未满足 {kpi?.pending ?? 0} 笔 · 涉及 {kpi?.varieties ?? 0} 个品规</span>
-                  <span className="dsh-kpi-drill-hint">切至缺药</span>
                 </div>
               </Card>
             </Col>
@@ -1002,11 +1019,7 @@ export default function CommissionView({
               </Card>
             </Col>
             <Col xs={24} sm={12} lg={6}>
-              <Card
-                className={`dsh-kpi-card is-clickable ${inventorySubTab === "surplus" ? "is-selected" : ""}`}
-                size="small"
-                onClick={() => setInventorySubTab("surplus")}
-              >
+              <Card className="dsh-kpi-card" size="small">
                 <Flex align="flex-start" justify="space-between" gap={8}>
                   <Statistic title="医院余缺上报" value={surplusReports.length} suffix="条" />
                   <span className="dsh-kpi-icon" aria-hidden="true">
@@ -1015,7 +1028,105 @@ export default function CommissionView({
                 </Flex>
                 <div className="dsh-kpi-footer">
                   <span>覆盖 {scopedOrgs.length} 家医疗机构</span>
-                  <span className="dsh-kpi-drill-hint">切至余缺</span>
+                </div>
+              </Card>
+            </Col>
+          </Row>
+
+          {/* 可视化风险概览双栏：分院断货风险分布 + 最紧迫可撑天数倒计时 */}
+          <Row gutter={[14, 14]}>
+            <Col xs={24} lg={12}>
+              <Card
+                size="small"
+                loading={ledgerLoading && invItems.length === 0}
+                title="各医疗机构库存风险分布（红=高危 · 橙=偏紧）"
+                extra={
+                  invOrgFilter ? (
+                    <Button size="small" type="link" style={{ padding: 0 }} onClick={() => setInvOrgFilter("")}>
+                      清除医院筛选
+                    </Button>
+                  ) : (
+                    <Text type="secondary" style={{ fontSize: 12 }}>点击医院筛选下方明细</Text>
+                  )
+                }
+                style={{ height: "100%" }}
+              >
+                <div className="wb-viz-list">
+                  {invHospitalSummary.map((h) => {
+                    const active = invOrgFilter === h.dept_name;
+                    const highPct = Math.round((h.high / h.maxAlert) * 100);
+                    const medPct = Math.round((h.medium / h.maxAlert) * 100);
+                    return (
+                      <button
+                        key={h.std_org_id}
+                        type="button"
+                        className={`wb-viz-row is-clickable ${active ? "is-selected" : ""}`}
+                        onClick={() => {
+                          setInventorySubTab("alerts");
+                          setInvOrgFilter((prev) => (prev === h.dept_name ? "" : h.dept_name));
+                        }}
+                      >
+                        <div className="wb-viz-row-head">
+                          <span className="wb-viz-row-title">
+                            <span className="wb-hosp-name">{h.dept_name}</span>
+                          </span>
+                          <span className="wb-viz-row-meta tabular-nums">
+                            {h.high > 0 && <Text strong style={{ color: token.colorError }}>高危 {h.high}</Text>}
+                            {h.medium > 0 && <Text style={{ color: token.colorWarning }}>偏紧 {h.medium}</Text>}
+                            {h.alertTotal === 0 && <Text style={{ color: token.colorSuccess }}>库存平稳</Text>}
+                          </span>
+                        </div>
+                        <div className="wb-stack-track" style={{ height: 8 }}>
+                          {h.high > 0 && <div className="wb-stack-seg" style={{ width: `${Math.max(8, highPct)}%`, background: "#dc2626" }} />}
+                          {h.medium > 0 && <div className="wb-stack-seg" style={{ width: `${Math.max(6, medPct)}%`, background: "#d97706" }} />}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </Card>
+            </Col>
+
+            <Col xs={24} lg={12}>
+              <Card
+                size="small"
+                loading={ledgerLoading && invItems.length === 0}
+                title="最紧迫预警品规 · 预计可撑倒计时（Top 6）"
+                extra={<Text type="secondary" style={{ fontSize: 12 }}>点击查看调剂方案</Text>}
+                style={{ height: "100%" }}
+              >
+                <div className="wb-viz-list">
+                  {urgentInvWatchlist.map((r) => {
+                    const days = Number(r.estimated_cover_days ?? 0);
+                    const fillPct = Math.min(100, Math.max(4, (days / 14) * 100));
+                    return (
+                      <button
+                        key={`${r.std_org_id}-${r.std_drug_id}`}
+                        type="button"
+                        className="wb-viz-row is-clickable"
+                        onClick={() => setSelectedInvDetail(r)}
+                      >
+                        <div className="wb-viz-row-head">
+                          <span className="wb-viz-row-title">
+                            <Text strong style={{ fontSize: 13 }}>{r.common_name}</Text>
+                            <Text type="secondary" style={{ fontSize: 11.5 }}>{r.dept_name}</Text>
+                            {r.transfer_cover_qty > 0 && (
+                              <Tag color="blue" variant="filled" style={{ marginInlineEnd: 0, fontSize: 11 }}>
+                                可调入 {r.transfer_cover_qty}{r.pkg_unit}
+                              </Tag>
+                            )}
+                          </span>
+                          <span className="wb-viz-row-meta tabular-nums">
+                            <Text strong style={{ color: days <= 3 ? token.colorError : token.colorWarning }}>
+                              剩 {days} 天
+                            </Text>
+                            <span className="wb-row-hint"><RightOutlined style={{ fontSize: 10 }} /></span>
+                          </span>
+                        </div>
+                        <TargetBar value={fillPct} max={100} tone={days <= 3 ? "red" : "amber"} />
+                      </button>
+                    );
+                  })}
                 </div>
               </Card>
             </Col>
@@ -1059,6 +1170,11 @@ export default function CommissionView({
             {inventorySubTab === "alerts" ? (
               <Space orientation="vertical" size={12} style={{ width: "100%" }}>
                 <Flex gap={8} wrap="wrap" align="center">
+                  {invOrgFilter && (
+                    <Tag color="blue" closable onClose={() => setInvOrgFilter("")} style={{ marginInlineEnd: 0 }}>
+                      医院：{invOrgFilter}
+                    </Tag>
+                  )}
                   <Select
                     size="small"
                     style={{ width: 175 }}
