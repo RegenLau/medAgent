@@ -10,6 +10,31 @@ export function setDemoTicket(ticket) {
   sessionTicket = ticket;
 }
 
+function extractErrorMessage(data, fallback) {
+  const raw = data?.detail ?? data?.message;
+  if (!raw) return fallback;
+  if (typeof raw === "string") return raw;
+  if (Array.isArray(raw)) {
+    const parts = raw
+      .map((item) => {
+        if (typeof item === "string") return item;
+        if (item && typeof item === "object") {
+          const loc = Array.isArray(item.loc) ? item.loc.filter((seg) => seg !== "body").join(".") : "";
+          const msg = item.msg || item.message || "";
+          if (loc && msg) return `${loc}: ${msg}`;
+          return msg || JSON.stringify(item);
+        }
+        return String(item);
+      })
+      .filter(Boolean);
+    return parts.join("；") || fallback;
+  }
+  if (typeof raw === "object") {
+    return raw.msg || raw.message || JSON.stringify(raw);
+  }
+  return String(raw);
+}
+
 async function request(url, options = {}) {
   const res = await fetch(url, {
     credentials: "same-origin",
@@ -28,7 +53,7 @@ async function request(url, options = {}) {
     data = { detail: text };
   }
   if (!res.ok) {
-    throw new Error(data?.detail || data?.message || `请求失败（HTTP ${res.status}）`);
+    throw new Error(extractErrorMessage(data, `请求失败（HTTP ${res.status}）`));
   }
   return data;
 }
@@ -42,7 +67,7 @@ export async function downloadReport(url, title, ext = ".docx") {
     let msg = "报告下载失败，请核对机构与报告生成状态。";
     try {
       const data = await response.json();
-      if (data?.detail) msg = data.detail;
+      msg = extractErrorMessage(data, msg);
     } catch {
       // ignore
     }
@@ -75,7 +100,7 @@ export async function uploadAgentAttachment(file, scope = "") {
     data = { detail: text };
   }
   if (!res.ok) {
-    throw new Error(data?.detail || data?.message || `附件上传失败（HTTP ${res.status}）`);
+    throw new Error(extractErrorMessage(data, `附件上传失败（HTTP ${res.status}）`));
   }
   return data?.item;
 }
@@ -245,6 +270,10 @@ export const api = {
     }),
   syndromeWarning: (scope, month) =>
     request(`/api/syndrome-warning?scope=${encodeURIComponent(scope)}&month=${encodeURIComponent(month)}`),
+  syndromeDrugDetail: (stdDrugId, scope, month) =>
+    request(
+      `/api/syndrome-drug-detail?std_drug_id=${encodeURIComponent(stdDrugId)}&scope=${encodeURIComponent(scope)}&month=${encodeURIComponent(month)}`
+    ),
   syndromeRules: () => request("/api/syndrome-rules"),
   updateSyndromeRule: (syndromeCode, payload) =>
     request(`/api/syndrome-rules/${encodeURIComponent(syndromeCode)}`, {
@@ -333,7 +362,7 @@ export async function streamAgentChat(payload, onEvent, signal) {
     let msg = errText;
     try {
       const parsed = JSON.parse(errText);
-      msg = parsed?.detail || parsed?.message || errText;
+      msg = extractErrorMessage(parsed, errText);
     } catch {
       // keep plain text
     }

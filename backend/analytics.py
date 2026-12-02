@@ -4576,7 +4576,9 @@ def get_syndrome_warning(scope: str, month: str = DEFAULT_MONTH) -> dict[str, An
     ]
     cur_acc: dict[str, dict[str, Any]] = {}
     trend_acc: dict[str, dict[str, float]] = defaultdict(lambda: defaultdict(float))
-    resp_by_region: dict[tuple[str, str], dict[str, float]] = defaultdict(lambda: {"cur": 0.0, "prev": 0.0, "yoy": 0.0})
+    syn_by_region: dict[str, dict[tuple[str, str], dict[str, float]]] = defaultdict(
+        lambda: defaultdict(lambda: {"cur": 0.0, "prev": 0.0, "yoy": 0.0})
+    )
     syn_by_org: dict[str, list[dict[str, Any]]] = defaultdict(list)
 
     admin_meta = COMMISSION_ADMIN_SCOPE_MAP.get(scope)
@@ -4651,11 +4653,10 @@ def get_syndrome_warning(scope: str, month: str = DEFAULT_MONTH) -> dict[str, An
                     "alert_label": o_lbl,
                 }
             )
-            if code == "respiratory_fever":
-                rk = _reg(r["std_org_id"])
-                resp_by_region[rk]["cur"] += o_cur
-                resp_by_region[rk]["prev"] += o_prev
-                resp_by_region[rk]["yoy"] += o_yoy
+            rk = _reg(r["std_org_id"])
+            syn_by_region[code][rk]["cur"] += o_cur
+            syn_by_region[code][rk]["prev"] += o_prev
+            syn_by_region[code][rk]["yoy"] += o_yoy
 
     # 结合真实处方明细构建全部症候群驱动品规（彻底剔除痛风/慢病等无关药品）
     usage_anm = get_usage_anomaly_analysis(scope, month=m)
@@ -5009,24 +5010,29 @@ def get_syndrome_warning(scope: str, month: str = DEFAULT_MONTH) -> dict[str, An
             }
         )
 
-    resp_rule = rule_map.get("respiratory_fever")
-    by_region = []
-    for (rid, rname), vals in resp_by_region.items():
-        mom_p = round((vals["cur"] - vals["prev"]) / vals["prev"] * 100, 1) if vals["prev"] > 0 else None
-        yoy_p = round((vals["cur"] - vals["yoy"]) / vals["yoy"] * 100, 1) if vals["yoy"] > 0 else None
-        lvl, lbl = _syndrome_alert_level(yoy_p, mom_p, resp_rule)
-        by_region.append(
-            {
-                "region_id": rid,
-                "region_name": rname,
-                "respiratory_qty": round(vals["cur"], 1),
-                "mom_pct": mom_p,
-                "yoy_pct": yoy_p,
-                "alert_level": lvl,
-                "alert_label": lbl,
-            }
-        )
-    by_region.sort(key=lambda x: -(x["yoy_pct"] or 0))
+    by_region_by_syndrome: dict[str, list[dict[str, Any]]] = {}
+    for code in syn_order:
+        code_rule = rule_map.get(code)
+        reg_items: list[dict[str, Any]] = []
+        for (rid, rname), vals in syn_by_region.get(code, {}).items():
+            mom_p = round((vals["cur"] - vals["prev"]) / vals["prev"] * 100, 1) if vals["prev"] > 0 else None
+            yoy_p = round((vals["cur"] - vals["yoy"]) / vals["yoy"] * 100, 1) if vals["yoy"] > 0 else None
+            lvl, lbl = _syndrome_alert_level(yoy_p, mom_p, code_rule)
+            reg_items.append(
+                {
+                    "region_id": rid,
+                    "region_name": rname,
+                    "qty": round(vals["cur"], 1),
+                    "respiratory_qty": round(vals["cur"], 1),
+                    "mom_pct": mom_p,
+                    "yoy_pct": yoy_p,
+                    "alert_level": lvl,
+                    "alert_label": lbl,
+                }
+            )
+        reg_items.sort(key=lambda x: (-(x["yoy_pct"] if x["yoy_pct"] is not None else -999.0), -x["qty"]))
+        by_region_by_syndrome[code] = reg_items
+    by_region = by_region_by_syndrome.get("respiratory_fever", [])
 
     monthly_trend = [
         {
@@ -5079,7 +5085,273 @@ def get_syndrome_warning(scope: str, month: str = DEFAULT_MONTH) -> dict[str, An
         "available_drugs": available_drugs,
         "top_driver_drugs": top_driver_drugs,
         "by_region": by_region,
+        "by_region_by_syndrome": by_region_by_syndrome,
         "monthly_trend": monthly_trend,
+    }
+
+
+def get_syndrome_drug_detail(
+    std_drug_id: str,
+    scope: str,
+    month: str = DEFAULT_MONTH,
+) -> dict[str, Any]:
+    """返回五大症候群/重点适应症下单一药品的整体监测数据（趋势、分院用量库存、诊断分布等）。"""
+    m = month if month in MONTHS else DEFAULT_MONTH
+    scope_name, orgs = resolve_scope_orgs(scope)
+    _, cutoff = month_bounds(m)
+    org_ids = [o["std_org_id"] for o in orgs]
+    org_map = {o["std_org_id"]: o for o in orgs}
+    ph = ",".join("?" for _ in org_ids)
+    next_month = _next_month_str(m)
+
+    ordered_months = sorted(MONTHS)
+    trend_months = [mm for mm in ordered_months if mm <= m]
+    prev_month = trend_months[-2] if len(trend_months) >= 2 else ""
+
+    monitoring_rules = list_syndrome_monitoring_rules()
+    rule_map = {r["syndrome_code"]: r for r in monitoring_rules}
+    meta = SYNDROME_DRUG_META.get(std_drug_id, {})
+    syn_code = meta.get("syndrome_code", "")
+    syn_rule = rule_map.get(syn_code) if syn_code else None
+    vague_set = _VAGUE_DIAG_BY_DRUG.get(std_drug_id, frozenset())
+
+    with get_conn() as conn:
+        drug_row = conn.execute(
+            """
+            SELECT d.*, COALESCE(m.indication, '') AS indication,
+                   COALESCE(m.dosage, '') AS dosage
+            FROM drug_master d
+            LEFT JOIN drug_monographs m ON m.std_drug_id = d.std_drug_id
+            WHERE d.std_drug_id = ?
+            """,
+            (std_drug_id,),
+        ).fetchone()
+        if not drug_row:
+            raise LookupError(f"未找到药品：{std_drug_id}")
+        drug_d = dict(drug_row)
+
+        pres_rows = [
+            dict(r)
+            for r in conn.execute(
+                f"""
+                SELECT substr(p.pres_date, 1, 7) AS ym, p.std_org_id, p.age_group,
+                       COUNT(DISTINCT p.pres_no) AS pres_cnt, SUM(p.disp_qty) AS qty
+                FROM outp_pres_detail_clean p
+                WHERE p.std_org_id IN ({ph}) AND p.std_drug_id = ?
+                  AND substr(p.pres_date, 1, 7) <= ?
+                GROUP BY ym, p.std_org_id, p.age_group
+                """,
+                (*org_ids, std_drug_id, m),
+            ).fetchall()
+        ]
+        yoy_rows = [
+            dict(r)
+            for r in conn.execute(
+                f"""
+                SELECT std_org_id, SUM(yoy_disp_qty) AS yoy_qty
+                FROM drug_usage_yoy_baseline
+                WHERE std_org_id IN ({ph}) AND stat_month = ? AND std_drug_id = ?
+                GROUP BY std_org_id
+                """,
+                (*org_ids, m, std_drug_id),
+            ).fetchall()
+        ]
+        diag_rows = [
+            dict(r)
+            for r in conn.execute(
+                f"""
+                SELECT p.std_org_id, p.diag_name,
+                       COUNT(DISTINCT p.pres_no) AS pres_cnt, SUM(p.disp_qty) AS qty
+                FROM outp_pres_detail_clean p
+                WHERE p.std_org_id IN ({ph}) AND p.std_drug_id = ?
+                  AND substr(p.pres_date, 1, 7) = ?
+                GROUP BY p.std_org_id, p.diag_name
+                """,
+                (*org_ids, std_drug_id, m),
+            ).fetchall()
+        ]
+        inv_rows = [
+            dict(r)
+            for r in conn.execute(
+                f"""
+                SELECT std_org_id, SUM(inventory_num) AS inv_qty, SUM(expend_num) AS exp30_qty,
+                       SUM(threshold_num) AS threshold_qty
+                FROM his_hos_drug_inventory
+                WHERE std_org_id IN ({ph}) AND std_drug_id = ?
+                GROUP BY std_org_id
+                """,
+                (*org_ids, std_drug_id),
+            ).fetchall()
+        ]
+
+    month_qty: dict[str, float] = defaultdict(float)
+    month_pres: dict[str, int] = defaultdict(int)
+    org_cur_qty: dict[str, float] = defaultdict(float)
+    org_cur_pres: dict[str, int] = defaultdict(int)
+    org_prev_qty: dict[str, float] = defaultdict(float)
+    cur_ped_qty = 0.0
+    cur_elder_qty = 0.0
+
+    for r in pres_rows:
+        ym = r["ym"]
+        oid = r["std_org_id"]
+        q = float(r["qty"] or 0.0)
+        pc = int(r["pres_cnt"] or 0)
+        month_qty[ym] += q
+        month_pres[ym] += pc
+        if ym == m:
+            org_cur_qty[oid] += q
+            org_cur_pres[oid] += pc
+            if r["age_group"] == "儿童":
+                cur_ped_qty += q
+            elif r["age_group"] == "老年":
+                cur_elder_qty += q
+        elif prev_month and ym == prev_month:
+            org_prev_qty[oid] += q
+
+    org_yoy_qty = {r["std_org_id"]: float(r["yoy_qty"] or 0.0) for r in yoy_rows}
+    inv_by_org = {r["std_org_id"]: r for r in inv_rows}
+
+    total_cur = round(month_qty.get(m, 0.0), 1)
+    total_prev = round(month_qty.get(prev_month, 0.0), 1) if prev_month else 0.0
+    total_yoy = round(sum(org_yoy_qty.values()), 1)
+    mom_pct = round((total_cur - total_prev) / total_prev * 100, 1) if total_prev > 0 else None
+    yoy_pct = round((total_cur - total_yoy) / total_yoy * 100, 1) if total_yoy > 0 else None
+    lvl, lbl = _syndrome_alert_level(yoy_pct, mom_pct, syn_rule)
+    momentum = 1.0 + max(-0.08, min(0.28, ((mom_pct or 0.0) / 100.0) * 0.55))
+    next_qty = round(total_cur * momentum, 1)
+
+    total_inv = round(sum(float(r["inv_qty"] or 0.0) for r in inv_rows), 1)
+    total_exp30 = sum(float(r["exp30_qty"] or 0.0) for r in inv_rows)
+    cover_days = round(total_inv / (total_exp30 / 30.0), 1) if total_exp30 > 0 else 999.0
+
+    # 诊断分布与基层偏离统计
+    gr_pres = 0
+    gr_vague = 0
+    lead_pres = 0
+    lead_vague = 0
+    diag_counter: dict[str, dict[str, Any]] = {}
+    for dr in diag_rows:
+        oid = dr["std_org_id"]
+        cnt = int(dr["pres_cnt"] or 0)
+        dname = str(dr["diag_name"] or "未填诊断").strip() or "未填诊断"
+        is_vague = dname in vague_set
+        o_lvl = org_map.get(oid, {}).get("hosp_level", "")
+        if o_lvl == "基层":
+            gr_pres += cnt
+            if is_vague:
+                gr_vague += cnt
+        else:
+            lead_pres += cnt
+            if is_vague:
+                lead_vague += cnt
+        if dname not in diag_counter:
+            diag_counter[dname] = {
+                "diag_name": dname,
+                "pres_count": 0,
+                "grassroots_count": 0,
+                "lead_count": 0,
+                "is_vague": is_vague,
+            }
+        diag_counter[dname]["pres_count"] += cnt
+        if o_lvl == "基层":
+            diag_counter[dname]["grassroots_count"] += cnt
+        else:
+            diag_counter[dname]["lead_count"] += cnt
+
+    total_diag_pres = gr_pres + lead_pres
+    top_diagnoses = sorted(diag_counter.values(), key=lambda x: (-x["pres_count"], x["diag_name"]))[:8]
+    for td in top_diagnoses:
+        td["share_pct"] = round(td["pres_count"] / total_diag_pres * 100, 1) if total_diag_pres > 0 else 0.0
+
+    by_hospital: list[dict[str, Any]] = []
+    for o in orgs:
+        oid = o["std_org_id"]
+        o_cur = round(org_cur_qty.get(oid, 0.0), 1)
+        o_prev = round(org_prev_qty.get(oid, 0.0), 1)
+        o_yoy = round(org_yoy_qty.get(oid, 0.0), 1)
+        inv = inv_by_org.get(oid, {})
+        o_inv = round(float(inv.get("inv_qty") or 0.0), 1)
+        o_exp = float(inv.get("exp30_qty") or 0.0)
+        if o_cur == 0 and o_inv == 0:
+            continue
+        o_mom_p = round((o_cur - o_prev) / o_prev * 100, 1) if o_prev > 0 else None
+        o_yoy_p = round((o_cur - o_yoy) / o_yoy * 100, 1) if o_yoy > 0 else None
+        o_cover = round(o_inv / (o_exp / 30.0), 1) if o_exp > 0 else 999.0
+        o_lvl, o_lbl = _syndrome_alert_level(o_yoy_p, o_mom_p, syn_rule)
+        by_hospital.append(
+            {
+                "std_org_id": oid,
+                "hospital": o.get("dept_name", oid),
+                "hosp_level": o.get("hosp_level", ""),
+                "ygt_name": o.get("ygt_name", ""),
+                "area_name": o.get("area_name", ""),
+                "current_qty": o_cur,
+                "prev_qty": o_prev,
+                "yoy_qty": o_yoy,
+                "mom_pct": o_mom_p,
+                "yoy_pct": o_yoy_p,
+                "pres_count": org_cur_pres.get(oid, 0),
+                "inventory_num": o_inv,
+                "estimated_cover_days": o_cover,
+                "alert_level": o_lvl,
+                "alert_label": o_lbl,
+            }
+        )
+    by_hospital.sort(key=lambda x: (-(x["yoy_pct"] if x["yoy_pct"] is not None else -999.0), -x["current_qty"]))
+
+    return {
+        "scope": scope,
+        "scope_name": scope_name,
+        "month": m,
+        "next_month": next_month,
+        "as_of": cutoff,
+        "drug": {
+            "std_drug_id": drug_d["std_drug_id"],
+            "common_name": drug_d["common_name"],
+            "trade_name": drug_d.get("trade_name") or "",
+            "spec": drug_d.get("spec") or "",
+            "dosage_form": drug_d.get("dosage_form") or "",
+            "pkg_unit": drug_d.get("pkg_unit") or "盒",
+            "category_l1": drug_d.get("category_l1") or "",
+            "is_essential_drug": bool(drug_d.get("is_essential_drug")),
+            "storage_mode": drug_d.get("storage_mode") or "常温",
+            "indication_summary": str(drug_d.get("indication") or "").strip()[:120],
+            "indication_group_code": meta.get("indication_group_code", ""),
+            "indication_group_label": meta.get("indication_group_label", drug_d.get("category_l1") or ""),
+            "syndrome_code": syn_code,
+            "syndrome_name": meta.get("syndrome_name", ""),
+        },
+        "summary": {
+            "current_qty": total_cur,
+            "prev_qty": total_prev,
+            "mom_pct": mom_pct,
+            "yoy_qty": total_yoy,
+            "yoy_pct": yoy_pct,
+            "next_month_forecast_qty": next_qty,
+            "pres_count": month_pres.get(m, 0),
+            "pediatric_share_pct": round(cur_ped_qty / total_cur * 100, 1) if total_cur > 0 else 0.0,
+            "elderly_share_pct": round(cur_elder_qty / total_cur * 100, 1) if total_cur > 0 else 0.0,
+            "total_inventory": total_inv,
+            "estimated_cover_days": cover_days,
+            "grassroots_pres": gr_pres,
+            "grassroots_vague_pct": round(gr_vague / gr_pres * 100, 1) if gr_pres > 0 else 0.0,
+            "lead_pres": lead_pres,
+            "lead_vague_pct": round(lead_vague / lead_pres * 100, 1) if lead_pres > 0 else 0.0,
+            "hospital_count": len(by_hospital),
+            "alert_level": lvl,
+            "alert_label": lbl,
+        },
+        "monthly_series": [
+            {
+                "month": mm,
+                "qty": round(month_qty.get(mm, 0.0), 1),
+                "pres_count": month_pres.get(mm, 0),
+            }
+            for mm in trend_months
+        ],
+        "by_hospital": by_hospital,
+        "top_diagnoses": top_diagnoses,
     }
 
 

@@ -1144,6 +1144,8 @@ export default function CommissionView({
       {activeNav === "syndrome" && canView && (
         <SyndromeWarningPanel
           data={syndromeData}
+          scope={scope}
+          month={month}
           loading={ledgerLoading && !syndromeData}
           activeTab={syndromeTab}
           onSwitchTab={setSyndromeTab}
@@ -1210,6 +1212,7 @@ export default function CommissionView({
             >
               <div className="wb-kpi-cell-head">
                 <span>14天断货高危品规</span>
+                <span className="wb-kpi-cell-action">筛选 ›</span>
               </div>
               <div className="wb-kpi-cell-val is-danger">
                 <span>{invSummary.high_risk_count ?? 0}</span>
@@ -1222,11 +1225,15 @@ export default function CommissionView({
 
             <button
               type="button"
-              className={`wb-kpi-cell is-clickable ${inventorySubTab === "patient" ? "is-selected" : ""}`}
-              onClick={() => setInventorySubTab("patient")}
+              className={`wb-kpi-cell is-clickable ${inventorySubTab === "patient" && shortageStatusFilter !== "已满足" ? "is-selected" : ""}`}
+              onClick={() => {
+                setInventorySubTab("patient");
+                setShortageStatusFilter("all");
+              }}
             >
               <div className="wb-kpi-cell-head">
                 <span>患者缺药登记</span>
+                <span className="wb-kpi-cell-action">台账 ›</span>
               </div>
               <div className="wb-kpi-cell-val is-blue">
                 <span>{kpi?.registered ?? shortages.length}</span>
@@ -1237,9 +1244,17 @@ export default function CommissionView({
               </div>
             </button>
 
-            <div className="wb-kpi-cell">
+            <button
+              type="button"
+              className={`wb-kpi-cell is-clickable ${inventorySubTab === "patient" && shortageStatusFilter === "已满足" ? "is-selected" : ""}`}
+              onClick={() => {
+                setInventorySubTab("patient");
+                setShortageStatusFilter("已满足");
+              }}
+            >
               <div className="wb-kpi-cell-head">
                 <span>缺药满足率</span>
+                <span className="wb-kpi-cell-action">已满足 ›</span>
               </div>
               <div className="wb-kpi-cell-val">
                 <span>{kpi?.resolve_rate ?? 0}</span>
@@ -1248,7 +1263,7 @@ export default function CommissionView({
               <div className="wb-kpi-cell-sub">
                 <span>已满足 {kpi?.resolved ?? 0} 笔（儿童 {kpi?.pediatric_requests ?? 0} · 老年 {kpi?.elderly_requests ?? 0}）</span>
               </div>
-            </div>
+            </button>
 
             <button
               type="button"
@@ -1257,6 +1272,7 @@ export default function CommissionView({
             >
               <div className="wb-kpi-cell-head">
                 <span>医院余缺上报</span>
+                <span className="wb-kpi-cell-action">上报 ›</span>
               </div>
               <div className="wb-kpi-cell-val">
                 <span>{surplusReports.length}</span>

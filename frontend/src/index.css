@@ -879,6 +879,7 @@ body,
 }
 
 .wb-kpi-cell {
+  position: relative;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
@@ -889,7 +890,8 @@ body,
   background: transparent;
   text-align: left;
   min-width: 0;
-  transition: background-color 0.14s ease;
+  box-shadow: inset 0 2px 0 transparent;
+  transition: background-color 0.08s ease, box-shadow 0.1s ease, transform 0.06s ease;
 }
 
 .wb-kpi-cell:last-child {
@@ -901,11 +903,42 @@ body,
 }
 
 .wb-kpi-cell.is-clickable:hover {
-  background: var(--wb-row-hover);
+  background: rgba(22, 119, 255, 0.045);
+  box-shadow: inset 0 2px 0 rgba(22, 119, 255, 0.35);
+}
+
+.wb-dark .wb-kpi-cell.is-clickable:hover {
+  background: rgba(22, 104, 220, 0.12);
+}
+
+.wb-kpi-cell.is-clickable:active {
+  background: rgba(22, 119, 255, 0.09);
+  transform: scale(0.994);
 }
 
 .wb-kpi-cell.is-selected {
   background: var(--wb-accent-soft);
+  box-shadow: inset 0 2px 0 var(--wb-accent);
+}
+
+.wb-kpi-cell.is-clickable.is-selected:hover {
+  background: var(--wb-accent-soft);
+  box-shadow: inset 0 2px 0 var(--wb-accent);
+}
+
+.wb-kpi-cell-action {
+  font-size: 11px;
+  color: var(--wb-text-3);
+  opacity: 0.72;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: color 0.1s ease, opacity 0.1s ease, transform 0.1s ease;
+}
+
+.wb-kpi-cell.is-clickable:hover .wb-kpi-cell-action,
+.wb-kpi-cell.is-selected .wb-kpi-cell-action {
+  color: var(--wb-accent);
+  opacity: 1;
 }
 
 .wb-kpi-cell-head {
@@ -1097,7 +1130,8 @@ body,
   text-align: left;
   min-width: 0;
   cursor: pointer;
-  transition: background-color 0.14s ease;
+  outline: none;
+  transition: background-color 0.08s ease, box-shadow 0.1s ease, transform 0.06s ease;
 }
 
 .wb-syndrome-cell:last-child {
@@ -1105,11 +1139,49 @@ body,
 }
 
 .wb-syndrome-cell:hover {
-  background: var(--wb-row-hover);
+  background: rgba(22, 119, 255, 0.045);
+}
+
+.wb-syndrome-cell:active {
+  background: rgba(22, 119, 255, 0.09);
+  transform: scale(0.994);
 }
 
 .wb-syndrome-cell.is-selected {
   background: var(--wb-accent-soft);
+  box-shadow: inset 0 -2px 0 var(--wb-accent);
+}
+
+.wb-syndrome-cell--red.is-selected {
+  box-shadow: inset 0 -2px 0 #dc2626;
+}
+
+.wb-syndrome-cell--amber.is-selected {
+  box-shadow: inset 0 -2px 0 #d97706;
+}
+
+.wb-syndrome-cell--green.is-selected {
+  box-shadow: inset 0 -2px 0 #059669;
+}
+
+.wb-syndrome-detail-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  padding: 1px 6px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--wb-accent);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 0.1s ease, color 0.1s ease;
+}
+
+.wb-syndrome-detail-btn:hover {
+  background: rgba(22, 119, 255, 0.12);
 }
 
 .wb-syndrome-cell--red {
@@ -1754,10 +1826,17 @@ body,
    ========================================================================== */
 .wb-composer-tray {
   background: var(--wb-surface-sub);
-  border: 1px solid var(--wb-border);
+  border: 1px solid rgba(15, 23, 42, 0.08);
   border-radius: 18px;
-  padding: 4px;
+  padding: 0;
+  overflow: hidden;
+  box-shadow: 0 2px 10px rgba(15, 23, 42, 0.035);
   transition: border-color 0.18s ease, box-shadow 0.18s ease;
+}
+
+.wb-dark .wb-composer-tray {
+  border-color: rgba(255, 255, 255, 0.08);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.22);
 }
 
 .wb-composer-tray:focus-within {
@@ -1766,16 +1845,17 @@ body,
 }
 
 .wb-composer-tray .ant-sender {
+  width: 100%;
   background: var(--wb-surface) !important;
-  border-radius: 14px;
-  border: 1px solid var(--wb-border) !important;
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.02) !important;
+  border-radius: 17px !important;
+  border: 0 !important;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.045) !important;
 }
 
 .wb-dark .wb-composer-tray .ant-sender {
   background: #22252c !important;
-  border-color: rgba(255, 255, 255, 0.08) !important;
-  box-shadow: none !important;
+  border: 0 !important;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25) !important;
 }
 
 .wb-composer-tray .ant-sender::after {
@@ -1799,7 +1879,7 @@ body,
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 8px;
-  padding: 6px 12px 4px;
+  padding: 8px 16px;
   font-size: 12px;
   color: var(--ant-color-text-secondary);
 }

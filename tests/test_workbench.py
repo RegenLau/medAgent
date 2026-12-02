@@ -3366,6 +3366,7 @@ class PharmacyWorkbenchTests(unittest.TestCase):
     def test_60_patient_shortage_without_age_group(self):
         """验证小程序不传用药人群（age_group）时正常提交、支持幂等重试且不污染人群统计。"""
         from uuid import uuid4
+        from backend import shortage_app
 
         self.addCleanup(seed_data.seed_all, force_reset=True)
         before_kpi = analytics.build_monthly_facts("tc_lead", "2026-11")["shortage_kpi"]
@@ -3380,10 +3381,26 @@ class PharmacyWorkbenchTests(unittest.TestCase):
             "expected_date": "2026-12-24",
             "client_request_id": req_uuid,
         }
-        with TestClient(main.app) as patient, TestClient(main.app) as staff:
+        with TestClient(main.app) as patient, TestClient(main.app) as staff, TestClient(shortage_app.app) as split_patient:
             first = patient.post("/api/miniapp/shortages", json=payload)
             self.assertEqual(first.status_code, 201)
             created_id = first.json()["item"]["id"]
+
+            # 独立缺药服务（8916）同样支持省略 age_group 提交
+            split_res = split_patient.post(
+                "/api/miniapp/shortages",
+                json={
+                    "std_org_id": "tc_lead",
+                    "std_drug_id": "YP-1003",
+                    "patient_alias": "李老师",
+                    "contact_phone": "18733222222",
+                    "source_channel": "搜索选药",
+                    "requested_qty": 1,
+                    "expected_date": "2026-12-17",
+                    "client_request_id": str(uuid4()),
+                },
+            )
+            self.assertEqual(split_res.status_code, 201)
 
             # 相同 client_request_id 重试应幂等返回原单，不误报 422
             retry = patient.post("/api/miniapp/shortages", json=payload)
@@ -3400,12 +3417,42 @@ class PharmacyWorkbenchTests(unittest.TestCase):
             self.assertEqual(created_row["age_group"], "")
 
         after_kpi = analytics.build_monthly_facts("tc_lead", "2026-11")["shortage_kpi"]
-        self.assertEqual(after_kpi["registered"], before_kpi["registered"] + 1)
+        self.assertEqual(after_kpi["registered"], before_kpi["registered"] + 2)
         self.assertEqual(after_kpi["pediatric_requests"], before_kpi["pediatric_requests"])
         self.assertEqual(after_kpi["elderly_requests"], before_kpi["elderly_requests"])
         matching = analytics.get_surplus_matching("tc_lead")
         for m in matching["matches"]:
             self.assertNotIn("", m.get("receiver_age_groups", []))
+
+    def test_61_syndrome_by_region_map_and_drug_detail(self):
+        with TestClient(main.app) as client:
+            client.post("/api/session", json={"scope": "hubei"}).raise_for_status()
+            res = client.get("/api/syndrome-warning?scope=hubei&month=2026-11")
+            self.assertEqual(res.status_code, 200)
+            payload = res.json()
+            by_region_map = payload.get("by_region_by_syndrome") or {}
+            for code in (
+                "respiratory_fever",
+                "diarrhea",
+                "fever_rash",
+                "fever_hemorrhage",
+                "encephalitis_meningitis",
+            ):
+                self.assertIn(code, by_region_map)
+                self.assertTrue(len(by_region_map[code]) > 0)
+
+            drug_res = client.get("/api/syndrome-drug-detail?std_drug_id=YP-1001&scope=hubei&month=2026-11")
+            self.assertEqual(drug_res.status_code, 200)
+            drug_data = drug_res.json()
+            self.assertEqual(drug_data["drug"]["std_drug_id"], "YP-1001")
+            self.assertEqual(drug_data["drug"]["common_name"], "布洛芬混悬液")
+            self.assertGreater(drug_data["summary"]["current_qty"], 0)
+            self.assertTrue(len(drug_data["monthly_series"]) >= 2)
+            self.assertTrue(len(drug_data["by_hospital"]) > 0)
+            self.assertTrue(len(drug_data["top_diagnoses"]) > 0)
+
+            missing = client.get("/api/syndrome-drug-detail?std_drug_id=YP-NOT-EXIST&scope=hubei&month=2026-11")
+            self.assertEqual(missing.status_code, 404)
 
 
 if __name__ == "__main__":

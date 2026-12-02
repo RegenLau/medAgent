@@ -440,6 +440,23 @@ def syndrome_warning(
     return analytics.get_syndrome_warning(target_scope, month=month)
 
 
+@agent_router.get("/api/syndrome-drug-detail")
+def syndrome_drug_detail(
+    std_drug_id: str,
+    scope: str | None = None,
+    month: str = DEFAULT_MONTH,
+    actor: str = Depends(overview_actor),
+):
+    """药政管理 2.3.1：单个重点适应症/哨点药品整体监测数据（趋势、分院用量库存与诊断分布）。"""
+    target_scope = staff_scope(actor, scope)
+    if month not in MONTHS:
+        raise HTTPException(422, f"不支持的月份：{month}")
+    try:
+        return analytics.get_syndrome_drug_detail(std_drug_id, target_scope, month=month)
+    except LookupError as exc:
+        raise HTTPException(404, str(exc)) from None
+
+
 @agent_router.get("/api/syndrome-rules")
 def list_syndrome_rules(actor: str = Depends(overview_actor)):
     """读取五大症候群监测预警规则配置。"""

@@ -174,14 +174,14 @@ export function MultiLineTrendChart({
         />
 
         {chart.builtSeries.map((s) => (
-          <g key={s.key}>
+          <g key={s.key} style={{ opacity: s.dimmed ? 0.24 : 1, transition: "opacity 0.16s ease" }}>
             {s.areaPath && <path d={s.areaPath} fill={`url(#wbGrad_${s.key})`} />}
             {s.solidPath && (
               <path
                 d={s.solidPath}
                 fill="none"
                 stroke={s.color}
-                strokeWidth="2.3"
+                strokeWidth={s.dimmed ? 1.6 : s.strokeWidth || 2.3}
                 strokeLinejoin="round"
                 strokeLinecap="round"
               />
@@ -191,7 +191,7 @@ export function MultiLineTrendChart({
                 d={s.dashedPath}
                 fill="none"
                 stroke={s.color}
-                strokeWidth="2"
+                strokeWidth={s.dimmed ? 1.4 : 2}
                 strokeDasharray="5 4"
                 strokeLinecap="round"
               />

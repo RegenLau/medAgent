@@ -58,6 +58,7 @@ import { api } from "../../api";
 import { SubPageHeader, useSubPageReset } from "../SubPageContext";
 import { MultiLineTrendChart, SectionTitle, StackedCompositionBar, TargetBar, TargetLegend } from "./CommissionCharts";
 import PrescriptionSheetPage from "./PrescriptionSheetPage";
+import { SyndromeDrugDetailPage } from "./SyndromeDrugDetailPage";
 
 const { Text } = Typography;
 
@@ -455,7 +456,7 @@ export function CatalogGovernancePanel({ data, loading, onOpenMonograph }) {
             setStatusFilter("all");
           }}
         >
-          <div className="wb-kpi-cell-head"><span>纳入治理药品目录</span></div>
+          <div className="wb-kpi-cell-head"><span>纳入治理药品目录</span><span className="wb-kpi-cell-action">全部 ›</span></div>
           <div className="wb-kpi-cell-val is-blue">
             <span>{sm.total_records ?? 0}</span>
             <span className="wb-kpi-cell-unit">条</span>
@@ -473,7 +474,7 @@ export function CatalogGovernancePanel({ data, loading, onOpenMonograph }) {
             setStatusFilter("issues_only");
           }}
         >
-          <div className="wb-kpi-cell-head"><span>检出异常脏数据</span></div>
+          <div className="wb-kpi-cell-head"><span>检出异常脏数据</span><span className="wb-kpi-cell-action">筛选 ›</span></div>
           <div className="wb-kpi-cell-val is-warning">
             <span>{sm.issue_records ?? 0}</span>
             <span className="wb-kpi-cell-unit">条</span>
@@ -488,7 +489,7 @@ export function CatalogGovernancePanel({ data, loading, onOpenMonograph }) {
           className={`wb-kpi-cell is-clickable ${viewScope === "by_org" ? "is-selected" : ""}`}
           onClick={() => setViewScope("by_org")}
         >
-          <div className="wb-kpi-cell-head"><span>已完成清洗标注</span></div>
+          <div className="wb-kpi-cell-head"><span>已完成清洗标注</span><span className="wb-kpi-cell-action">分院 ›</span></div>
           <div className="wb-kpi-cell-val">
             <span>{sm.clean_rate_pct ?? 0}</span>
             <span className="wb-kpi-cell-unit">%</span>
@@ -506,7 +507,7 @@ export function CatalogGovernancePanel({ data, loading, onOpenMonograph }) {
             setStatusFilter("pending");
           }}
         >
-          <div className="wb-kpi-cell-head"><span>待人工复核</span></div>
+          <div className="wb-kpi-cell-head"><span>待人工复核</span><span className="wb-kpi-cell-action">复核 ›</span></div>
           <div className="wb-kpi-cell-val is-danger">
             <span>{sm.pending_review ?? 0}</span>
             <span className="wb-kpi-cell-unit">条</span>
@@ -810,6 +811,7 @@ export function PrescriptionAuditPanel({ data, scope = "hubei", month = "", load
   const [trackFilter, setTrackFilter] = useState("all");
   const [hospFilter, setHospFilter] = useState("");
   const [query, setQuery] = useState("");
+  const [debouncedQuery, setDebouncedQuery] = useState("");
   const [selectedGap, setSelectedGap] = useState(null);
   const [selectedPres, setSelectedPres] = useState(null);
 
@@ -828,37 +830,39 @@ export function PrescriptionAuditPanel({ data, scope = "hubei", month = "", load
   const hospitals = data?.hospitals || [];
 
   useEffect(() => {
+    const timer = setTimeout(() => setDebouncedQuery(query), 180);
+    return () => clearTimeout(timer);
+  }, [query]);
+
+  useEffect(() => {
     setAllPresPage(1);
-  }, [scope, month, hospFilter, query, trackFilter]);
+  }, [scope, month, hospFilter, debouncedQuery, trackFilter]);
 
   useEffect(() => {
     if (auditView !== "prescriptions" || trackFilter !== "all_pres") return;
     let active = true;
-    const timer = setTimeout(() => {
-      setAllPresLoading(true);
-      api
-        .prescriptionAuditList(scope, month, {
-          hospital: hospFilter,
-          track: "all",
-          query,
-          page: allPresPage,
-          pageSize: 15,
-        })
-        .then((res) => {
-          if (active) setAllPresData({ items: res?.items || [], total: res?.total || 0 });
-        })
-        .catch((err) => {
-          if (active) onToast?.(err.message, "error");
-        })
-        .finally(() => {
-          if (active) setAllPresLoading(false);
-        });
-    }, 200);
+    setAllPresLoading(true);
+    api
+      .prescriptionAuditList(scope, month, {
+        hospital: hospFilter,
+        track: "all",
+        query: debouncedQuery,
+        page: allPresPage,
+        pageSize: 15,
+      })
+      .then((res) => {
+        if (active) setAllPresData({ items: res?.items || [], total: res?.total || 0 });
+      })
+      .catch((err) => {
+        if (active) onToast?.(err.message, "error");
+      })
+      .finally(() => {
+        if (active) setAllPresLoading(false);
+      });
     return () => {
       active = false;
-      clearTimeout(timer);
     };
-  }, [auditView, trackFilter, scope, month, hospFilter, query, allPresPage, data, onToast]);
+  }, [auditView, trackFilter, scope, month, hospFilter, debouncedQuery, allPresPage, data, onToast]);
 
   const filteredFlagged = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -1087,7 +1091,7 @@ export function PrescriptionAuditPanel({ data, scope = "hubei", month = "", load
             setTrackFilter("all_pres");
           }}
         >
-          <div className="wb-kpi-cell-head"><span>本期抽查处方</span></div>
+          <div className="wb-kpi-cell-head"><span>本期抽查处方</span><span className="wb-kpi-cell-action">全部 ›</span></div>
           <div className="wb-kpi-cell-val is-blue">
             <span>{sm.sampled_prescriptions ?? 0}</span>
             <span className="wb-kpi-cell-unit">条</span>
@@ -1105,7 +1109,7 @@ export function PrescriptionAuditPanel({ data, scope = "hubei", month = "", load
             setTrackFilter("monograph");
           }}
         >
-          <div className="wb-kpi-cell-head"><span>重点监控与说明书检出</span></div>
+          <div className="wb-kpi-cell-head"><span>重点监控与说明书检出</span><span className="wb-kpi-cell-action">筛选 ›</span></div>
           <div className="wb-kpi-cell-val is-danger">
             <span>{sm.monograph_issue_count ?? 0}</span>
             <span className="wb-kpi-cell-unit">例</span>
@@ -1124,7 +1128,7 @@ export function PrescriptionAuditPanel({ data, scope = "hubei", month = "", load
           className={`wb-kpi-cell is-clickable ${auditView === "gaps" ? "is-selected" : ""}`}
           onClick={() => setAuditView("gaps")}
         >
-          <div className="wb-kpi-cell-head"><span>基层审方缺陷</span></div>
+          <div className="wb-kpi-cell-head"><span>基层审方缺陷</span><span className="wb-kpi-cell-action">缺陷 ›</span></div>
           <div className="wb-kpi-cell-val is-warning">
             <span>{sm.grassroots_gap_types ?? 0}</span>
             <span className="wb-kpi-cell-unit">项</span>
@@ -1142,7 +1146,7 @@ export function PrescriptionAuditPanel({ data, scope = "hubei", month = "", load
             setTrackFilter("provincial");
           }}
         >
-          <div className="wb-kpi-cell-head"><span>省级规则命中</span></div>
+          <div className="wb-kpi-cell-head"><span>省级规则命中</span><span className="wb-kpi-cell-action">命中 ›</span></div>
           <div className="wb-kpi-cell-val">
             <span>{sm.provincial_rule_hits ?? 0}</span>
             <span className="wb-kpi-cell-unit">例次</span>
@@ -1216,7 +1220,16 @@ export function PrescriptionAuditPanel({ data, scope = "hubei", month = "", load
             value={auditView}
             onChange={(e) => setAuditView(e.target.value)}
             options={[
-              { value: "prescriptions", label: `处方抽查明细 (${flagged.length})` },
+              {
+                value: "prescriptions",
+                label: isAllPresTab
+                  ? `全部抽查处方 (${allPresData.total || sm.sampled_prescriptions || 0})`
+                  : trackFilter === "monograph"
+                    ? `说明书与监控检出 (${filteredFlagged.length})`
+                    : trackFilter === "provincial"
+                      ? `省级规则命中 (${filteredFlagged.length})`
+                      : `处方抽查明细 (${flagged.length})`,
+              },
               { value: "gaps", label: `基层审方缺陷 (${gaps.length})` },
             ]}
           />
@@ -1481,6 +1494,7 @@ export function AuditRulesPanel({
     const source = batchFilter === "hits_only" ? rankedAll : rules;
     return source.filter((r) => {
       if (batchFilter === "hits_only" && !((r.hit_count || 0) > 0 || !r.enabled || !r.is_builtin)) return false;
+      if (batchFilter === "enabled_only" && !r.enabled) return false;
       if (batchFilter === "batch1_monitored" && r.rule_batch !== "batch1_monitored") return false;
       if (batchFilter === "custom" && r.is_builtin) return false;
       if (ruleCatFilter && r.category !== ruleCatFilter) return false;
@@ -1872,7 +1886,7 @@ export function AuditRulesPanel({
           className={`wb-kpi-cell is-clickable ${batchFilter === "all" ? "is-selected" : ""}`}
           onClick={() => setBatchFilter("all")}
         >
-          <div className="wb-kpi-cell-head"><span>省级审核规则</span></div>
+          <div className="wb-kpi-cell-head"><span>省级审核规则</span><span className="wb-kpi-cell-action">全部 ›</span></div>
           <div className="wb-kpi-cell-val is-blue">
             <span>{sm.total_rules_count ?? rules.length}</span>
             <span className="wb-kpi-cell-unit">条</span>
@@ -1882,8 +1896,12 @@ export function AuditRulesPanel({
           </div>
         </button>
 
-        <div className="wb-kpi-cell">
-          <div className="wb-kpi-cell-head"><span>当前运行中</span></div>
+        <button
+          type="button"
+          className={`wb-kpi-cell is-clickable ${batchFilter === "enabled_only" ? "is-selected" : ""}`}
+          onClick={() => setBatchFilter("enabled_only")}
+        >
+          <div className="wb-kpi-cell-head"><span>当前运行中</span><span className="wb-kpi-cell-action">运行 ›</span></div>
           <div className="wb-kpi-cell-val">
             <span>{sm.enabled_rules_count ?? 0}</span>
             <span className="wb-kpi-cell-unit">条</span>
@@ -1891,14 +1909,14 @@ export function AuditRulesPanel({
           <div className="wb-kpi-cell-sub">
             <span>含拦截类 {sm.intercept_rule_count ?? 0} 条 · 启停即时同步</span>
           </div>
-        </div>
+        </button>
 
         <button
           type="button"
           className={`wb-kpi-cell is-clickable ${batchFilter === "hits_only" ? "is-selected" : ""}`}
           onClick={() => setBatchFilter("hits_only")}
         >
-          <div className="wb-kpi-cell-head"><span>本期实时命中</span></div>
+          <div className="wb-kpi-cell-head"><span>本期实时命中</span><span className="wb-kpi-cell-action">命中 ›</span></div>
           <div className="wb-kpi-cell-val is-danger">
             <span>{sm.provincial_rule_hits ?? 0}</span>
             <span className="wb-kpi-cell-unit">例次</span>
@@ -1910,10 +1928,10 @@ export function AuditRulesPanel({
 
         <button
           type="button"
-          className="wb-kpi-cell is-clickable"
+          className={`wb-kpi-cell is-clickable ${topRule && selectedRuleId === topRule.id ? "is-selected" : ""}`}
           onClick={() => topRule && setSelectedRuleId(topRule.id)}
         >
-          <div className="wb-kpi-cell-head"><span>最高命中规则</span></div>
+          <div className="wb-kpi-cell-head"><span>最高命中规则</span><span className="wb-kpi-cell-action">详情 ›</span></div>
           <div className="wb-kpi-cell-val">
             <span>{topRule?.enabled ? topRule.hit_count : 0}</span>
             <span className="wb-kpi-cell-unit">例</span>
@@ -1935,6 +1953,7 @@ export function AuditRulesPanel({
                 onChange={setBatchFilter}
                 options={[
                   { value: "batch1_monitored", label: `第一批重点监控 (${batchCounts.batch1Drugs}种·${batchCounts.batch1})` },
+                  { value: "enabled_only", label: `当前运行中 (${sm.enabled_rules_count ?? 0})` },
                   { value: "hits_only", label: `本期命中排行 (${rankCounts.allHits})` },
                   { value: "custom", label: `自定义新增 (${batchCounts.custom})` },
                   { value: "all", label: `全部规则 (${batchCounts.all})` },
@@ -2430,6 +2449,8 @@ const DRIVER_GROUP_FILTERS = [
 
 export function SyndromeWarningPanel({
   data,
+  scope = "hubei",
+  month = "",
   loading,
   activeTab = "analysis",
   onSwitchTab,
@@ -2442,6 +2463,10 @@ export function SyndromeWarningPanel({
 }) {
   const { token } = theme.useToken();
   const [selectedSyndromeCode, setSelectedSyndromeCode] = useState("");
+  const [focusedSyndromeCode, setFocusedSyndromeCode] = useState("respiratory_fever");
+  const [showAllTrends, setShowAllTrends] = useState(true);
+  const [selectedDrugId, setSelectedDrugId] = useState("");
+  const [ruleViewFilter, setRuleViewFilter] = useState("all");
   const [detailSubView, setDetailSubView] = useState("syndromes");
   const [driverQuery, setDriverQuery] = useState("");
   const [driverGroupFilter, setDriverGroupFilter] = useState("all");
@@ -2450,6 +2475,7 @@ export function SyndromeWarningPanel({
   const [ruleForm] = Form.useForm();
 
   useSubPageReset(() => {
+    setSelectedDrugId("");
     setSelectedSyndromeCode("");
   });
 
@@ -2460,12 +2486,21 @@ export function SyndromeWarningPanel({
   const monitoringRules = data?.monitoring_rules || [];
   const availableDrugs = data?.available_drugs || [];
   const drivers = data?.top_driver_drugs || [];
+  const byRegionMap = data?.by_region_by_syndrome || null;
   const byRegion = data?.by_region || [];
   const trend = data?.monthly_trend || [];
 
   const syndromeByCode = useMemo(
     () => Object.fromEntries(syndromes.map((s) => [s.syndrome_code, s])),
     [syndromes]
+  );
+  const effectiveFocusCode = syndromeByCode[focusedSyndromeCode]
+    ? focusedSyndromeCode
+    : syndromes[0]?.syndrome_code || "respiratory_fever";
+  const focusedSyndrome = syndromeByCode[effectiveFocusCode] || null;
+  const focusedByRegion = useMemo(
+    () => (byRegionMap && byRegionMap[effectiveFocusCode]) || byRegion,
+    [byRegionMap, effectiveFocusCode, byRegion]
   );
   const selectedSyndrome = selectedSyndromeCode ? syndromeByCode[selectedSyndromeCode] || null : null;
   const editingRule = useMemo(
@@ -2546,6 +2581,7 @@ export function SyndromeWarningPanel({
       respiratory_fever: row.respiratory_fever,
       diarrhea: row.diarrhea,
       fever_rash: row.fever_rash,
+      fever_hemorrhage: row.fever_hemorrhage,
       encephalitis_meningitis: row.encephalitis_meningitis,
     }));
     if (syndromes.length > 0 && data?.next_month) {
@@ -2556,11 +2592,45 @@ export function SyndromeWarningPanel({
         respiratory_fever: forecastMap.respiratory_fever ?? 0,
         diarrhea: forecastMap.diarrhea ?? 0,
         fever_rash: forecastMap.fever_rash ?? 0,
+        fever_hemorrhage: forecastMap.fever_hemorrhage ?? 0,
         encephalitis_meningitis: forecastMap.encephalitis_meningitis ?? 0,
       });
     }
     return base;
   }, [trend, syndromes, data?.next_month]);
+
+  const focusedTrendSeries = useMemo(() => {
+    const allSeries = [
+      { key: "respiratory_fever", label: "发热呼吸道", color: "#dc2626" },
+      { key: "diarrhea", label: "腹泻", color: "#fa8c16" },
+      { key: "fever_rash", label: "发热出疹", color: "#1677ff" },
+      { key: "fever_hemorrhage", label: "发热伴出血", color: "#722ed1" },
+      { key: "encephalitis_meningitis", label: "脑炎脑膜炎", color: "#52c41a" },
+    ];
+    if (!showAllTrends) {
+      const target = allSeries.find((s) => s.key === effectiveFocusCode) || allSeries[0];
+      return [{ ...target, area: true, strokeWidth: 2.6 }];
+    }
+    return allSeries.map((s) => ({
+      ...s,
+      area: s.key === effectiveFocusCode,
+      dimmed: s.key !== effectiveFocusCode,
+      strokeWidth: s.key === effectiveFocusCode ? 2.6 : 1.7,
+    }));
+  }, [effectiveFocusCode, showAllTrends]);
+
+  const filteredMonitoringRules = useMemo(() => {
+    if (ruleViewFilter === "enabled") {
+      return monitoringRules.filter((r) => r.enabled);
+    }
+    if (ruleViewFilter === "alerting") {
+      return monitoringRules.filter((r) => {
+        const syn = syndromeByCode[r.syndrome_code];
+        return syn && (syn.alert_level === "red" || syn.alert_level === "amber");
+      });
+    }
+    return monitoringRules;
+  }, [monitoringRules, ruleViewFilter, syndromeByCode]);
 
   const matchedDrivers = useMemo(() => {
     if (!selectedSyndrome) return [];
@@ -2742,12 +2812,12 @@ export function SyndromeWarningPanel({
 
   const driverTableColumns = [
     {
-      title: "异动品规（点药名查说明书）",
+      title: "异动品规（点药名查数据）",
       key: "drug",
       width: 210,
       render: (_, d) => (
         <div>
-          <button type="button" className="wb-drug-link" onClick={() => onOpenMonograph?.(d.std_drug_id)}>
+          <button type="button" className="wb-drug-link" onClick={() => setSelectedDrugId(d.std_drug_id)}>
             {d.common_name}
           </button>
           <div style={{ fontSize: 11, color: token.colorTextTertiary }}>
@@ -2988,11 +3058,10 @@ export function SyndromeWarningPanel({
       render: (v) => <Text strong style={{ fontSize: 13 }}>{v}</Text>,
     },
     {
-      title: "呼吸道哨点量",
-      dataIndex: "respiratory_qty",
+      title: "当月哨点量",
       key: "qty",
       align: "right",
-      render: (v) => <span className="tabular-nums">{v}</span>,
+      render: (_, r) => <span className="tabular-nums">{r.qty ?? r.respiratory_qty ?? 0}</span>,
     },
     {
       title: "同比",
@@ -3030,13 +3099,13 @@ export function SyndromeWarningPanel({
 
   return (
     <>
-      <div style={{ display: selectedSyndrome ? "none" : undefined }}>
+      <div style={{ display: selectedSyndrome || selectedDrugId ? "none" : undefined }}>
         <Space orientation="vertical" size={16} style={{ width: "100%" }}>
           {activeTab === "analysis" && (
         <>
           <div className="wb-syndrome-strip">
             {syndromes.map((s) => {
-              const isSelected = selectedSyndromeCode === s.syndrome_code;
+              const isSelected = effectiveFocusCode === s.syndrome_code;
               const isPaused = s.alert_level === "paused";
               const toneClass =
                 s.alert_level === "red"
@@ -3047,11 +3116,22 @@ export function SyndromeWarningPanel({
                       ? "wb-syndrome-cell--paused"
                       : "wb-syndrome-cell--green";
               return (
-                <button
+                <div
                   key={s.syndrome_code}
-                  type="button"
+                  role="button"
+                  tabIndex={0}
                   className={`wb-syndrome-cell ${toneClass} ${isSelected ? "is-selected" : ""}`}
-                  onClick={() => setSelectedSyndromeCode(s.syndrome_code)}
+                  onClick={() => {
+                    setFocusedSyndromeCode(s.syndrome_code);
+                    setShowAllTrends(s.syndrome_code === "respiratory_fever");
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      setFocusedSyndromeCode(s.syndrome_code);
+                      setShowAllTrends(s.syndrome_code === "respiratory_fever");
+                    }
+                  }}
                 >
                   <Flex justify="space-between" align="center" gap={6}>
                     <Text strong style={{ fontSize: 13, whiteSpace: "nowrap" }}>
@@ -3083,8 +3163,18 @@ export function SyndromeWarningPanel({
                   </div>
                   <div className="wb-kpi-cell-sub tabular-nums">
                     <span>当月 {s.current_qty} · 环比 {fmtSignedPct(s.mom_pct)}</span>
+                    <button
+                      type="button"
+                      className="wb-syndrome-detail-btn"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setSelectedSyndromeCode(s.syndrome_code);
+                      }}
+                    >
+                      详情 ›
+                    </button>
                   </div>
-                </button>
+                </div>
               );
             })}
           </div>
@@ -3167,7 +3257,7 @@ export function SyndromeWarningPanel({
                               key={dr.std_drug_id}
                               type="button"
                               className="wb-indication-drug-chip tabular-nums"
-                              onClick={() => onOpenMonograph?.(dr.std_drug_id)}
+                              onClick={() => setSelectedDrugId(dr.std_drug_id)}
                             >
                               <span>{dr.common_name}</span>
                               <span style={{ color: (dr.yoy_pct ?? 0) >= 35 ? token.colorError : token.colorWarning, fontWeight: 600 }}>
@@ -3206,18 +3296,31 @@ export function SyndromeWarningPanel({
               <Card
                 loading={loading}
                 style={{ height: "100%" }}
-                title={<SectionTitle icon={<LineChartOutlined />} tone="blue">近三月哨点用药走势与下月预测</SectionTitle>}
-                extra={<Text type="secondary" style={{ fontSize: 12 }}>虚线为 {data?.next_month} 推演</Text>}
+                title={
+                  <SectionTitle icon={<LineChartOutlined />} tone="blue">
+                    {showAllTrends
+                      ? "近三月哨点用药走势与下月预测"
+                      : `${focusedSyndrome?.syndrome_name || "哨点用药"}近三月走势与下月预测`}
+                  </SectionTitle>
+                }
+                extra={
+                  <Flex align="center" gap={8}>
+                    <Button
+                      type="link"
+                      size="small"
+                      style={{ paddingInline: 2 }}
+                      onClick={() => setShowAllTrends((v) => !v)}
+                    >
+                      {showAllTrends ? "仅看当前选中" : "五类对比"}
+                    </Button>
+                    <Text type="secondary" style={{ fontSize: 12 }}>虚线为 {data?.next_month} 推演</Text>
+                  </Flex>
+                }
               >
                 <MultiLineTrendChart
                   data={trendChartData}
                   height={250}
-                  series={[
-                    { key: "respiratory_fever", label: "发热呼吸道", color: "#dc2626", area: true },
-                    { key: "diarrhea", label: "腹泻", color: "#fa8c16" },
-                    { key: "fever_rash", label: "发热出疹", color: "#1677ff" },
-                    { key: "encephalitis_meningitis", label: "脑炎脑膜炎", color: "#52c41a" },
-                  ]}
+                  series={focusedTrendSeries}
                 />
               </Card>
             </Col>
@@ -3226,18 +3329,27 @@ export function SyndromeWarningPanel({
               <Card
                 loading={loading}
                 style={{ height: "100%" }}
-                title={<SectionTitle icon={<EnvironmentOutlined />} tone="amber">发热呼吸道区域分化（按{data?.region_level || "区域"}）</SectionTitle>}
+                title={
+                  <SectionTitle icon={<EnvironmentOutlined />} tone="amber">
+                    {`${focusedSyndrome?.syndrome_name?.replace("症候群", "") || "发热呼吸道"}区域分化（按${data?.region_level || "区域"}）`}
+                  </SectionTitle>
+                }
                 extra={
-                  <Button type="link" style={{ paddingInline: 2 }} onClick={() => onSwitchTab?.("detail")}>
-                    查看全部明细 ›
-                  </Button>
+                  <Flex align="center" gap={6}>
+                    <Button type="link" style={{ paddingInline: 2 }} onClick={() => setSelectedSyndromeCode(effectiveFocusCode)}>
+                      下级明细 ›
+                    </Button>
+                    <Button type="link" style={{ paddingInline: 2 }} onClick={() => onSwitchTab?.("detail")}>
+                      全部 ›
+                    </Button>
+                  </Flex>
                 }
               >
                 <Table
                   size="middle"
                   rowKey="region_id"
                   columns={regionColumns}
-                  dataSource={byRegion}
+                  dataSource={focusedByRegion}
                   pagination={false}
                 />
               </Card>
@@ -3302,7 +3414,7 @@ export function SyndromeWarningPanel({
                 {detailSubView === "syndromes"
                   ? "点击任意症候群行查看分院明细与处置建议"
                   : detailSubView === "drivers"
-                    ? `共 ${filteredDrivers.length} 项 · 点击蓝色药名查看说明书`
+                    ? `共 ${filteredDrivers.length} 项 · 点击蓝色药名查看单品整体数据`
                     : "对症用药异动为主预警 · 处方诊断作辅助交叉核验"}
               </Text>
             </div>
@@ -3370,38 +3482,57 @@ export function SyndromeWarningPanel({
       {activeTab === "rules" && (
         <>
           <div className="wb-kpi-strip">
-            <div className="wb-kpi-cell">
-              <div className="wb-kpi-cell-head"><span>法定监测症候群</span></div>
+            <button
+              type="button"
+              className={`wb-kpi-cell is-clickable ${ruleViewFilter === "all" ? "is-selected" : ""}`}
+              onClick={() => setRuleViewFilter("all")}
+            >
+              <div className="wb-kpi-cell-head"><span>法定监测症候群</span><span className="wb-kpi-cell-action">全部 ›</span></div>
               <div className="wb-kpi-cell-val is-blue">
                 <span>{monitoringRules.length || 5}</span>
                 <span className="wb-kpi-cell-unit">类</span>
               </div>
               <div className="wb-kpi-cell-sub"><span>覆盖呼吸道、腹泻、出疹、出血、脑膜炎</span></div>
-            </div>
-            <div className="wb-kpi-cell">
-              <div className="wb-kpi-cell-head"><span>当前监测运行中</span></div>
+            </button>
+            <button
+              type="button"
+              className={`wb-kpi-cell is-clickable ${ruleViewFilter === "enabled" ? "is-selected" : ""}`}
+              onClick={() => setRuleViewFilter("enabled")}
+            >
+              <div className="wb-kpi-cell-head"><span>当前监测运行中</span><span className="wb-kpi-cell-action">运行 ›</span></div>
               <div className="wb-kpi-cell-val">
                 <span>{sm.enabled_count ?? monitoringRules.filter((r) => r.enabled).length}</span>
                 <span className="wb-kpi-cell-unit">类</span>
               </div>
               <div className="wb-kpi-cell-sub"><span>已暂停 {sm.paused_count ?? monitoringRules.filter((r) => !r.enabled).length} 类 · 调整即刻生效</span></div>
-            </div>
-            <div className="wb-kpi-cell">
-              <div className="wb-kpi-cell-head"><span>当前触发预警</span></div>
+            </button>
+            <button
+              type="button"
+              className={`wb-kpi-cell is-clickable ${ruleViewFilter === "alerting" ? "is-selected" : ""}`}
+              onClick={() => setRuleViewFilter("alerting")}
+            >
+              <div className="wb-kpi-cell-head"><span>当前触发预警</span><span className="wb-kpi-cell-action">预警 ›</span></div>
               <div className="wb-kpi-cell-val is-danger">
                 <span>{(sm.red_count ?? 0) + (sm.amber_count ?? 0)}</span>
                 <span className="wb-kpi-cell-unit">类</span>
               </div>
               <div className="wb-kpi-cell-sub"><span>红牌高预警 {sm.red_count ?? 0} · 橙牌关注 {sm.amber_count ?? 0}</span></div>
-            </div>
-            <div className="wb-kpi-cell">
-              <div className="wb-kpi-cell-head"><span>纳入哨点药品</span></div>
+            </button>
+            <button
+              type="button"
+              className="wb-kpi-cell is-clickable"
+              onClick={() => {
+                setDetailSubView("drivers");
+                onSwitchTab?.("detail");
+              }}
+            >
+              <div className="wb-kpi-cell-head"><span>纳入哨点药品</span><span className="wb-kpi-cell-action">品规 ›</span></div>
               <div className="wb-kpi-cell-val">
                 <span>{sm.sentinel_drug_count ?? 0}</span>
                 <span className="wb-kpi-cell-unit">种</span>
               </div>
               <div className="wb-kpi-cell-sub"><span>修改阈值与哨点药同步联动智能体研判</span></div>
-            </div>
+            </button>
           </div>
 
           <Card loading={loading}>
@@ -3433,7 +3564,7 @@ export function SyndromeWarningPanel({
               size="middle"
               rowKey="syndrome_code"
               columns={ruleColumns}
-              dataSource={monitoringRules}
+              dataSource={filteredMonitoringRules}
               pagination={false}
               scroll={{ x: 880 }}
             />
@@ -3443,7 +3574,7 @@ export function SyndromeWarningPanel({
         </Space>
       </div>
 
-      {selectedSyndrome && (
+      {selectedSyndrome && !selectedDrugId && (
         <>
           <SubPageHeader
             breadcrumbs={[
@@ -3538,7 +3669,7 @@ export function SyndromeWarningPanel({
             {/* 第一主体（核心置顶）：重点哨点与驱动药品异动明细 */}
             <Card
               title={`重点监测哨点与驱动药品用药明细（${matchedDrivers.length} 个异动品规）`}
-              extra={<Text type="secondary" style={{ fontSize: 12.5 }}>对症用药为主 · 点击蓝色药名查完整说明书</Text>}
+              extra={<Text type="secondary" style={{ fontSize: 12.5 }}>对症用药为主 · 点击蓝色药名查看单品整体数据</Text>}
             >
               <Flex align="center" gap={6} wrap="wrap" style={{ marginBottom: 12 }}>
                 <Text type="secondary" style={{ fontSize: 12.5 }}>监测哨点药品：</Text>
@@ -3610,6 +3741,22 @@ export function SyndromeWarningPanel({
             </Card>
           </Space>
         </>
+      )}
+
+      {selectedDrugId && (
+        <SyndromeDrugDetailPage
+          drugId={selectedDrugId}
+          scope={scope || data?.scope || "hubei"}
+          month={month || data?.month || ""}
+          parentTabLabel={syndromeTabLabel}
+          parentSyndrome={selectedSyndrome}
+          onBack={() => setSelectedDrugId("")}
+          onBackRoot={() => {
+            setSelectedDrugId("");
+            setSelectedSyndromeCode("");
+          }}
+          onOpenMonograph={onOpenMonograph}
+        />
       )}
 
       <Modal
@@ -3755,6 +3902,7 @@ export function EssentialDrugPanel({ data, loading, activeTab = "analysis", onSw
   const [hospDrugFilter, setHospDrugFilter] = useState("all");
   const [selectedCategory, setSelectedCategory] = useState(null);
   const [detailSubView, setDetailSubView] = useState("hospitals");
+  const [hospSortMode, setHospSortMode] = useState("default");
   const [nonEssQuery, setNonEssQuery] = useState("");
 
   useSubPageReset(() => {
@@ -3763,6 +3911,15 @@ export function EssentialDrugPanel({ data, loading, activeTab = "analysis", onSw
   });
   const sm = data?.summary || {};
   const byHospital = data?.by_hospital || [];
+  const sortedByHospital = useMemo(() => {
+    if (hospSortMode === "equip") {
+      return [...byHospital].sort((a, b) => (a.equipping_rate_pct ?? 0) - (b.equipping_rate_pct ?? 0));
+    }
+    if (hospSortMode === "pres") {
+      return [...byHospital].sort((a, b) => (b.pres_share_pct ?? 0) - (a.pres_share_pct ?? 0));
+    }
+    return byHospital;
+  }, [byHospital, hospSortMode]);
   const byCategory = data?.by_category || [];
   const nonEssTop = data?.non_essential_top_drugs || [];
   const trend = data?.monthly_trend || [];
@@ -4011,11 +4168,12 @@ export function EssentialDrugPanel({ data, loading, activeTab = "analysis", onSw
               type="button"
               className="wb-kpi-cell is-clickable"
               onClick={() => {
+                setHospSortMode("equip");
                 setDetailSubView("hospitals");
                 onSwitchTab?.("detail");
               }}
             >
-              <div className="wb-kpi-cell-head"><span>基药目录配备率</span></div>
+              <div className="wb-kpi-cell-head"><span>基药目录配备率</span><span className="wb-kpi-cell-action">分院 ›</span></div>
               <div className="wb-kpi-cell-val is-blue">
                 <span>{sm.equipping_rate_pct ?? 0}</span>
                 <span className="wb-kpi-cell-unit">%</span>
@@ -4025,8 +4183,16 @@ export function EssentialDrugPanel({ data, loading, activeTab = "analysis", onSw
               </div>
             </button>
 
-            <div className="wb-kpi-cell">
-              <div className="wb-kpi-cell-head"><span>基药处方量占比</span></div>
+            <button
+              type="button"
+              className="wb-kpi-cell is-clickable"
+              onClick={() => {
+                setHospSortMode("pres");
+                setDetailSubView("hospitals");
+                onSwitchTab?.("detail");
+              }}
+            >
+              <div className="wb-kpi-cell-head"><span>基药处方量占比</span><span className="wb-kpi-cell-action">处方 ›</span></div>
               <div className="wb-kpi-cell-val">
                 <span>{sm.pres_share_pct ?? 0}</span>
                 <span className="wb-kpi-cell-unit">%</span>
@@ -4034,7 +4200,7 @@ export function EssentialDrugPanel({ data, loading, activeTab = "analysis", onSw
               <div className="wb-kpi-cell-sub">
                 <span>门急诊含基药处方比例</span>
               </div>
-            </div>
+            </button>
 
             <button
               type="button"
@@ -4044,7 +4210,7 @@ export function EssentialDrugPanel({ data, loading, activeTab = "analysis", onSw
                 onSwitchTab?.("detail");
               }}
             >
-              <div className="wb-kpi-cell-head"><span>基药数量占比</span></div>
+              <div className="wb-kpi-cell-head"><span>基药数量占比</span><span className="wb-kpi-cell-action">大类 ›</span></div>
               <div className="wb-kpi-cell-val">
                 <span>{sm.qty_share_pct ?? 0}</span>
                 <span className="wb-kpi-cell-unit">%</span>
@@ -4062,7 +4228,7 @@ export function EssentialDrugPanel({ data, loading, activeTab = "analysis", onSw
                 onSwitchTab?.("detail");
               }}
             >
-              <div className="wb-kpi-cell-head"><span>基药金额占比</span></div>
+              <div className="wb-kpi-cell-head"><span>基药金额占比</span><span className="wb-kpi-cell-action">非基药 ›</span></div>
               <div className="wb-kpi-cell-val">
                 <span>{sm.amount_share_pct ?? 0}</span>
                 <span className="wb-kpi-cell-unit">%</span>
@@ -4226,7 +4392,7 @@ export function EssentialDrugPanel({ data, loading, activeTab = "analysis", onSw
                 size="middle"
                 rowKey="std_org_id"
                 columns={hospEssTableColumns}
-                dataSource={byHospital}
+                dataSource={sortedByHospital}
                 pagination={false}
                 scroll={{ x: 880 }}
                 rowClassName={() => "ds-table-row-clickable"}

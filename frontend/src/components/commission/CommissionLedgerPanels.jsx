@@ -73,6 +73,7 @@ function fmtSignedDiff(val, unit = "") {
 export function DeliveryLedgerPanel({ data, loading, activeTab = "analysis", onSwitchTab }) {
   const { token } = theme.useToken();
   const [detailSubView, setDetailSubView] = useState("companies");
+  const [companySortMode, setCompanySortMode] = useState("default");
   const [companyFilter, setCompanyFilter] = useState("");
   const [orderQuery, setOrderQuery] = useState("");
   const [selectedCompany, setSelectedCompany] = useState(null);
@@ -85,6 +86,15 @@ export function DeliveryLedgerPanel({ data, loading, activeTab = "analysis", onS
 
   const kpi = data?.kpi || {};
   const byCompany = data?.by_company || [];
+  const sortedByCompany = useMemo(() => {
+    if (companySortMode === "hours_desc") {
+      return [...byCompany].sort((a, b) => (b.avg_delivery_hours ?? 0) - (a.avg_delivery_hours ?? 0));
+    }
+    if (companySortMode === "ontime_asc") {
+      return [...byCompany].sort((a, b) => (a.on_time_rate ?? 0) - (b.on_time_rate ?? 0));
+    }
+    return byCompany;
+  }, [byCompany, companySortMode]);
   const byRegion = data?.by_region || [];
   const monthlyTrend = data?.monthly_trend || [];
   const alertOrders = data?.alert_orders || [];
@@ -368,11 +378,15 @@ export function DeliveryLedgerPanel({ data, loading, activeTab = "analysis", onS
               type="button"
               className="wb-kpi-cell is-clickable"
               onClick={() => {
+                setCompanySortMode("default");
                 setDetailSubView("companies");
                 onSwitchTab?.("detail");
               }}
             >
-              <div className="wb-kpi-cell-head"><span>整体配送完成率</span></div>
+              <div className="wb-kpi-cell-head">
+                <span>整体配送完成率</span>
+                <span className="wb-kpi-cell-action">企业榜 ›</span>
+              </div>
               <div className="wb-kpi-cell-val is-blue">
                 <span>{kpi.completion_rate ?? 0}</span>
                 <span className="wb-kpi-cell-unit">%</span>
@@ -385,8 +399,19 @@ export function DeliveryLedgerPanel({ data, loading, activeTab = "analysis", onS
               </div>
             </button>
 
-            <div className="wb-kpi-cell">
-              <div className="wb-kpi-cell-head"><span>平均配送时效</span></div>
+            <button
+              type="button"
+              className="wb-kpi-cell is-clickable"
+              onClick={() => {
+                setCompanySortMode("hours_desc");
+                setDetailSubView("companies");
+                onSwitchTab?.("detail");
+              }}
+            >
+              <div className="wb-kpi-cell-head">
+                <span>平均配送时效</span>
+                <span className="wb-kpi-cell-action">看最慢 ›</span>
+              </div>
               <div className="wb-kpi-cell-val">
                 <span>{kpi.avg_delivery_hours ?? 0}</span>
                 <span className="wb-kpi-cell-unit">小时</span>
@@ -397,10 +422,21 @@ export function DeliveryLedgerPanel({ data, loading, activeTab = "analysis", onS
                   {fmtSignedDiff(kpi.mom_hours_diff, "h")}
                 </span>
               </div>
-            </div>
+            </button>
 
-            <div className="wb-kpi-cell">
-              <div className="wb-kpi-cell-head"><span>按期及时率</span></div>
+            <button
+              type="button"
+              className="wb-kpi-cell is-clickable"
+              onClick={() => {
+                setCompanySortMode("ontime_asc");
+                setDetailSubView("companies");
+                onSwitchTab?.("detail");
+              }}
+            >
+              <div className="wb-kpi-cell-head">
+                <span>按期及时率</span>
+                <span className="wb-kpi-cell-action">查短板 ›</span>
+              </div>
               <div className="wb-kpi-cell-val">
                 <span>{kpi.on_time_rate ?? 0}</span>
                 <span className="wb-kpi-cell-unit">%</span>
@@ -408,7 +444,7 @@ export function DeliveryLedgerPanel({ data, loading, activeTab = "analysis", onS
               <div className="wb-kpi-cell-sub">
                 <span>计划 {kpi.order_count ?? 0} 笔 · 截至 {data?.as_of || "—"}</span>
               </div>
-            </div>
+            </button>
 
             <button
               type="button"
@@ -418,7 +454,10 @@ export function DeliveryLedgerPanel({ data, loading, activeTab = "analysis", onS
                 onSwitchTab?.("detail");
               }}
             >
-              <div className="wb-kpi-cell-head"><span>超期 / 缺配告警</span></div>
+              <div className="wb-kpi-cell-head">
+                <span>超期 / 缺配告警</span>
+                <span className="wb-kpi-cell-action">督办单 ›</span>
+              </div>
               <div className="wb-kpi-cell-val is-danger">
                 <span>{kpi.alert_orders_count ?? kpi.delayed_orders ?? 0}</span>
                 <span className="wb-kpi-cell-unit">笔</span>
@@ -576,7 +615,7 @@ export function DeliveryLedgerPanel({ data, loading, activeTab = "analysis", onS
                 size="middle"
                 rowKey="company_name"
                 columns={companyColumns}
-                dataSource={byCompany}
+                dataSource={sortedByCompany}
                 pagination={false}
                 scroll={{ x: 760 }}
                 rowClassName={(r) =>
