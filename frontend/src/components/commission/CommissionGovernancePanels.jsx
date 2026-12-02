@@ -807,12 +807,10 @@ export function CatalogGovernancePanel({ data, loading, onOpenMonograph }) {
  */
 export function PrescriptionAuditPanel({ data, scope = "hubei", month = "", loading, onOpenMonograph, onToast }) {
   const { token } = theme.useToken();
-  const [auditView, setAuditView] = useState("prescriptions");
   const [trackFilter, setTrackFilter] = useState("all");
   const [hospFilter, setHospFilter] = useState("");
   const [query, setQuery] = useState("");
   const [debouncedQuery, setDebouncedQuery] = useState("");
-  const [selectedGap, setSelectedGap] = useState(null);
   const [selectedPres, setSelectedPres] = useState(null);
 
   const [allPresPage, setAllPresPage] = useState(1);
@@ -821,13 +819,17 @@ export function PrescriptionAuditPanel({ data, scope = "hubei", month = "", load
 
   useSubPageReset(() => {
     setSelectedPres(null);
-    setSelectedGap(null);
   });
 
   const sm = data?.summary || {};
-  const gaps = data?.grassroots_rule_gaps || [];
   const flagged = data?.flagged_prescriptions || [];
   const hospitals = data?.hospitals || [];
+
+  const interceptStats = useMemo(() => {
+    const sysIntercepted = flagged.filter((r) => String(r.phar_status || "").includes("系统拦截")).length;
+    const pharmacistFixed = flagged.filter((r) => String(r.phar_status || "").includes("药师干预")).length;
+    return { sysIntercepted, pharmacistFixed };
+  }, [flagged]);
 
   useEffect(() => {
     const timer = setTimeout(() => setDebouncedQuery(query), 180);
@@ -839,7 +841,7 @@ export function PrescriptionAuditPanel({ data, scope = "hubei", month = "", load
   }, [scope, month, hospFilter, debouncedQuery, trackFilter]);
 
   useEffect(() => {
-    if (auditView !== "prescriptions" || trackFilter !== "all_pres") return;
+    if (trackFilter !== "all_pres") return;
     let active = true;
     setAllPresLoading(true);
     api
@@ -862,7 +864,7 @@ export function PrescriptionAuditPanel({ data, scope = "hubei", month = "", load
     return () => {
       active = false;
     };
-  }, [auditView, trackFilter, scope, month, hospFilter, debouncedQuery, allPresPage, data, onToast]);
+  }, [trackFilter, scope, month, hospFilter, debouncedQuery, allPresPage, data, onToast]);
 
   const filteredFlagged = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -870,96 +872,18 @@ export function PrescriptionAuditPanel({ data, scope = "hubei", month = "", load
       if (hospFilter && r.std_org_id !== hospFilter && r.hospital !== hospFilter) return false;
       if (trackFilter === "monograph" && !r.track_monograph) return false;
       if (trackFilter === "provincial" && !r.track_provincial) return false;
+      if (trackFilter === "intercept" && !String(r.phar_status || "").includes("系统拦截")) return false;
       if (q) {
-        const hay = `${r.pres_no} ${r.hospital} ${r.dept_name || ""} ${r.common_name} ${r.diag_name} ${r.problem_summary} ${r.grassroots_gap} ${(r.matched_rule_codes || []).join(" ")}`.toLowerCase();
+        const hay = `${r.pres_no} ${r.hospital} ${r.dept_name || ""} ${r.common_name} ${r.diag_name} ${r.problem_summary} ${r.phar_status || ""} ${(r.matched_rule_codes || []).join(" ")}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
     });
   }, [flagged, hospFilter, trackFilter, query]);
 
-  const filteredGaps = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    return gaps.filter((g) => {
-      if (hospFilter && g.std_org_id !== hospFilter && g.hospital !== hospFilter) return false;
-      if (q) {
-        const hay = `${g.hospital} ${g.gap_type} ${g.sample_drug} ${g.detail}`.toLowerCase();
-        if (!hay.includes(q)) return false;
-      }
-      return true;
-    });
-  }, [gaps, hospFilter, query]);
-
-  const gapMatchedPres = useMemo(() => {
-    if (!selectedGap) return [];
-    const matched = flagged.filter(
-      (p) => p.hospital === selectedGap.hospital || p.std_org_id === selectedGap.std_org_id
-    );
-    return [...matched].sort((a, b) => {
-      const aExact = a.grassroots_gap === selectedGap.gap_type ? 0 : 1;
-      const bExact = b.grassroots_gap === selectedGap.gap_type ? 0 : 1;
-      return aExact - bExact;
-    });
-  }, [flagged, selectedGap]);
-
   if (!data && !loading) {
     return <Empty description="暂无本期处方抽查数据" />;
   }
-
-  const gapColumns = [
-    {
-      title: "医疗机构",
-      key: "hospital",
-      width: 210,
-      render: (_, g) => (
-        <div>
-          <span className="wb-hosp-name" title={g.hospital}>{g.hospital}</span>
-          <div style={{ fontSize: 11, color: token.colorTextTertiary }}>{g.hosp_level}</div>
-        </div>
-      ),
-    },
-    {
-      title: "基层审方缺陷类型",
-      dataIndex: "gap_type",
-      key: "gap_type",
-      width: 160,
-      render: (v) => {
-        const tagColor = v?.includes("已生效") ? "success" : v?.includes("漏拦") || v?.includes("缺失") ? "error" : "warning";
-        return <Tag color={tagColor} style={{ marginInlineEnd: 0 }}>{v}</Tag>;
-      },
-    },
-    {
-      title: "检出例次",
-      dataIndex: "count",
-      key: "count",
-      width: 90,
-      align: "right",
-      render: (v) => <Text strong className="tabular-nums">{v} 例</Text>,
-    },
-    {
-      title: "代表品规",
-      dataIndex: "sample_drug",
-      key: "sample_drug",
-      width: 170,
-    },
-    {
-      title: "根因与说明书依据",
-      dataIndex: "detail",
-      key: "detail",
-      render: (v) => <div className="wb-cell-full-note">{v || "—"}</div>,
-    },
-    {
-      title: "",
-      key: "detail_link",
-      width: 58,
-      align: "right",
-      render: () => (
-        <span className="wb-row-hint">
-          明细 <RightOutlined style={{ fontSize: 10 }} />
-        </span>
-      ),
-    },
-  ];
 
   const presColumns = [
     {
@@ -1051,13 +975,15 @@ export function PrescriptionAuditPanel({ data, scope = "hubei", month = "", load
       },
     },
     {
-      title: "核查结论与基层审方情况",
+      title: "核查结论与院内处置",
       key: "prob",
       render: (_, r) => (
         <div>
           <div style={{ fontSize: 12.5, fontWeight: 500, lineHeight: 1.45 }}>{r.problem_summary}</div>
-          {r.grassroots_gap && (
-            <div className="wb-cell-full-note" style={{ fontSize: 11.5, marginTop: 2 }}>{r.grassroots_gap}</div>
+          {r.phar_status && (
+            <div className="wb-cell-full-note" style={{ fontSize: 11.5, marginTop: 2 }}>
+              院内处置：{r.phar_status}
+            </div>
           )}
         </div>
       ),
@@ -1076,20 +1002,16 @@ export function PrescriptionAuditPanel({ data, scope = "hubei", month = "", load
   ];
 
   const isAllPresTab = trackFilter === "all_pres";
-  const hasAuditSubPage = Boolean(selectedPres || selectedGap);
 
   return (
     <>
-      <div style={{ display: hasAuditSubPage ? "none" : undefined }}>
+      <div style={{ display: selectedPres ? "none" : undefined }}>
         <Space orientation="vertical" size={16} style={{ width: "100%" }}>
           <div className="wb-kpi-strip">
         <button
           type="button"
-          className={`wb-kpi-cell is-clickable ${auditView === "prescriptions" && trackFilter === "all_pres" ? "is-selected" : ""}`}
-          onClick={() => {
-            setAuditView("prescriptions");
-            setTrackFilter("all_pres");
-          }}
+          className={`wb-kpi-cell is-clickable ${trackFilter === "all_pres" ? "is-selected" : ""}`}
+          onClick={() => setTrackFilter("all_pres")}
         >
           <div className="wb-kpi-cell-head"><span>本期抽查处方</span><span className="wb-kpi-cell-action">全部 ›</span></div>
           <div className="wb-kpi-cell-val is-blue">
@@ -1103,11 +1025,8 @@ export function PrescriptionAuditPanel({ data, scope = "hubei", month = "", load
 
         <button
           type="button"
-          className={`wb-kpi-cell is-clickable ${auditView === "prescriptions" && trackFilter === "monograph" ? "is-selected" : ""}`}
-          onClick={() => {
-            setAuditView("prescriptions");
-            setTrackFilter("monograph");
-          }}
+          className={`wb-kpi-cell is-clickable ${trackFilter === "monograph" ? "is-selected" : ""}`}
+          onClick={() => setTrackFilter("monograph")}
         >
           <div className="wb-kpi-cell-head"><span>重点监控与说明书检出</span><span className="wb-kpi-cell-action">筛选 ›</span></div>
           <div className="wb-kpi-cell-val is-danger">
@@ -1125,26 +1044,23 @@ export function PrescriptionAuditPanel({ data, scope = "hubei", month = "", load
 
         <button
           type="button"
-          className={`wb-kpi-cell is-clickable ${auditView === "gaps" ? "is-selected" : ""}`}
-          onClick={() => setAuditView("gaps")}
+          className={`wb-kpi-cell is-clickable ${trackFilter === "intercept" ? "is-selected" : ""}`}
+          onClick={() => setTrackFilter("intercept")}
         >
-          <div className="wb-kpi-cell-head"><span>基层审方缺陷</span><span className="wb-kpi-cell-action">缺陷 ›</span></div>
+          <div className="wb-kpi-cell-head"><span>系统拦截与药师干预</span><span className="wb-kpi-cell-action">拦截 ›</span></div>
           <div className="wb-kpi-cell-val is-warning">
-            <span>{sm.grassroots_gap_types ?? 0}</span>
-            <span className="wb-kpi-cell-unit">项</span>
+            <span>{interceptStats.sysIntercepted}</span>
+            <span className="wb-kpi-cell-unit">例拦截</span>
           </div>
           <div className="wb-kpi-cell-sub">
-            <span>涉及超疗程/禁忌/溶媒/相互作用 {sm.grassroots_gap_cases ?? 0} 例</span>
+            <span>另有药师干预后医生修改 {interceptStats.pharmacistFixed} 例</span>
           </div>
         </button>
 
         <button
           type="button"
-          className={`wb-kpi-cell is-clickable ${auditView === "prescriptions" && trackFilter === "provincial" ? "is-selected" : ""}`}
-          onClick={() => {
-            setAuditView("prescriptions");
-            setTrackFilter("provincial");
-          }}
+          className={`wb-kpi-cell is-clickable ${trackFilter === "provincial" ? "is-selected" : ""}`}
+          onClick={() => setTrackFilter("provincial")}
         >
           <div className="wb-kpi-cell-head"><span>省级规则命中</span><span className="wb-kpi-cell-action">命中 ›</span></div>
           <div className="wb-kpi-cell-val">
@@ -1160,22 +1076,21 @@ export function PrescriptionAuditPanel({ data, scope = "hubei", month = "", load
       <Card className="wb-query-card">
         <div className="wb-query-grid">
           <div className="wb-query-fields">
-            {auditView === "prescriptions" && (
-              <div className="wb-query-item">
-                <span className="wb-query-label">抽查范围</span>
-                <Select
-                  style={{ width: 180 }}
-                  value={trackFilter}
-                  onChange={setTrackFilter}
-                  options={[
-                    { value: "all", label: `问题处方 (${flagged.length})` },
-                    { value: "monograph", label: `说明书检出 (${flagged.filter((f) => f.track_monograph).length})` },
-                    { value: "provincial", label: `省级规则命中 (${flagged.filter((f) => f.track_provincial).length})` },
-                    { value: "all_pres", label: `全部处方 (${sm.sampled_prescriptions ?? 0})` },
-                  ]}
-                />
-              </div>
-            )}
+            <div className="wb-query-item">
+              <span className="wb-query-label">抽查范围</span>
+              <Select
+                style={{ width: 196 }}
+                value={trackFilter}
+                onChange={setTrackFilter}
+                options={[
+                  { value: "all", label: `问题处方 (${flagged.length})` },
+                  { value: "monograph", label: `说明书检出 (${flagged.filter((f) => f.track_monograph).length})` },
+                  { value: "intercept", label: `系统拦截 (${interceptStats.sysIntercepted})` },
+                  { value: "provincial", label: `省级规则命中 (${flagged.filter((f) => f.track_provincial).length})` },
+                  { value: "all_pres", label: `全部处方 (${sm.sampled_prescriptions ?? 0})` },
+                ]}
+              />
+            </div>
             <div className="wb-query-item">
               <span className="wb-query-label">医疗机构</span>
               <Select
@@ -1214,47 +1129,23 @@ export function PrescriptionAuditPanel({ data, scope = "hubei", month = "", load
 
       <Card loading={loading}>
         <div className="wb-table-toolbar">
-          <Radio.Group
-            optionType="button"
-            buttonStyle="outline"
-            value={auditView}
-            onChange={(e) => setAuditView(e.target.value)}
-            options={[
-              {
-                value: "prescriptions",
-                label: isAllPresTab
-                  ? `全部抽查处方 (${allPresData.total || sm.sampled_prescriptions || 0})`
-                  : trackFilter === "monograph"
-                    ? `说明书与监控检出 (${filteredFlagged.length})`
-                    : trackFilter === "provincial"
-                      ? `省级规则命中 (${filteredFlagged.length})`
-                      : `处方抽查明细 (${flagged.length})`,
-              },
-              { value: "gaps", label: `基层审方缺陷 (${gaps.length})` },
-            ]}
-          />
+          <Text strong style={{ fontSize: 15 }}>
+            {isAllPresTab
+              ? `全部抽查处方（${allPresData.total || sm.sampled_prescriptions || 0}）`
+              : trackFilter === "intercept"
+                ? `系统拦截处方明细（${filteredFlagged.length}）`
+                : trackFilter === "monograph"
+                  ? `说明书与监控检出（${filteredFlagged.length}）`
+                  : trackFilter === "provincial"
+                    ? `省级规则命中明细（${filteredFlagged.length}）`
+                    : `双轨问题处方明细（${filteredFlagged.length}）`}
+          </Text>
           <Text type="secondary" style={{ fontSize: 13 }}>
-            {auditView === "gaps"
-              ? "核查依据：药品说明书 + 省自定义规则 · 点击行进入该院审方缺陷明细页"
-              : "核查依据：药品说明书 + 省自定义规则 · 点击任意处方行查看处方单与核查意见"}
+            核查依据：药品说明书 + 省自定义规则 · 点击任意处方行查看处方单与核查意见
           </Text>
         </div>
 
-        {auditView === "gaps" ? (
-          <Table
-            size="middle"
-            rowKey={(g) => `${g.std_org_id}-${g.gap_type}`}
-            columns={gapColumns}
-            dataSource={filteredGaps}
-            loading={loading}
-            pagination={{ pageSize: 10, showSizeChanger: true, showTotal: (t) => `共 ${t} 项缺陷` }}
-            scroll={{ x: 920 }}
-            rowClassName={() => "ds-table-row-clickable"}
-            onRow={(record) => ({
-              onClick: () => setSelectedGap(record),
-            })}
-          />
-        ) : isAllPresTab ? (
+        {isAllPresTab ? (
           <Table
             size="middle"
             rowKey="id"
@@ -1301,93 +1192,14 @@ export function PrescriptionAuditPanel({ data, scope = "hubei", month = "", load
       {selectedPres ? (
         <PrescriptionSheetPage
           record={selectedPres}
-          breadcrumbs={
-            selectedGap
-              ? [
-                  {
-                    label: "目录与处方抽查",
-                    onClick: () => {
-                      setSelectedPres(null);
-                      setSelectedGap(null);
-                    },
-                  },
-                  {
-                    label: "处方抽查",
-                    onClick: () => {
-                      setSelectedPres(null);
-                      setSelectedGap(null);
-                    },
-                  },
-                  {
-                    label: `${selectedGap.hospital} 审方缺陷`,
-                    onClick: () => setSelectedPres(null),
-                  },
-                  { label: `处方 ${selectedPres.pres_no}` },
-                ]
-              : [
-                  { label: "目录与处方抽查", onClick: () => setSelectedPres(null) },
-                  { label: "处方抽查", onClick: () => setSelectedPres(null) },
-                  { label: `处方 ${selectedPres.pres_no}` },
-                ]
-          }
+          breadcrumbs={[
+            { label: "目录与处方抽查", onClick: () => setSelectedPres(null) },
+            { label: "处方抽查", onClick: () => setSelectedPres(null) },
+            { label: `处方 ${selectedPres.pres_no}` },
+          ]}
           onBack={() => setSelectedPres(null)}
           onOpenMonograph={onOpenMonograph}
         />
-      ) : selectedGap ? (
-        <>
-          <SubPageHeader
-            breadcrumbs={[
-              { label: "目录与处方抽查", onClick: () => setSelectedGap(null) },
-              { label: "处方抽查", onClick: () => setSelectedGap(null) },
-              { label: `${selectedGap.hospital} 审方缺陷` },
-            ]}
-            title={`医院审方缺陷明细 · ${selectedGap.hospital}`}
-            tags={
-              <Space size={6}>
-                <Tag style={{ margin: 0 }}>{selectedGap.hosp_level}</Tag>
-                <Tag color={selectedGap.gap_type?.includes("已生效") ? "success" : "error"} style={{ margin: 0 }}>
-                  {selectedGap.gap_type}
-                </Tag>
-              </Space>
-            }
-            onBack={() => setSelectedGap(null)}
-          />
-
-          <Space orientation="vertical" size={16} style={{ width: "100%" }}>
-            <Card size="small" title="审方规则缺陷概况">
-              <Descriptions size="small" column={2} bordered>
-                <Descriptions.Item label="医疗机构">{selectedGap.hospital}</Descriptions.Item>
-                <Descriptions.Item label="医院级别">{selectedGap.hosp_level}</Descriptions.Item>
-                <Descriptions.Item label="审方规则问题">
-                  <Tag color={selectedGap.gap_type?.includes("已生效") ? "success" : "error"}>
-                    {selectedGap.gap_type}
-                  </Tag>
-                </Descriptions.Item>
-                <Descriptions.Item label="检出例次"><Text strong>{selectedGap.count} 例</Text></Descriptions.Item>
-                <Descriptions.Item label="代表品规" span={2}>{selectedGap.sample_drug}</Descriptions.Item>
-                <Descriptions.Item label="根因与说明书依据" span={2}>{selectedGap.detail}</Descriptions.Item>
-              </Descriptions>
-            </Card>
-
-            <Card
-              title={`该院抽查检出的问题处方（${gapMatchedPres.length} 例）`}
-              extra={<Text type="secondary" style={{ fontSize: 12.5 }}>点击任意处方行查看处方单与核查意见</Text>}
-            >
-              <Table
-                size="middle"
-                rowKey="id"
-                columns={presColumns}
-                dataSource={gapMatchedPres}
-                pagination={{ pageSize: 10, showSizeChanger: true, showTotal: (t) => `共 ${t} 条问题处方` }}
-                scroll={{ x: 960 }}
-                rowClassName={() => "ds-table-row-clickable"}
-                onRow={(record) => ({
-                  onClick: () => setSelectedPres(record),
-                })}
-              />
-            </Card>
-          </Space>
-        </>
       ) : null}
     </>
   );

@@ -184,7 +184,7 @@ def query_prescription_audit_sample(month: str = DEFAULT_MONTH, rule_id: str = "
     _record_trace(
         "query_prescription_audit_sample",
         {"month": m, "rule_id": rule_id},
-        f"抽查 {res['scope_name']} {m} 处方 {sm['sampled_prescriptions']} 条（说明书检出 {sm['monograph_issue_count']}、省规则命中 {sm['provincial_rule_hits']}、基层规则缺陷 {sm['grassroots_gap_types']} 类）",
+        f"抽查 {res['scope_name']} {m} 处方 {sm['sampled_prescriptions']} 条（说明书检出 {sm['monograph_issue_count']}、省规则命中 {sm['provincial_rule_hits']} 例次）",
         compact,
     )
     return compact

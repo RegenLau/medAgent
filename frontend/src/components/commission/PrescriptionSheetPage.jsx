@@ -241,7 +241,7 @@ export default function PrescriptionSheetPage({
                 <span>已脱敏</span>
               </div>
               <div>
-                <span className="wb-rx-footer-label">基层审方处置：</span>
+                <span className="wb-rx-footer-label">院内审方处置：</span>
                 <strong>{record.phar_status || "—"}</strong>
               </div>
             </div>
@@ -265,19 +265,19 @@ export default function PrescriptionSheetPage({
               }
               description={
                 isFlagged
-                  ? (record.gap_reason || record.monograph_basis || "该处方命中药品说明书或省级自定义审方红线，请核查基层审方配置。")
+                  ? (record.gap_reason || record.monograph_basis || "该处方命中药品说明书或省级自定义审方红线，请结合院内处置结果复核。")
                   : "药品说明书与当前生效的省级自定义审方规则核查均通过，未发现配伍禁忌、超适应症、重复用药或假医保码占位。"
               }
             />
 
             {isFlagged && (
-              <Card size="small" title="核查结论与基层审方缺陷分析">
+              <Card size="small" title="核查结论与院内处置">
                 <Descriptions size="small" column={1} bordered>
                   <Descriptions.Item label="检出问题描述">
                     <Text strong style={{ color: token.colorError }}>{record.problem_summary}</Text>
                   </Descriptions.Item>
-                  <Descriptions.Item label="基层审方缺陷">
-                    <div style={{ fontWeight: 500 }}>{record.grassroots_gap || "—"}</div>
+                  <Descriptions.Item label="院内审方处置">
+                    <div style={{ fontWeight: 500 }}>{record.phar_status || "—"}</div>
                     {record.gap_reason && (
                       <div style={{ fontSize: 12.5, color: token.colorTextSecondary, marginTop: 4 }}>
                         {record.gap_reason}

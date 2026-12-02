@@ -4095,7 +4095,8 @@ def get_prescription_audit_sample(
         for r in all_rules
     ]
     total_prov_hits = sum(rule_hits.values())
-    defect_gaps = [g for g in grassroots_gaps if "已生效" not in g["gap_type"]]
+    intercept_cases = sum(1 for r in flagged if "系统拦截" in str(r.get("phar_status") or ""))
+    pharmacist_intervened_cases = sum(1 for r in flagged if "药师干预" in str(r.get("phar_status") or ""))
     batch1_rules = [r for r in all_rules if r["rule_batch"] == "batch1_monitored"]
     batch1_drugs = {r["drug_generic_name"] for r in batch1_rules if r["drug_generic_name"]}
     grassroots_rules = [r for r in all_rules if r["rule_batch"] == "grassroots_demo"]
@@ -4115,8 +4116,10 @@ def get_prescription_audit_sample(
             "flagged_total": len(flagged),
             "monograph_issue_count": monograph_issues,
             "fake_code_count": fake_code_issues,
-            "grassroots_gap_types": len(defect_gaps),
-            "grassroots_gap_cases": sum(g["count"] for g in defect_gaps),
+            "intercept_case_count": intercept_cases,
+            "pharmacist_intervened_count": pharmacist_intervened_cases,
+            "grassroots_gap_types": 0,
+            "grassroots_gap_cases": 0,
             "provincial_rule_hits": total_prov_hits,
             "enabled_rules_count": len(active_rules),
             "total_rules_count": len(all_rules),
@@ -4130,7 +4133,7 @@ def get_prescription_audit_sample(
             {"std_org_id": o["std_org_id"], "hospital": o["dept_name"], "hosp_level": o["hosp_level"]}
             for o in orgs
         ],
-        "grassroots_rule_gaps": grassroots_gaps,
+        "grassroots_rule_gaps": [],
         "provincial_rules": provincial_rule_summary,
         "flagged_prescriptions": flagged,
     }

@@ -2525,7 +2525,7 @@ class PharmacyWorkbenchTests(unittest.TestCase):
             aud_before = prov_client.get("/api/prescription-audit?scope=hubei&month=2026-11").json()
             self.assertGreater(aud_before["summary"]["sampled_prescriptions"], 0)
             self.assertGreater(aud_before["summary"]["monograph_issue_count"], 0)
-            self.assertGreater(aud_before["summary"]["grassroots_gap_types"], 0)
+            self.assertGreater(aud_before["summary"]["provincial_rule_hits"], 0)
             baseline_enabled_rules = aud_before["summary"]["enabled_rules_count"]
             self.assertGreaterEqual(baseline_enabled_rules, 257)
             hits_before = aud_before["summary"]["provincial_rule_hits"]
@@ -3453,6 +3453,14 @@ class PharmacyWorkbenchTests(unittest.TestCase):
 
             missing = client.get("/api/syndrome-drug-detail?std_drug_id=YP-NOT-EXIST&scope=hubei&month=2026-11")
             self.assertEqual(missing.status_code, 404)
+
+        from backend import agent_app
+
+        with TestClient(agent_app.app) as agent_client:
+            agent_client.post("/api/session", json={"scope": "hubei"}).raise_for_status()
+            split_res = agent_client.get("/api/syndrome-drug-detail?std_drug_id=YP-1002&scope=hubei&month=2026-11")
+            self.assertEqual(split_res.status_code, 200)
+            self.assertEqual(split_res.json()["drug"]["std_drug_id"], "YP-1002")
 
 
 if __name__ == "__main__":
