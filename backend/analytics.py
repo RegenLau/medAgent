@@ -3955,6 +3955,35 @@ def _evaluate_prescription_dual_track(
         severity = "警示"
         problem_summary = p["drug_prob_type"] or (matched_rules[0]["rule_name"] if matched_rules else "假医保码占位")
 
+    ygt_name = p.get("ygt_name") or ""
+    center_name = f"{ygt_name}区域审方中心" if ygt_name else "县域医共体区域审方中心"
+    phar_status_str = str(p.get("phar_status") or "").strip() or "系统自动通过"
+    raw_warn = str(p.get("drug_warn_level") or p.get("pres_warn_level") or "").strip()
+    non_normal_warn = raw_warn if raw_warn and raw_warn != "合理" else severity
+    if not is_flagged:
+        reg_result = "初审通过"
+        reg_tone = "success"
+        reg_warn = "合理"
+        reg_detail = f"{center_name}系统前置规则（禁忌证、用法用量、疗程及医保码映射）核验通过，自动放行发药。"
+    elif "系统拦截" in phar_status_str:
+        reg_result = "系统黑灯拦截"
+        reg_tone = "error"
+        reg_warn = non_normal_warn
+        reg_detail = f"开方提交时触发{center_name}强拦截规则，系统已阻断发药并退回临床医师作废重开。"
+    elif "药师干预" in phar_status_str:
+        reg_result = "弹窗警示 · 药师干预通过"
+        reg_tone = "warning"
+        reg_warn = non_normal_warn
+        reg_detail = f"开方时触发{center_name}警示并转审方药师人工复核，经与开方医师沟通修改处方后放行。"
+    else:
+        reg_result = "系统自动放行（未拦截）"
+        reg_tone = "error"
+        reg_warn = non_normal_warn if non_normal_warn != "合理" else "未拦截"
+        reg_detail = (
+            f"开方时{center_name}自动通过未拦截（"
+            f"{'假医保码占位致规则未能匹配' if fake_code else '院端规则未配置或阈值未覆盖'}），经省级双轨抽查复核检出。"
+        )
+
     item = {
         "id": p["id"],
         "std_org_id": p["std_org_id"],
@@ -3963,6 +3992,8 @@ def _evaluate_prescription_dual_track(
         "visit_type": p["visit_type"],
         "hospital": p["hospital"],
         "hosp_level": p["hosp_level"],
+        "ygt_name": ygt_name,
+        "area_name": p.get("area_name") or "",
         "dept_name": p["dept_name"],
         "gender": p["gender"],
         "age_group": p["age_group"],
@@ -4012,7 +4043,16 @@ def _evaluate_prescription_dual_track(
         "grassroots_gap": gap_type,
         "gap_reason": gap_reason,
         "monograph_basis": monograph_basis,
-        "phar_status": p["phar_status"],
+        "phar_status": phar_status_str,
+        "regional_review": {
+            "center_name": center_name,
+            "system_result": reg_result,
+            "result_tone": reg_tone,
+            "system_warn_level": reg_warn,
+            "phar_status": phar_status_str,
+            "detail": reg_detail,
+            "audit_date": p["pres_date"],
+        },
         "amend_date": p["amend_date"],
         "indication": p["indication"],
         "dosage": p["dosage"],
@@ -4043,8 +4083,11 @@ def get_prescription_audit_sample(
 
     pres_rows = _query_scoped_prescriptions(org_ids, start_d, cutoff)
     for p in pres_rows:
-        p["hosp_level"] = org_map.get(p["std_org_id"], {}).get("hosp_level", "")
-        p["hospital"] = org_map.get(p["std_org_id"], {}).get("dept_name", p["std_org_id"])
+        org_meta = org_map.get(p["std_org_id"], {})
+        p["hosp_level"] = org_meta.get("hosp_level", "")
+        p["hospital"] = org_meta.get("dept_name", p["std_org_id"])
+        p["ygt_name"] = org_meta.get("ygt_name", "")
+        p["area_name"] = org_meta.get("area_name", "")
 
     dispatch_map = _build_rule_dispatch_map(eval_rules, pres_rows)
     rule_hits: dict[str, int] = {r["id"]: 0 for r in all_rules}
@@ -4168,8 +4211,11 @@ def list_audit_prescriptions(
     flagged_total = 0
     normal_total = 0
     for p in pres_rows:
-        p["hosp_level"] = org_map.get(p["std_org_id"], {}).get("hosp_level", "")
-        p["hospital"] = org_map.get(p["std_org_id"], {}).get("dept_name", p["std_org_id"])
+        org_meta = org_map.get(p["std_org_id"], {})
+        p["hosp_level"] = org_meta.get("hosp_level", "")
+        p["hospital"] = org_meta.get("dept_name", p["std_org_id"])
+        p["ygt_name"] = org_meta.get("ygt_name", "")
+        p["area_name"] = org_meta.get("area_name", "")
         if hosp_kw and p["std_org_id"] != hosp_kw and p["hospital"] != hosp_kw:
             continue
 

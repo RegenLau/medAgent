@@ -2526,6 +2526,17 @@ class PharmacyWorkbenchTests(unittest.TestCase):
             self.assertGreater(aud_before["summary"]["sampled_prescriptions"], 0)
             self.assertGreater(aud_before["summary"]["monograph_issue_count"], 0)
             self.assertGreater(aud_before["summary"]["provincial_rule_hits"], 0)
+            flagged_sample = next(
+                (r for r in aud_before["flagged_prescriptions"] if r["id"] == "MPRES-2611-01"),
+                None,
+            )
+            self.assertIsNotNone(flagged_sample)
+            self.assertIn("区域审方中心", flagged_sample["regional_review"]["center_name"])
+            self.assertEqual(flagged_sample["regional_review"]["system_result"], "系统黑灯拦截")
+            self.assertEqual(flagged_sample["regional_review"]["system_warn_level"], "禁用")
+            all_list = prov_client.get("/api/prescription-audit/prescriptions?scope=hubei&month=2026-11&track=normal").json()
+            self.assertGreater(len(all_list["items"]), 0)
+            self.assertEqual(all_list["items"][0]["regional_review"]["system_result"], "初审通过")
             baseline_enabled_rules = aud_before["summary"]["enabled_rules_count"]
             self.assertGreaterEqual(baseline_enabled_rules, 257)
             hits_before = aud_before["summary"]["provincial_rule_hits"]

@@ -62,6 +62,32 @@ export default function PrescriptionSheetPage({
   const matchedRules = record.matched_rules || [];
   const rxMeta = resolvePrescriptionBadge(record);
   const dosageExcerpt = extractMonographDosageExcerpt(record.dosage);
+  const pharStatus = String(record.phar_status || "").trim() || "系统自动通过";
+  const regionalReview = record.regional_review || {
+    center_name: record.ygt_name ? `${record.ygt_name}区域审方中心` : "县域医共体区域审方中心",
+    system_result: !isFlagged
+      ? "初审通过"
+      : pharStatus.includes("系统拦截")
+        ? "系统黑灯拦截"
+        : pharStatus.includes("药师干预")
+          ? "弹窗警示 · 药师干预通过"
+          : "系统自动放行（未拦截）",
+    result_tone: !isFlagged ? "success" : pharStatus.includes("药师干预") ? "warning" : "error",
+    system_warn_level: !isFlagged
+      ? "合理"
+      : (record.drug_warn_level && record.drug_warn_level !== "合理"
+          ? record.drug_warn_level
+          : record.severity || "警示"),
+    phar_status: pharStatus,
+    detail: !isFlagged
+      ? "区域审方中心系统前置规则校验通过，自动放行发药。"
+      : pharStatus.includes("系统拦截")
+        ? "开方提交时触发区域审方中心强拦截规则，系统已阻断发药并退回临床医师作废重开。"
+        : pharStatus.includes("药师干预")
+          ? "开方时触发区域审方中心警示并转药师复核，经修改处方后放行。"
+          : "开方时区域系统自动通过，经省级双轨抽查复核检出。",
+    audit_date: record.pres_date || "",
+  };
   const patientSummary = [
     record.gender,
     record.age_group,
@@ -265,25 +291,64 @@ export default function PrescriptionSheetPage({
               }
               description={
                 isFlagged
-                  ? (record.gap_reason || record.monograph_basis || "该处方命中药品说明书或省级自定义审方红线，请结合院内处置结果复核。")
+                  ? (record.gap_reason || record.monograph_basis || "该处方命中药品说明书或省级自定义审方红线，请结合区域审方中心审核结果复核。")
                   : "药品说明书与当前生效的省级自定义审方规则核查均通过，未发现配伍禁忌、超适应症、重复用药或假医保码占位。"
               }
             />
 
+            <Card
+              size="small"
+              title="区域审方中心系统审核结果"
+              extra={
+                <Tag color={regionalReview.result_tone || "default"} style={{ marginInlineEnd: 0 }}>
+                  {regionalReview.system_result}
+                </Tag>
+              }
+            >
+              <Descriptions size="small" column={1} bordered>
+                <Descriptions.Item label="审方中心">{regionalReview.center_name}</Descriptions.Item>
+                <Descriptions.Item label="系统初审结论">
+                  <Space size={6} wrap>
+                    <Tag color={regionalReview.result_tone || "default"} style={{ marginInlineEnd: 0 }}>
+                      {regionalReview.system_result}
+                    </Tag>
+                    {regionalReview.system_warn_level && regionalReview.system_warn_level !== "合理" && (
+                      <Tag
+                        color={SEVERITY_COLORS[regionalReview.system_warn_level] || "warning"}
+                        style={{ marginInlineEnd: 0 }}
+                      >
+                        警示级别：{regionalReview.system_warn_level}
+                      </Tag>
+                    )}
+                    {regionalReview.audit_date && (
+                      <Text type="secondary" className="tabular-nums" style={{ fontSize: 12 }}>
+                        审方日期 {regionalReview.audit_date}
+                      </Text>
+                    )}
+                  </Space>
+                </Descriptions.Item>
+                <Descriptions.Item label="审方处置结果">
+                  <Text strong>{regionalReview.phar_status}</Text>
+                  {regionalReview.detail && (
+                    <div style={{ fontSize: 12.5, color: token.colorTextSecondary, marginTop: 4 }}>
+                      {regionalReview.detail}
+                    </div>
+                  )}
+                </Descriptions.Item>
+              </Descriptions>
+            </Card>
+
             {isFlagged && (
-              <Card size="small" title="核查结论与院内处置">
+              <Card size="small" title="省级双轨复核与说明书依据">
                 <Descriptions size="small" column={1} bordered>
                   <Descriptions.Item label="检出问题描述">
                     <Text strong style={{ color: token.colorError }}>{record.problem_summary}</Text>
                   </Descriptions.Item>
-                  <Descriptions.Item label="院内审方处置">
-                    <div style={{ fontWeight: 500 }}>{record.phar_status || "—"}</div>
-                    {record.gap_reason && (
-                      <div style={{ fontSize: 12.5, color: token.colorTextSecondary, marginTop: 4 }}>
-                        {record.gap_reason}
-                      </div>
-                    )}
-                  </Descriptions.Item>
+                  {record.gap_reason && (
+                    <Descriptions.Item label="规则触发说明">
+                      {record.gap_reason}
+                    </Descriptions.Item>
+                  )}
                   <Descriptions.Item label="说明书核查依据">
                     {record.monograph_basis || "—"}
                   </Descriptions.Item>
