@@ -530,7 +530,7 @@ def miniapp_pharmacist_ask(body: MiniappPharmacistAsk):
             "answer": sections[0]["content"],
             "sections": sections,
             "drug": None,
-            "citations": ["AI 数智人药师知识库 v3.1.26（当前已接入 19 个试点常用标准品规）"],
+            "citations": ["AI 数智人药师知识库 v3.1.26（当前已接入 22 个试点常用标准品规）"],
             "ddi_alerts": [],
             "followups": [
                 "服用头孢克肟颗粒后可以喝酒吗？",

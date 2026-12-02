@@ -378,39 +378,39 @@
         }
       ],
       "inventory_summary": {
-        "total_records": 114,
-        "filtered_count": 114,
+        "total_records": 132,
+        "filtered_count": 132,
         "unconfirmed_count": 0,
         "snapshot_available": true,
         "scenario": "baseline",
         "scenario_label": "常规基线",
         "surge_pct": 0,
-        "high_risk_count": 15,
-        "baseline_high_risk_count": 15,
+        "high_risk_count": 18,
+        "baseline_high_risk_count": 18,
         "delta_high_risk_count": 0,
         "newly_high_risk_count": 0,
-        "medium_risk_count": 10,
-        "alert_count": 25,
-        "baseline_alert_count": 25,
+        "medium_risk_count": 13,
+        "alert_count": 31,
+        "baseline_alert_count": 31,
         "delta_alert_count": 0,
         "escalated_count": 0,
         "zero_stock_count": 4,
         "near_expiry_count": 6,
         "cold_chain_alert_count": 3,
-        "total_forecast_14d_qty": 3875,
-        "total_restock_qty": 1164,
-        "baseline_total_restock_qty": 1164,
+        "total_forecast_14d_qty": 4530,
+        "total_restock_qty": 1475,
+        "baseline_total_restock_qty": 1475,
         "delta_restock_qty": 0,
-        "restock_variety_count": 10,
-        "total_transfer_cover_qty": 314,
-        "transfer_cover_item_count": 14,
-        "transfer_cover_rate": 27.0,
-        "total_net_procure_qty": 850,
-        "procure_item_count": 18,
-        "procure_variety_count": 4
+        "restock_variety_count": 13,
+        "total_transfer_cover_qty": 328,
+        "transfer_cover_item_count": 16,
+        "transfer_cover_rate": 22.2,
+        "total_net_procure_qty": 1147,
+        "procure_item_count": 26,
+        "procure_variety_count": 7
       },
       "matching_summary": {
-        "match_count": 14,
+        "match_count": 16,
         "priority_count": 9,
         "cross_alliance_count": 6,
         "cold_chain_match_count": 2,
@@ -905,17 +905,23 @@
         }
       ],
       "prescription_demand": {
-        "total_pres_count": 3124,
-        "total_disp_qty": 5249,
-        "pediatric_disp_qty": 2706,
+        "total_pres_count": 3626,
+        "total_disp_qty": 6102,
+        "pediatric_disp_qty": 3559,
         "elderly_disp_qty": 1061
       },
       "top_diagnoses": [
         {
           "diag_name": "急性上呼吸道感染",
           "diag_code": "J06.900",
-          "pres_count": 474,
-          "disp_qty": 1047.0
+          "pres_count": 401,
+          "disp_qty": 917.0
+        },
+        {
+          "diag_name": "流行性感冒",
+          "diag_code": "J11.100",
+          "pres_count": 366,
+          "disp_qty": 748.0
         },
         {
           "diag_name": "2型糖尿病",
@@ -936,12 +942,6 @@
           "disp_qty": 432.0
         },
         {
-          "diag_name": "流行性感冒",
-          "diag_code": "J11.100",
-          "pres_count": 228,
-          "disp_qty": 430.0
-        },
-        {
           "diag_name": "急性胃肠炎",
           "diag_code": "K52.900",
           "pres_count": 224,
@@ -951,8 +951,8 @@
       "pres_by_age": [
         {
           "age_group": "儿童",
-          "pres_count": 1425,
-          "disp_qty": 2706.0
+          "pres_count": 1927,
+          "disp_qty": 3559.0
         },
         {
           "age_group": "成人",
@@ -968,8 +968,13 @@
       "pres_by_category": [
         {
           "category_l1": "全身用抗感染药",
-          "drug_count": 3,
-          "disp_qty": 1153.0
+          "drug_count": 4,
+          "disp_qty": 1641.0
+        },
+        {
+          "category_l1": "消化道和代谢",
+          "drug_count": 6,
+          "disp_qty": 1033.0
         },
         {
           "category_l1": "肌肉骨骼系统",
@@ -987,11 +992,6 @@
           "disp_qty": 692.0
         },
         {
-          "category_l1": "消化道和代谢",
-          "drug_count": 4,
-          "disp_qty": 668.0
-        },
-        {
           "category_l1": "血液和造血器官",
           "drug_count": 2,
           "disp_qty": 451.0
@@ -1000,24 +1000,24 @@
       "monthly_pres_trend": [
         {
           "month": "2026-09",
-          "pediatric_pres_count": 815,
-          "total_disp_qty": 3302.0,
-          "pediatric_disp_qty": 1064.0,
-          "resp_antipyretic_qty": 1231.0
+          "pediatric_pres_count": 1134,
+          "total_disp_qty": 3692.0,
+          "pediatric_disp_qty": 1454.0,
+          "resp_antipyretic_qty": 1383.0
         },
         {
           "month": "2026-10",
-          "pediatric_pres_count": 1228,
-          "total_disp_qty": 4500.0,
-          "pediatric_disp_qty": 1884.0,
-          "resp_antipyretic_qty": 2012.0
+          "pediatric_pres_count": 1694,
+          "total_disp_qty": 5157.0,
+          "pediatric_disp_qty": 2541.0,
+          "resp_antipyretic_qty": 2378.0
         },
         {
           "month": "2026-11",
-          "pediatric_pres_count": 1425,
-          "total_disp_qty": 5249.0,
-          "pediatric_disp_qty": 2706.0,
-          "resp_antipyretic_qty": 2651.0
+          "pediatric_pres_count": 1927,
+          "total_disp_qty": 6102.0,
+          "pediatric_disp_qty": 3559.0,
+          "resp_antipyretic_qty": 3139.0
         }
       ]
     },
@@ -1166,36 +1166,36 @@
         }
       ],
       "inventory_summary": {
-        "total_records": 19,
-        "filtered_count": 19,
+        "total_records": 22,
+        "filtered_count": 22,
         "unconfirmed_count": 0,
         "snapshot_available": true,
         "scenario": "baseline",
         "scenario_label": "常规基线",
         "surge_pct": 0,
-        "high_risk_count": 4,
-        "baseline_high_risk_count": 4,
+        "high_risk_count": 5,
+        "baseline_high_risk_count": 5,
         "delta_high_risk_count": 0,
         "newly_high_risk_count": 0,
         "medium_risk_count": 1,
-        "alert_count": 5,
-        "baseline_alert_count": 5,
+        "alert_count": 6,
+        "baseline_alert_count": 6,
         "delta_alert_count": 0,
         "escalated_count": 0,
         "zero_stock_count": 1,
         "near_expiry_count": 2,
         "cold_chain_alert_count": 1,
-        "total_forecast_14d_qty": 1102,
-        "total_restock_qty": 457,
-        "baseline_total_restock_qty": 457,
+        "total_forecast_14d_qty": 1267,
+        "total_restock_qty": 565,
+        "baseline_total_restock_qty": 565,
         "delta_restock_qty": 0,
-        "restock_variety_count": 5,
+        "restock_variety_count": 6,
         "total_transfer_cover_qty": 87,
         "transfer_cover_item_count": 3,
-        "transfer_cover_rate": 19.0,
-        "total_net_procure_qty": 370,
-        "procure_item_count": 4,
-        "procure_variety_count": 4
+        "transfer_cover_rate": 15.4,
+        "total_net_procure_qty": 478,
+        "procure_item_count": 5,
+        "procure_variety_count": 5
       },
       "matching_summary": {
         "match_count": 3,
@@ -1260,6 +1260,24 @@
           "storage_label": "常温密封",
           "expiry_days_left": 277,
           "amend_date": "2024-08-19"
+        },
+        {
+          "dept_name": "鹤峰中心医院",
+          "std_drug_id": "YP-1020",
+          "common_name": "磷酸奥司他韦颗粒",
+          "spec": "15mg",
+          "pkg_unit": "盒",
+          "category_l1": "全身用抗感染药",
+          "inventory_num": 18,
+          "daily_demand": 7.76,
+          "estimated_cover_days": 2.3,
+          "forecast_14d_qty": 109,
+          "approved_in_transit_qty": 0,
+          "recommended_restock_qty": 108,
+          "risk_label": "断货高危",
+          "storage_label": "常温密封",
+          "expiry_days_left": 229,
+          "amend_date": "2025-09-02"
         },
         {
           "dept_name": "鹤峰中心医院",
@@ -1452,17 +1470,23 @@
       ],
       "spec_conversion_alerts": [],
       "prescription_demand": {
-        "total_pres_count": 794,
-        "total_disp_qty": 1571,
-        "pediatric_disp_qty": 788,
+        "total_pres_count": 910,
+        "total_disp_qty": 1811,
+        "pediatric_disp_qty": 1028,
         "elderly_disp_qty": 343
       },
       "top_diagnoses": [
         {
           "diag_name": "急性上呼吸道感染",
           "diag_code": "J06.900",
-          "pres_count": 106,
-          "disp_qty": 310.0
+          "pres_count": 100,
+          "disp_qty": 289.0
+        },
+        {
+          "diag_name": "流行性感冒",
+          "diag_code": "J11.100",
+          "pres_count": 109,
+          "disp_qty": 248.0
         },
         {
           "diag_name": "2型糖尿病",
@@ -1483,12 +1507,6 @@
           "disp_qty": 140.0
         },
         {
-          "diag_name": "流行性感冒",
-          "diag_code": "J11.100",
-          "pres_count": 56,
-          "disp_qty": 122.0
-        },
-        {
           "diag_name": "急性胃肠炎",
           "diag_code": "K52.900",
           "pres_count": 56,
@@ -1498,8 +1516,8 @@
       "pres_by_age": [
         {
           "age_group": "儿童",
-          "pres_count": 327,
-          "disp_qty": 788.0
+          "pres_count": 443,
+          "disp_qty": 1028.0
         },
         {
           "age_group": "成人",
@@ -1515,8 +1533,13 @@
       "pres_by_category": [
         {
           "category_l1": "全身用抗感染药",
-          "drug_count": 3,
-          "disp_qty": 334.0
+          "drug_count": 4,
+          "disp_qty": 468.0
+        },
+        {
+          "category_l1": "消化道和代谢",
+          "drug_count": 6,
+          "disp_qty": 309.0
         },
         {
           "category_l1": "肌肉骨骼系统",
@@ -1527,11 +1550,6 @@
           "category_l1": "内科（中成药）",
           "drug_count": 2,
           "disp_qty": 218.0
-        },
-        {
-          "category_l1": "消化道和代谢",
-          "drug_count": 4,
-          "disp_qty": 203.0
         },
         {
           "category_l1": "呼吸系统",
@@ -1547,32 +1565,32 @@
       "monthly_pres_trend": [
         {
           "month": "2026-09",
-          "pediatric_pres_count": 214,
-          "total_disp_qty": 1018.0,
-          "pediatric_disp_qty": 309.0,
-          "resp_antipyretic_qty": 373.0
+          "pediatric_pres_count": 304,
+          "total_disp_qty": 1130.0,
+          "pediatric_disp_qty": 421.0,
+          "resp_antipyretic_qty": 417.0
         },
         {
           "month": "2026-10",
-          "pediatric_pres_count": 291,
-          "total_disp_qty": 1385.0,
-          "pediatric_disp_qty": 555.0,
-          "resp_antipyretic_qty": 609.0
+          "pediatric_pres_count": 409,
+          "total_disp_qty": 1585.0,
+          "pediatric_disp_qty": 755.0,
+          "resp_antipyretic_qty": 721.0
         },
         {
           "month": "2026-11",
-          "pediatric_pres_count": 327,
-          "total_disp_qty": 1571.0,
-          "pediatric_disp_qty": 788.0,
-          "resp_antipyretic_qty": 770.0
+          "pediatric_pres_count": 443,
+          "total_disp_qty": 1811.0,
+          "pediatric_disp_qty": 1028.0,
+          "resp_antipyretic_qty": 904.0
         }
       ]
     }
   ],
-  "snapshot_id": "855b6adeca634f63",
+  "snapshot_id": "41d6b1621418ccdd",
   "files": {
-    "01_湖北省试点医共体_2026年11月红头月报.docx": "cb276cad61632245504367aae1f8341d031f024fd8827b336c6b6a0570049f39",
-    "02_鹤峰中心医院_2026年11月缺药与备药月报.docx": "10dea8d068575929f2612f0eafb639b688c8596bdbc988811052591661983f0d",
-    "03_湖北省试点医共体_儿科呼吸道用药专题研判简报.docx": "7f370028aa8dc29b5754073e6ec9bd09d7d1be3a4319e93355e6a7adf5aa7acd"
+    "01_湖北省试点医共体_2026年11月红头月报.docx": "d1aabd577e341220f079fb2fe86e8dd382df294b08d7a160c3fbd8bd37891280",
+    "02_鹤峰中心医院_2026年11月缺药与备药月报.docx": "8df361e31fb8493756efb57f7ef25ac248477ed9079ae5bf4a135b13dfcbbedf",
+    "03_湖北省试点医共体_儿科呼吸道用药专题研判简报.docx": "a74f4258177b39594bbdb93c18220d7c85b9876ace110af03f958ad6ad39ebaf"
   }
 }

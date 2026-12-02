@@ -1028,17 +1028,17 @@ class PharmacyWorkbenchTests(unittest.TestCase):
 
     def test_24_drug_catalog_excludes_hospital_prep_and_scopes_hospital_drugs(self):
         with TestClient(main.app) as client:
-            # 1. 公共标准目录不含院内制剂，仅保留 19 个带实拍图的上市商品药
+            # 1. 公共标准目录不含院内制剂，保留 22 个带实拍图的上市商品药（含磷酸奥司他韦、蒙脱石散、口服补液盐散(Ⅲ)）
             all_resp = client.get("/api/drugs")
             self.assertEqual(all_resp.status_code, 200)
             all_items = all_resp.json()["items"]
-            self.assertEqual(len(all_items), 19)
-            self.assertFalse(any(d["std_drug_id"] == "YP-1020" or d["drug_type"] == "3" for d in all_items))
+            self.assertEqual(len(all_items), 22)
+            self.assertFalse(any(d["drug_type"] == "3" for d in all_items))
             self.assertTrue(all(d.get("image_url", "").startswith("/drugs/") for d in all_items))
 
             west_items = client.get("/api/drugs?drug_type=1").json()["items"]
             tcm_items = client.get("/api/drugs?drug_type=2").json()["items"]
-            self.assertEqual(len(west_items) + len(tcm_items), 19)
+            self.assertEqual(len(west_items) + len(tcm_items), 22)
             self.assertEqual(len(tcm_items), 2)
 
             # 2. 未选择工作台身份访问单院目录应被拒绝
@@ -1049,7 +1049,7 @@ class PharmacyWorkbenchTests(unittest.TestCase):
             hf_resp = client.get("/api/drugs?org_id=hf_lead")
             self.assertEqual(hf_resp.status_code, 200)
             hf_items = {d["std_drug_id"]: d for d in hf_resp.json()["items"]}
-            self.assertEqual(len(hf_items), 19)
+            self.assertEqual(len(hf_items), 22)
             self.assertEqual(hf_items["YP-1001"]["std_org_id"], "hf_lead")
             self.assertEqual(hf_items["YP-1001"]["his_code"], "HIS-1001")
             self.assertEqual(hf_items["YP-1001"]["inventory_num"], 4.0)
@@ -1076,9 +1076,9 @@ class PharmacyWorkbenchTests(unittest.TestCase):
                 conn.execute("DELETE FROM ygt_drug_directory WHERE id=?", (removed_dir["id"],))
             try:
                 hf_rm_ids = {d["std_drug_id"] for d in client.get("/api/drugs?org_id=hf_rm").json()["items"]}
-                self.assertEqual(len(hf_rm_ids), 18)
+                self.assertEqual(len(hf_rm_ids), 21)
                 self.assertNotIn("YP-1019", hf_rm_ids)
-                self.assertEqual(len(client.get("/api/drugs").json()["items"]), 19)
+                self.assertEqual(len(client.get("/api/drugs").json()["items"]), 22)
             finally:
                 with db.get_conn() as conn:
                     conn.execute(
@@ -1187,13 +1187,13 @@ class PharmacyWorkbenchTests(unittest.TestCase):
 
         self.addCleanup(seed_data.seed_all, force_reset=True)
         template = seed_data.DRUG_CATALOG[0]
-        retired = dict(template, master=dict(template["master"], std_drug_id="YP-1020", release_type="院内制剂"))
+        retired = dict(template, master=dict(template["master"], std_drug_id="YP-1099", release_type="院内制剂"))
         with patch.object(seed_data, "ORGS_SEED", seed_data.ORGS_SEED[:4]), \
              patch.object(seed_data, "DRUG_CATALOG", [*seed_data.DRUG_CATALOG, retired]):
             seed_data.seed_all(force_reset=True)
             with TestClient(main.app) as patient, patch.object(analytics, "ACTIVE_DRUG_CATALOG", "drug_master"):
                 payload = {"std_org_id": "hf_lead", "age_group": "成人", "contact_phone": "13000000000"}
-                for sku in ("YP-1020", "YP-1001"):
+                for sku in ("YP-1099", "YP-1001"):
                     self.assertEqual(patient.post("/api/miniapp/shortages", json=dict(payload, std_drug_id=sku)).status_code, 201)
                 progress = "/api/miniapp/shortages?org_id=hf_lead"
                 before = patient.get(progress).json()["items"]
@@ -1204,9 +1204,9 @@ class PharmacyWorkbenchTests(unittest.TestCase):
         with TestClient(main.app) as upgraded:
             upgraded.cookies.update(patient.cookies)
             self.assertEqual(upgraded.get(progress).json()["items"], before)
-            self.assertEqual(upgraded.get("/api/monographs/YP-1020").json()["master"]["std_drug_id"], "YP-1020")
-            self.assertNotIn("YP-1020", {r["std_drug_id"] for r in upgraded.get("/api/drugs").json()["items"]})
-            self.assertEqual(upgraded.post("/api/miniapp/shortages", json=dict(payload, std_drug_id="YP-1020")).status_code, 422)
+            self.assertEqual(upgraded.get("/api/monographs/YP-1099").json()["master"]["std_drug_id"], "YP-1099")
+            self.assertNotIn("YP-1099", {r["std_drug_id"] for r in upgraded.get("/api/drugs").json()["items"]})
+            self.assertEqual(upgraded.post("/api/miniapp/shortages", json=dict(payload, std_drug_id="YP-1099")).status_code, 422)
         with db.get_conn() as conn:
             for org in ("hf_zm", "tc_ms"):
                 for table in ("his_hos_drug_inventory", "ygt_drug_directory", "outp_pres_detail_clean", "audit_intervention_summary"):
@@ -1416,7 +1416,7 @@ class PharmacyWorkbenchTests(unittest.TestCase):
         with db.get_conn() as conn:
             conn.execute("UPDATE ygt_surplus_detail SET r_add_time='2026-10-20' WHERE id='SUR-004'")
         self.assertIsNone(next(r for r in analytics.list_surplus_reports("hubei", month="2026-10") if r["id"] == "SUR-004")["current_stock"])
-        for scope, period, expected in (("hubei", "2026-09", "本期缺少库存快照"), ("hubei", "2026-11", "可撮合 14 组"),
+        for scope, period, expected in (("hubei", "2026-09", "本期缺少库存快照"), ("hubei", "2026-11", "可撮合 16 组"),
                                         ("tc_lead", "2026-11", "可撮合 0 组")):
             out = report_service.export_topic_brief(scope=scope, month=period, title="库存复核", question="核对库存",
                         answer="请按本期已上报的库存快照核对可调余量。", tools_used=[], monograph_citations=[])
@@ -1449,7 +1449,7 @@ class PharmacyWorkbenchTests(unittest.TestCase):
             self.assertEqual(manifest["facts"][0], analytics.build_monthly_facts("hubei"))
             with zipfile.ZipFile(root / report_service.SAMPLE_FILES[0]) as z:
                 doc = z.read("word/document.xml").decode()
-                for text in ("可撮合 14 组", "处方 3124 张", "发药 5249 包装", "在途调拨 2 单"):
+                for text in ("可撮合 16 组", "处方 3626 张", "发药 6102 包装", "在途调拨 2 单"):
                     self.assertIn(text, doc)
             report_service.generate_takeaway_samples(force=False)
             self.assertEqual(len(list((root / report_service.SAMPLE_ARCHIVE).iterdir())), 1)
@@ -1462,11 +1462,11 @@ class PharmacyWorkbenchTests(unittest.TestCase):
     def test_38_pediatric_distinct_prescriptions_and_packages(self):
         facts = analytics.build_monthly_facts("hubei")
         trend = facts["monthly_pres_trend"]
-        self.assertEqual([(r["pediatric_pres_count"], r["pediatric_disp_qty"]) for r in (trend[0], trend[-1])], [(815, 1064), (1425, 2706)])
+        self.assertEqual([(r["pediatric_pres_count"], r["pediatric_disp_qty"]) for r in (trend[0], trend[-1])], [(1134, 1454), (1927, 3559)])
         wording = report_service.pediatric_trend_text(trend, "2026-11")
-        for detail in ("815 张", "1425 张", "74.8%", "1064 包装", "2706 包装", "154.3%"):
+        for detail in ("1134 张", "1927 张", "69.9%", "1454 包装", "3559 包装", "144.8%"):
             self.assertIn(detail, wording)
-        self.assertNotIn("1425 张", report_service.pediatric_trend_text(trend, "2026-10"))
+        self.assertNotIn("1927 张", report_service.pediatric_trend_text(trend, "2026-10"))
         changed = [dict(trend[0], pediatric_pres_count=0, pediatric_disp_qty=100), dict(trend[-1], pediatric_pres_count=2, pediatric_disp_qty=80)]
         word = report_service.pediatric_trend_text(changed, "2026-11")
         self.assertIn("基期为零", word)
@@ -1577,7 +1577,7 @@ class PharmacyWorkbenchTests(unittest.TestCase):
         facts = manifest["facts"][0]
         self.assertEqual(facts, analytics.build_monthly_facts("hubei"))
         self.assertEqual((facts["matching_summary"]["match_count"], facts["prescription_demand"]["total_pres_count"],
-                          facts["prescription_demand"]["total_disp_qty"]), (14,3124,5249))
+                          facts["prescription_demand"]["total_disp_qty"]), (16, 3626, 6102))
         with db.get_conn() as conn:
             conn.execute("UPDATE ygt_dispatch_apply SET in_quantity=30, warehouse_time='2026-11-28' WHERE id='DSP-003'")
         with TestClient(main.app) as client:
@@ -2526,7 +2526,8 @@ class PharmacyWorkbenchTests(unittest.TestCase):
             self.assertGreater(aud_before["summary"]["sampled_prescriptions"], 0)
             self.assertGreater(aud_before["summary"]["monograph_issue_count"], 0)
             self.assertGreater(aud_before["summary"]["grassroots_gap_types"], 0)
-            self.assertEqual(aud_before["summary"]["enabled_rules_count"], 6)
+            baseline_enabled_rules = aud_before["summary"]["enabled_rules_count"]
+            self.assertGreaterEqual(baseline_enabled_rules, 263)
             hits_before = aud_before["summary"]["provincial_rule_hits"]
 
             # 仅省级管理员可增改省级规则，市级越权应 403
@@ -2560,7 +2561,7 @@ class PharmacyWorkbenchTests(unittest.TestCase):
             new_rule_id = created_rule.json()["item"]["id"]
 
             aud_after_add = prov_client.get("/api/prescription-audit?scope=hubei&month=2026-11").json()
-            self.assertEqual(aud_after_add["summary"]["enabled_rules_count"], 7)
+            self.assertEqual(aud_after_add["summary"]["enabled_rules_count"], baseline_enabled_rules + 1)
             self.assertGreater(aud_after_add["summary"]["provincial_rule_hits"], hits_before)
 
             toggled = prov_client.patch(f"/api/audit-rules/{new_rule_id}", json={"enabled": False})
@@ -2568,7 +2569,7 @@ class PharmacyWorkbenchTests(unittest.TestCase):
             self.assertFalse(toggled.json()["item"]["enabled"])
 
             aud_after_off = prov_client.get("/api/prescription-audit?scope=hubei&month=2026-11").json()
-            self.assertEqual(aud_after_off["summary"]["enabled_rules_count"], 6)
+            self.assertEqual(aud_after_off["summary"]["enabled_rules_count"], baseline_enabled_rules)
             self.assertEqual(aud_after_off["summary"]["provincial_rule_hits"], hits_before)
 
             # 4. 2.3.1 五大症候群预警
@@ -2713,13 +2714,13 @@ class PharmacyWorkbenchTests(unittest.TestCase):
             self.assertEqual(prov_client.post("/api/session", json={"scope": "hubei"}).status_code, 200)
             self.assertEqual(city_client.post("/api/session", json={"scope": "CITY_4228"}).status_code, 200)
 
-            # 1. 目录治理无 60 条截断，6 家医院每家均完整返回 19 条目录
+            # 1. 目录治理无 60 条截断，6 家医院每家均完整返回 22 条目录
             gov = prov_client.get("/api/catalog-governance?scope=hubei").json()
             self.assertEqual(len(gov["items"]), gov["summary"]["total_records"])
-            self.assertEqual(len(gov["items"]), 114)
+            self.assertEqual(len(gov["items"]), 132)
             counts_by_org = Counter(it["std_org_id"] for it in gov["items"])
             self.assertEqual(len(counts_by_org), 6)
-            self.assertTrue(all(v == 19 for v in counts_by_org.values()))
+            self.assertTrue(all(v == 22 for v in counts_by_org.values()))
 
             # 2. 处方抽查解除 25 条截断 + 分页接口覆盖全量 3124 条及完整详情字段
             aud = prov_client.get("/api/prescription-audit?scope=hubei&month=2026-11").json()
@@ -2817,15 +2818,15 @@ class PharmacyWorkbenchTests(unittest.TestCase):
                 422,
             )
 
-            # 把发热呼吸道红牌阈值提高至 45%/40%，实时从红色高预警降为橙色关注
+            # 把发热呼吸道红牌阈值提高至 55%/40%，实时从红色高预警降为橙色关注
             upd = prov_client.patch(
                 "/api/syndrome-rules/respiratory_fever",
                 json={
-                    "red_yoy_pct": 45.0,
+                    "red_yoy_pct": 55.0,
                     "red_mom_pct": 40.0,
                     "amber_yoy_pct": 18.0,
                     "amber_mom_pct": 15.0,
-                    "sentinel_drugs": ["布洛芬混悬液", "阿奇霉素干混悬剂", "奥司他韦颗粒"],
+                    "sentinel_drugs": ["布洛芬混悬液", "阿奇霉素干混悬剂", "磷酸奥司他韦颗粒"],
                 },
             )
             self.assertEqual(upd.status_code, 200)
@@ -2835,7 +2836,7 @@ class PharmacyWorkbenchTests(unittest.TestCase):
             syn_after = prov_client.get("/api/syndrome-warning?scope=hubei&month=2026-11").json()
             resp_item = next(s for s in syn_after["syndromes"] if s["syndrome_code"] == "respiratory_fever")
             self.assertEqual(resp_item["alert_level"], "amber")
-            self.assertIn("奥司他韦颗粒", resp_item["sentinel_drugs"])
+            self.assertIn("磷酸奥司他韦颗粒", resp_item["sentinel_drugs"])
 
             # 暂停腹泻症候群监测
             pause_syn = prov_client.patch("/api/syndrome-rules/diarrhea", json={"enabled": False})
@@ -2906,6 +2907,217 @@ class PharmacyWorkbenchTests(unittest.TestCase):
             self.assertEqual(len(media_pngs), 3)
             self.assertIn("各医疗机构基药配备率与数量占比对标", doc_xml)
             self.assertIn("高金额非基本药物使用 Top 5", doc_xml)
+
+    def test_56_hubei_batch1_43_drug_audit_rules_and_monitored_hits(self):
+        """验证《湖北省医疗机构自定义审方规则库（第一批）》43种药品257条细则完整性、实时命中、编辑启停、MCP检索与基线零回归。"""
+        from backend import agent_app, dsh_agent, hubei_audit_rules_batch1, mcp_server
+
+        self.addCleanup(seed_data.seed_all, force_reset=True)
+        with TestClient(agent_app.app) as client:
+            self.assertEqual(client.post("/api/session", json={"scope": "hubei"}).status_code, 200)
+
+            # 1. 全量规则接口：43种第一批药品 + 257条细则 + 6条基层通用 = 263条，含官方文档元数据与 10 类规则类型
+            rules_resp = client.get("/api/audit-rules").json()
+            items = rules_resp["items"]
+            self.assertEqual(len(items), 263)
+            self.assertEqual(rules_resp["doc_meta"]["drug_count"], 43)
+            self.assertIn("不替代药师处方审核主体责任", rules_resp["doc_meta"]["disclaimer"])
+            self.assertIn("须由医师修改处方后方可通过", rules_resp["doc_meta"]["popup_setting_note"])
+
+            b1_items = [r for r in items if r["rule_batch"] == "batch1_monitored"]
+            self.assertEqual(len(b1_items), 257)
+            b1_seqs = sorted({r["drug_seq"] for r in b1_items})
+            self.assertEqual(b1_seqs, list(range(1, 44)))
+            self.assertEqual(
+                {r["drug_seq"]: r["drug_generic_name"] for r in b1_items}[1],
+                "依达拉奉",
+            )
+            self.assertEqual(
+                {r["drug_seq"]: r["drug_generic_name"] for r in b1_items}[31],
+                "棓丙酯",
+            )
+            self.assertEqual(
+                {r["drug_seq"]: r["drug_generic_name"] for r in b1_items}[43],
+                "地佐辛",
+            )
+            self.assertEqual(
+                set(hubei_audit_rules_batch1.OFFICIAL_RULE_TYPES),
+                {r["category"] for r in b1_items},
+            )
+            self.assertTrue(all(r["popup_type"] in ("拦截", "拦截/警示", "警示") for r in b1_items))
+            self.assertTrue(all(bool(r["reference_basis"].strip()) for r in b1_items))
+
+            # 2. 按批次、药品、弹框类型筛选
+            om_resp = client.get("/api/audit-rules?batch=batch1_monitored&drug=奥美拉唑").json()
+            self.assertEqual(len(om_resp["items"]), 14)
+            ic_resp = client.get("/api/audit-rules?batch=batch1_monitored&popup_type=拦截").json()
+            self.assertEqual(len(ic_resp["items"]), 27)
+
+            # 3. 处方双轨抽查：10条第一批代表规则全部实时命中（含盐基归一化命中头孢哌酮钠舒巴坦钠），暂停后立即清零
+            aud = client.get("/api/prescription-audit?scope=hubei&month=2026-11").json()
+            self.assertEqual(aud["summary"]["batch1_drug_count"], 43)
+            self.assertEqual(aud["summary"]["batch1_rule_count"], 257)
+            hit_map = {r["rule_code"]: r["hit_count"] for r in aud["provincial_rules"] if r["hit_count"] > 0}
+            for code in (
+                "HB1-01-03",
+                "HB1-01-06",
+                "HB1-10-03",
+                "HB1-12-03",
+                "HB1-18-03",
+                "HB1-20-01",
+                "HB1-20-05",
+                "HB1-27-03",
+                "HB1-42-01",
+                "HB1-43-03",
+            ):
+                self.assertGreater(hit_map.get(code, 0), 0, msg=f"预期第一批规则 {code} 命中")
+
+            # 省预置第一批规则不可删除，但支持暂停/启动与编辑长文本提示内容及弹框类型
+            self.assertEqual(client.delete("/api/audit-rules/RULE-HB1-01-03").status_code, 400)
+            paused = client.patch("/api/audit-rules/RULE-HB1-01-03", json={"enabled": False})
+            self.assertEqual(paused.status_code, 200)
+            aud_paused = client.get("/api/prescription-audit?scope=hubei&month=2026-11").json()
+            r_paused = next(r for r in aud_paused["provincial_rules"] if r["id"] == "RULE-HB1-01-03")
+            self.assertFalse(r_paused["enabled"])
+            self.assertEqual(r_paused["hit_count"], 0)
+
+            long_desc = "①" + ("重点监控合理用药长文本审方口径核对说明；" * 25)
+            edited = client.patch(
+                "/api/audit-rules/RULE-HB1-20-01",
+                json={
+                    "popup_type": "拦截/警示",
+                    "condition_desc": long_desc,
+                    "reference_basis": "说明书；《质子泵抑制剂临床应用指导原则》（2020年）",
+                },
+            )
+            self.assertEqual(edited.status_code, 200)
+            self.assertEqual(edited.json()["item"]["popup_type"], "拦截/警示")
+            self.assertEqual(edited.json()["item"]["severity"], "重度")
+            self.assertEqual(edited.json()["item"]["condition_desc"], long_desc)
+
+            # 4. 智能体 MCP 工具检索与公开来源清洗
+            orig_scope = mcp_server.SCOPE
+            try:
+                mcp_server.SCOPE = "hubei"
+                q_rules = mcp_server.query_provincial_audit_rules(drug_keyword="地佐辛")
+                self.assertEqual(q_rules["matched_count"], 4)
+                self.assertTrue(any(it["category"] == "特殊药品处方量" for it in q_rules["items"]))
+
+                q_sample = mcp_server.query_prescription_audit_sample(month="2026-11")
+                self.assertLessEqual(len(q_sample["provincial_rules"]), 25)
+                self.assertEqual(q_sample["provincial_rules_overview"]["batch1_drug_count"], 43)
+
+                m_dez = mcp_server.lookup_drug_monograph(keyword="地佐辛")
+                self.assertTrue(m_dez["found"])
+                self.assertEqual(m_dez["std_drug_id"], "YP-2008")
+                self.assertEqual(len(m_dez["provincial_audit_rules"]), 4)
+
+                m_pir = mcp_server.lookup_drug_monograph(keyword="吡拉西坦")
+                self.assertTrue(m_pir["found"])
+                self.assertEqual(len(m_pir["provincial_audit_rules"]), 9)
+            finally:
+                mcp_server.SCOPE = orig_scope
+
+            cleaned = dsh_agent.sanitize_public_text(
+                "依据 `mcp__pharmacy__query_provincial_audit_rules` 与 `monitored_audit_prescriptions` 核查。"
+            )
+            self.assertNotIn("query_provincial_audit_rules", cleaned)
+            self.assertNotIn("monitored_audit_prescriptions", cleaned)
+            self.assertIn("湖北省医疗机构自定义审方规则库（第一批）", cleaned)
+
+            # 5. 重点监控抽查品规与抽查样本严格隔离，不污染门急诊月度基线、基础目录和目录治理表
+            facts = analytics.build_monthly_facts("hubei")
+            with db.get_conn() as conn:
+                outp_nov_pres = conn.execute(
+                    "SELECT COUNT(DISTINCT pres_no) FROM outp_pres_detail_clean WHERE pres_date BETWEEN '2026-11-01' AND '2026-11-28'"
+                ).fetchone()[0]
+                mon_nov_pres = conn.execute(
+                    "SELECT COUNT(DISTINCT pres_no) FROM monitored_audit_prescriptions WHERE pres_date BETWEEN '2026-11-01' AND '2026-11-28'"
+                ).fetchone()[0]
+            self.assertEqual(mon_nov_pres, 16)
+            self.assertEqual(facts["prescription_demand"]["total_pres_count"], outp_nov_pres)
+            self.assertEqual(aud["summary"]["sampled_prescriptions"], outp_nov_pres + mon_nov_pres)
+
+            gov = client.get("/api/catalog-governance?scope=hubei").json()
+            self.assertFalse(any(str(it["std_drug_id"]).startswith("YP-20") for it in gov["items"]))
+            active_drugs = analytics.list_drugs()
+            self.assertFalse(any(str(d["std_drug_id"]).startswith("YP-20") for d in active_drugs))
+
+    def test_57_syndrome_indication_drugs_and_diagnosis_crosscheck(self):
+        """验证退烧药/抗病毒药/止泻药全库贯通、痛风药已剔除驱动排行、基层诊断偏离辅助核验与专题图表。"""
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        import zipfile
+        from backend import agent_app, charts, redhead_docx
+
+        with TestClient(agent_app.app) as client:
+            self.assertEqual(client.post("/api/session", json={"scope": "hubei"}).status_code, 200)
+
+            # 1. 三种新增标准哨点药具备完整 37 字段说明书与实拍药盒图
+            for did, expected_name, expected_license in (
+                ("YP-1020", "磷酸奥司他韦颗粒", "国药准字H20080763"),
+                ("YP-1021", "蒙脱石散", "国药准字H20000690"),
+                ("YP-1022", "口服补液盐散(Ⅲ)", "国药准字H20090205"),
+            ):
+                detail = analytics.get_monograph_detail(did)
+                self.assertIsNotNone(detail)
+                self.assertEqual(detail["master"]["common_name"], expected_name)
+                self.assertEqual(detail["master"]["license_info"], expected_license)
+                self.assertTrue(detail["master"]["image_url"].startswith("/drugs/"))
+                self.assertEqual(len(detail["fields_37"]), 37)
+
+            # 2. 五大症候群接口返回退烧药/抗病毒药/止泻药三类适应症异动与基层诊断核验
+            syn = client.get("/api/syndrome-warning?scope=hubei&month=2026-11").json()
+            groups = {g["group_code"]: g for g in syn["indication_groups"]}
+            self.assertEqual(set(groups.keys()), {"antipyretic", "antiviral", "antidiarrheal"})
+            self.assertGreater(groups["antiviral"]["yoy_pct"], 35.0)
+            self.assertGreater(groups["antipyretic"]["yoy_pct"], 35.0)
+            self.assertGreater(groups["antidiarrheal"]["yoy_pct"], 18.0)
+
+            dc = syn["diagnosis_crosscheck"]
+            self.assertGreater(dc["grassroots_vague_pct"], dc["lead_vague_pct"] + 15.0)
+            self.assertEqual(len(dc["by_group"]), 3)
+            for grp in syn["indication_groups"]:
+                self.assertGreater(
+                    grp["diagnosis_check"]["grassroots_vague_pct"],
+                    grp["diagnosis_check"]["lead_vague_pct"],
+                )
+
+            # 3. 驱动品规仅含症候群适应症相关药，彻底剔除痛风/慢病无关药，且完整覆盖三类核心适应症药
+            driver_ids = {d["std_drug_id"] for d in syn["top_driver_drugs"]}
+            self.assertNotIn("YP-1016", driver_ids)
+            self.assertNotIn("YP-1011", driver_ids)
+            self.assertNotIn("YP-1014", driver_ids)
+            for must_id in ("YP-1020", "YP-1001", "YP-1021", "YP-1022"):
+                self.assertIn(must_id, driver_ids)
+
+            # 4. 症候群专题图表含 3 张（含重点适应症与基层诊断核验图）并可无误嵌入 Word
+            syn_charts = charts.build_report_charts(
+                "hubei",
+                "2026-11",
+                skill="syndrome-warning-report",
+                tools_used=["query_syndrome_warning"],
+            )
+            self.assertEqual(len(syn_charts), 3)
+            self.assertIn("syndrome_indication_bar", [c["id"] for c in syn_charts])
+            facts = analytics.build_monthly_facts("hubei", "2026-11")
+            with TemporaryDirectory() as tmp:
+                out_docx = Path(tmp) / "syn_topic.docx"
+                redhead_docx.render_redhead_docx(
+                    out_docx,
+                    facts,
+                    {
+                        "title": "2026年11月五大症候群预警报告",
+                        "question": "生成全省 2026-11 五大症候群预警报告",
+                        "answer": "## 一、总体结论\n退烧药与抗病毒药触发红色高预警，止泻药触发橙色关注。",
+                        "tools_used": ["query_syndrome_warning"],
+                        "report_charts": syn_charts,
+                    },
+                    template_type="plain_report",
+                )
+                with zipfile.ZipFile(out_docx) as zf:
+                    media_pngs = [n for n in zf.namelist() if n.startswith("word/media/") and n.endswith(".png")]
+                self.assertEqual(len(media_pngs), 3)
 
 
 if __name__ == "__main__":

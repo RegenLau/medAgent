@@ -439,7 +439,7 @@ const HOSPITAL_WORK_SCENES = [
 const SKILL_PLACEHOLDERS = {
   "catalog-governance-check": "直接发送核查医疗机构药品目录清洗标注进展，或指定异常类型（如：聚焦医保码缺失与待复核项）",
   "prescription-audit-check": "直接发送开展说明书+省级自定义规则双轨处方抽查，探查基层审方中心规则缺陷",
-  "syndrome-warning-report": "直接发送生成本期五大症候群预警报告，按药品异动预测呼吸道与腹泻等疾病趋势",
+  "syndrome-warning-report": "直接发送生成本期五大症候群预警报告，聚焦退烧药、抗病毒药、止泻药异动并用基层诊断辅助核验",
   "delivery-performance-report": "直接发送生成本期固定模板供应商监测分析报告，或指定市州/配送企业（如：重点分析恩施州与武陵山医药）",
   "essential-drug-report": "直接发送生成本期基本药物配备使用情况分析报告，核查各级别医疗机构达标与非基药替代",
   "usage-anomaly-report": "直接发送生成本期固定模板用量异动报告，或指定说明书药理大类（如：聚焦呼吸系统与儿科用药）",
@@ -705,11 +705,11 @@ export default function AgentChatPane({
             skillId: "syndrome-warning-report",
           },
           {
-            text: `分析 ${month} 发热呼吸道与腹泻症候群驱动药品`,
+            text: `分析 ${month} 退烧药、抗病毒药与止泻药异动及基层诊断偏离`,
             skillId: "syndrome-warning-report",
           },
           {
-            text: `对比 ${month} 各区域症候群异动与下月预测`,
+            text: `对比 ${month} 各区域症候群异动与下月备药预测`,
             skillId: "syndrome-warning-report",
           },
         ];

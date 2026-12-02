@@ -21,6 +21,7 @@ if str(ROOT) not in sys.path:
 
 from backend.analytics import (
     build_monthly_facts,
+    find_drug_id_in_master,
     get_catalog_governance,
     get_delivery_performance,
     get_essential_drug_analysis,
@@ -35,6 +36,7 @@ from backend.analytics import (
     month_bounds,
     list_drugs,
     list_patient_shortages,
+    query_provincial_audit_rules_knowledge,
 )
 from backend.config import DEFAULT_MONTH, MONTHS, is_commission_scope
 
@@ -54,6 +56,7 @@ TOOL_LABELS = {
     "get_locked_monthly_facts": "读取本期锁定月度事实快照",
     "query_catalog_governance": "核查医疗机构药品目录清洗与数字人标注",
     "query_prescription_audit_sample": "双轨抽查处方（说明书+省自定义规则库）",
+    "query_provincial_audit_rules": "检索湖北省自定义审方规则库（第一批 43 种药品）",
     "query_syndrome_warning": "监测公卫五大症候群药品异动预警",
     "query_delivery_performance": "核查供应商配送完成率、时效与市州对比",
     "query_essential_drug_analysis": "分析国家基本药物配备率与使用占比",
@@ -141,7 +144,43 @@ def query_prescription_audit_sample(month: str = DEFAULT_MONTH, rule_id: str = "
         }
         for item in (res.get("flagged_prescriptions") or [])[:25]
     ]
-    compact = {**res, "flagged_prescriptions": compact_flagged}
+    all_rules = res.get("provincial_rules") or []
+    hit_or_custom = [r for r in all_rules if (r.get("hit_count") or 0) > 0 or not r.get("is_builtin")]
+    if rule_id.strip():
+        hit_or_custom = [
+            r for r in all_rules if r["id"] == rule_id.strip() or r["rule_code"] == rule_id.strip()
+        ] or hit_or_custom
+    compact_rules = [
+        {
+            "rule_code": r["rule_code"],
+            "rule_name": r["rule_name"],
+            "drug_generic_name": r.get("drug_generic_name", ""),
+            "category": r["category"],
+            "popup_type": r.get("popup_type", "警示"),
+            "severity": r["severity"],
+            "rule_batch": r.get("rule_batch", ""),
+            "enabled": r["enabled"],
+            "hit_count": r.get("hit_count", 0),
+            "condition_desc": (r.get("condition_desc") or "")[:240],
+            "reference_basis": (r.get("reference_basis") or "")[:180],
+        }
+        for r in sorted(hit_or_custom, key=lambda x: (-int(x.get("hit_count") or 0), x["rule_code"]))[:25]
+    ]
+    compact = {
+        **res,
+        "provincial_rules": compact_rules,
+        "provincial_rules_overview": {
+            "total_rules_count": sm.get("total_rules_count", len(all_rules)),
+            "enabled_rules_count": sm.get("enabled_rules_count", 0),
+            "batch1_drug_count": sm.get("batch1_drug_count", 43),
+            "batch1_rule_count": sm.get("batch1_rule_count", 0),
+            "grassroots_rule_count": sm.get("grassroots_rule_count", 0),
+            "custom_rule_count": sm.get("custom_rule_count", 0),
+            "intercept_rule_count": sm.get("intercept_rule_count", 0),
+            "tip": "如需查阅某重点监控药品的完整审方细则与参考依据，请调用 query_provincial_audit_rules。",
+        },
+        "flagged_prescriptions": compact_flagged,
+    }
     _record_trace(
         "query_prescription_audit_sample",
         {"month": m, "rule_id": rule_id},
@@ -152,8 +191,32 @@ def query_prescription_audit_sample(month: str = DEFAULT_MONTH, rule_id: str = "
 
 
 @_register_tool
+def query_provincial_audit_rules(
+    drug_keyword: str = "",
+    category: str = "",
+    popup_type: str = "",
+    batch: str = "",
+) -> dict[str, Any]:
+    """检索《湖北省医疗机构自定义审方规则库（第一批）》（43种重点监控药品）与基层通用规则的弹框类型、提示内容和参考依据。"""
+    res = query_provincial_audit_rules_knowledge(
+        drug_keyword=drug_keyword,
+        category=category,
+        popup_type=popup_type,
+        batch=batch,
+        limit=60,
+    )
+    _record_trace(
+        "query_provincial_audit_rules",
+        {"drug_keyword": drug_keyword, "category": category, "popup_type": popup_type, "batch": batch},
+        f"检索湖北省自定义审方规则库：命中 {res['matched_count']} 条规则（涉及 {res['matched_drug_count']} 种药品，第一批共 {res['batch1_drug_count']} 种）",
+        res,
+    )
+    return res
+
+
+@_register_tool
 def query_syndrome_warning(month: str = DEFAULT_MONTH) -> dict[str, Any]:
-    """药政管理 2.3.1：基于药品销量同环比异动开展公卫五大症候群预警与疾病趋势研判。"""
+    """药政管理 2.3.1：聚焦退烧药、抗病毒药、止泻药等适应症用药异动开展公卫五大症候群预警，处方诊断作辅助核验。"""
     m = month if month in MONTHS else DEFAULT_MONTH
     res = get_syndrome_warning(SCOPE, month=m)
     sm = res["summary"]
@@ -161,7 +224,11 @@ def query_syndrome_warning(month: str = DEFAULT_MONTH) -> dict[str, Any]:
     _record_trace(
         "query_syndrome_warning",
         {"month": m},
-        f"监测 {res['scope_name']} {m} 五大症候群（红牌高预警 {sm['red_count']}、橙牌关注 {sm['amber_count']}，领涨：{sm['lead_syndrome']}）",
+        (
+            f"监测 {res['scope_name']} {m} 五大症候群（红牌 {sm['red_count']}、橙牌 {sm['amber_count']}，"
+            f"领涨适应症用药：{sm.get('lead_indication_group') or sm['lead_syndrome']}，"
+            f"基层模糊/偏离诊断占 {sm.get('grassroots_vague_diag_pct', 0)}%）"
+        ),
         compact,
     )
     return compact
@@ -334,9 +401,21 @@ def lookup_drug_monograph(
     target_id = std_drug_id.strip()
     if not target_id and keyword.strip():
         hits = list_drugs(query=keyword.strip())
-        if not hits:
-            return {"found": False, "message": f"未在说明书库中匹配到「{keyword}」。"}
-        target_id = hits[0]["std_drug_id"]
+        if hits:
+            target_id = hits[0]["std_drug_id"]
+        else:
+            target_id = find_drug_id_in_master(keyword.strip()) or ""
+        if not target_id:
+            prov_hits = query_provincial_audit_rules_knowledge(drug_keyword=keyword.strip(), limit=20)
+            if prov_hits["matched_count"] > 0:
+                return {
+                    "found": True,
+                    "monograph_in_catalog": False,
+                    "message": f"未在试点医院基础目录找到「{keyword}」完整37项说明书，但在《湖北省医疗机构自定义审方规则库（第一批）》检索到 {prov_hits['matched_count']} 条官方审方规则。",
+                    "provincial_audit_rules": prov_hits["items"],
+                    "rule_doc_meta": prov_hits["doc_meta"],
+                }
+            return {"found": False, "message": f"未在说明书库与省级审方规则库中匹配到「{keyword}」。"}
     if not target_id:
         return {
             "found": True,
@@ -377,6 +456,11 @@ def lookup_drug_monograph(
         "ddi_rules": detail["ddi_rules"],
         "hospital_stocks": detail["hospital_stocks"],
     }
+    prov_lookup_kw = keyword.strip() or detail["master"]["common_name"]
+    prov_rules_match = query_provincial_audit_rules_knowledge(drug_keyword=prov_lookup_kw, limit=12)
+    if prov_rules_match["matched_count"] > 0:
+        res["provincial_audit_rules"] = prov_rules_match["items"]
+        res["rule_doc_meta"] = prov_rules_match["doc_meta"]
     org_for_check = check_substitution_for_org.strip()
     if not org_for_check and not is_commission_scope(SCOPE):
         org_for_check = SCOPE

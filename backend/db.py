@@ -455,23 +455,55 @@ CREATE TABLE IF NOT EXISTS catalog_governance_records (
     cleaned_at TEXT NOT NULL
 );
 
--- 22. 省级自定义处方审核规则库（支持卫健委端实时启停与新增规则，即时联动智能体抽查）
+-- 22. 省级自定义处方审核规则库（内置湖北省第一批 43 种重点监控药品规则与基层通用规则，支持实时启停与新增）
 CREATE TABLE IF NOT EXISTS provincial_audit_rules (
     id TEXT PRIMARY KEY,
     rule_code TEXT NOT NULL UNIQUE,
     rule_name TEXT NOT NULL,
-    category TEXT NOT NULL,             -- 重复用药 / 剂型禁忌 / 药物相互作用 / 超适应症 / 抗菌药监管 / 特殊人群与冷链
+    category TEXT NOT NULL,             -- 官方 10 类（适应症/药品用量/疗程/禁忌证/相互作用/溶媒选择/给药途径/特殊人群/皮试要求/特殊药品处方量）或基层通用分类
     severity TEXT NOT NULL,             -- 禁用 / 重度 / 警示
+    popup_type TEXT NOT NULL DEFAULT '警示', -- 拦截 / 拦截/警示 / 警示（省卫健委审方弹框口径）
     rule_source TEXT NOT NULL DEFAULT '湖北省卫健委自定义规则库',
+    rule_batch TEXT NOT NULL DEFAULT 'custom', -- batch1_monitored / grassroots_demo / custom
+    drug_seq INTEGER NOT NULL DEFAULT 0, -- 官方第一批序号 1-43，其余为 0
+    drug_generic_name TEXT NOT NULL DEFAULT '', -- 官方药品通用名称
     target_drug_keyword TEXT NOT NULL DEFAULT '',
     target_diag_keyword TEXT NOT NULL DEFAULT '',
     target_age_group TEXT NOT NULL DEFAULT '',
     condition_desc TEXT NOT NULL,
     action_advice TEXT NOT NULL,
+    reference_basis TEXT NOT NULL DEFAULT '说明书',
     enabled INTEGER NOT NULL DEFAULT 1,
     is_builtin INTEGER NOT NULL DEFAULT 1,
     updated_at TEXT NOT NULL,
     updated_by TEXT NOT NULL DEFAULT '省卫健委药政处'
+);
+
+-- 22b. 重点监控合理用药专题抽查处方样本表（独立于门急诊基础统计基线，专供双轨处方抽查与第一批 43 种规则实时命中演示）
+CREATE TABLE IF NOT EXISTS monitored_audit_prescriptions (
+    id TEXT PRIMARY KEY,
+    std_org_id TEXT NOT NULL REFERENCES orgs(std_org_id),
+    lic_no TEXT NOT NULL,
+    pres_no TEXT NOT NULL,
+    pres_date TEXT NOT NULL,
+    visit_type TEXT NOT NULL,
+    dept_name TEXT NOT NULL,
+    patient_hash TEXT NOT NULL,
+    gender TEXT NOT NULL,
+    age_group TEXT NOT NULL,
+    diag_name TEXT NOT NULL,
+    diag_code TEXT NOT NULL,
+    std_drug_id TEXT NOT NULL REFERENCES drug_master(std_drug_id),
+    raw_drug_code TEXT NOT NULL,
+    disp_qty REAL NOT NULL,
+    disp_unit TEXT NOT NULL,
+    pres_warn_level TEXT NOT NULL,
+    drug_warn_level TEXT NOT NULL,
+    drug_prob_type TEXT DEFAULT '',
+    rule_target_hint TEXT NOT NULL DEFAULT '',
+    phar_status TEXT NOT NULL,
+    is_narcotic TEXT DEFAULT '0',
+    is_psychotropic TEXT DEFAULT '0'
 );
 
 -- 23. 卫健委公卫监测：五大症候群药品异动预警表（基于药品销量异动研判疾病趋势）
@@ -520,6 +552,7 @@ CREATE INDEX IF NOT EXISTS idx_delivery_company ON drug_delivery_orders(order_mo
 CREATE INDEX IF NOT EXISTS idx_yoy_month_org ON drug_usage_yoy_baseline(stat_month, std_org_id);
 CREATE INDEX IF NOT EXISTS idx_gov_org_issue ON catalog_governance_records(std_org_id, issue_type);
 CREATE INDEX IF NOT EXISTS idx_syn_month_org ON syndrome_warning_snapshots(stat_month, std_org_id);
+CREATE INDEX IF NOT EXISTS idx_mon_pres_org_date ON monitored_audit_prescriptions(std_org_id, pres_date);
 """
 
 
@@ -548,6 +581,22 @@ def init_schema() -> None:
             conn.execute("ALTER TABLE drug_master ADD COLUMN is_essential_drug INTEGER NOT NULL DEFAULT 0")
         if "essential_batch" not in cols:
             conn.execute("ALTER TABLE drug_master ADD COLUMN essential_batch TEXT DEFAULT ''")
+
+        rule_cols = {r[1] for r in conn.execute("PRAGMA table_info(provincial_audit_rules)").fetchall()}
+        if "popup_type" not in rule_cols:
+            conn.execute("ALTER TABLE provincial_audit_rules ADD COLUMN popup_type TEXT NOT NULL DEFAULT '警示'")
+        if "reference_basis" not in rule_cols:
+            conn.execute("ALTER TABLE provincial_audit_rules ADD COLUMN reference_basis TEXT NOT NULL DEFAULT '说明书'")
+        if "rule_batch" not in rule_cols:
+            conn.execute("ALTER TABLE provincial_audit_rules ADD COLUMN rule_batch TEXT NOT NULL DEFAULT 'custom'")
+        if "drug_seq" not in rule_cols:
+            conn.execute("ALTER TABLE provincial_audit_rules ADD COLUMN drug_seq INTEGER NOT NULL DEFAULT 0")
+        if "drug_generic_name" not in rule_cols:
+            conn.execute("ALTER TABLE provincial_audit_rules ADD COLUMN drug_generic_name TEXT NOT NULL DEFAULT ''")
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_prov_rule_batch_seq ON provincial_audit_rules(rule_batch, drug_seq, rule_code)"
+        )
+
         conn.execute(
             """
             UPDATE reports

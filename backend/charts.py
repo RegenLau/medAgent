@@ -264,6 +264,7 @@ _TOOL_TO_THEME = {
     "query_delivery_performance": "delivery",
     "query_catalog_governance": "catalog",
     "query_prescription_audit_sample": "audit",
+    "query_provincial_audit_rules": "audit",
     "query_usage_anomaly": "usage",
     "query_supply_shortage": "inventory",
     "check_surplus_matching": "inventory",
@@ -419,7 +420,7 @@ def _charts_for_syndrome(scope: str, month: str) -> list[dict[str, Any]]:
             }
         )
 
-    return [
+    charts_out: list[dict[str, Any]] = [
         {
             "id": "syndrome_yoy_bar",
             "type": "bar",
@@ -450,6 +451,50 @@ def _charts_for_syndrome(scope: str, month: str) -> list[dict[str, Any]]:
             "data": trend_rows,
         },
     ]
+
+    ind_groups = data.get("indication_groups") or []
+    if ind_groups:
+        ind_max = max(45.0, red_yoy + 8.0, *(abs(float(g.get("yoy_pct") or 0)) for g in ind_groups))
+        ind_items = []
+        for g in sorted(ind_groups, key=lambda x: -(float(x.get("yoy_pct") or 0))):
+            lvl = g.get("alert_level") or "normal"
+            tone = "red" if lvl == "red" else "amber" if lvl == "amber" else "green"
+            yoy = float(g.get("yoy_pct") or 0.0)
+            mom = g.get("mom_pct")
+            mom_txt = f"{'+' if (mom or 0) > 0 else ''}{mom}%" if mom is not None else "—"
+            dc = g.get("diagnosis_check") or {}
+            ind_items.append(
+                {
+                    "label": f"{g['group_name']}（{g.get('group_tag', '')}）",
+                    "value": round(max(0.0, yoy), 1),
+                    "raw_value": round(yoy, 1),
+                    "display": f"{'+' if yoy > 0 else ''}{yoy:.1f}%",
+                    "sub": (
+                        f"当月 {g.get('current_qty', 0)} · 环比 {mom_txt} · "
+                        f"基层笼统/偏离诊断 {dc.get('grassroots_vague_pct', 0)}%（牵头院 {dc.get('lead_vague_pct', 0)}%）"
+                    ),
+                    "tone": tone,
+                    "color": _THEME_PALETTE[tone],
+                }
+            )
+        charts_out.append(
+            {
+                "id": "syndrome_indication_bar",
+                "type": "bar",
+                "wide": True,
+                "title": "重点适应症用药（退烧 / 抗病毒 / 止泻）异动与基层诊断核验",
+                "subtitle": "对症用药为主预警锚点 · 处方诊断仅作辅助核验以规避基层错诊断干扰",
+                "unit": "%",
+                "max": round(ind_max, 1),
+                "thresholds": [
+                    {"value": red_yoy, "label": f"红线 {red_yoy:g}%", "color": "#dc2626"},
+                    {"value": amber_yoy, "label": f"橙线 {amber_yoy:g}%", "color": "#d97706"},
+                ],
+                "items": ind_items,
+            }
+        )
+
+    return charts_out
 
 
 def _charts_for_essential(scope: str, month: str) -> list[dict[str, Any]]:

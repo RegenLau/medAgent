@@ -1248,6 +1248,120 @@ body,
   }
 }
 
+/* 三类重点适应症用药异动卡（退烧药 / 抗病毒药 / 止泻药） */
+.wb-indication-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.wb-indication-tile {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--wb-surface-sub, #f8fafc);
+  border: 1px solid var(--wb-border, rgba(15, 23, 42, 0.07));
+  transition: border-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.wb-indication-tile:hover {
+  border-color: rgba(0, 113, 227, 0.28);
+  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.05);
+}
+
+.wb-indication-tile--red {
+  border-color: rgba(220, 38, 38, 0.22);
+  background: linear-gradient(180deg, rgba(254, 242, 242, 0.65) 0%, #ffffff 100%);
+}
+
+.wb-indication-tile--amber {
+  border-color: rgba(217, 119, 6, 0.22);
+  background: linear-gradient(180deg, rgba(255, 251, 235, 0.72) 0%, #ffffff 100%);
+}
+
+.wb-indication-drugs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.wb-indication-drug-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid rgba(0, 113, 227, 0.18);
+  background: rgba(255, 255, 255, 0.9);
+  color: var(--wb-accent, #0071e3);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 0.14s ease, border-color 0.14s ease;
+}
+
+.wb-indication-drug-chip:hover {
+  background: rgba(0, 113, 227, 0.08);
+  border-color: rgba(0, 113, 227, 0.36);
+}
+
+.wb-indication-diag-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed rgba(15, 23, 42, 0.09);
+  font-size: 11.5px;
+  color: var(--wb-text-2, #475569);
+  white-space: nowrap;
+}
+
+.wb-wrap-head-card > .ant-card-head {
+  height: auto;
+  min-height: 44px;
+  padding-block: 8px;
+}
+
+.wb-wrap-head-card > .ant-card-head .ant-card-head-wrapper {
+  flex-wrap: wrap;
+  row-gap: 6px;
+  column-gap: 12px;
+}
+
+.wb-wrap-head-card > .ant-card-head .ant-card-head-title {
+  flex: 0 0 auto;
+  padding: 0;
+}
+
+.wb-wrap-head-card > .ant-card-head .ant-card-extra {
+  margin-inline-start: auto;
+  padding: 0;
+}
+
+.wb-method-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: rgba(0, 113, 227, 0.05);
+  border: 1px solid rgba(0, 113, 227, 0.14);
+  font-size: 12.5px;
+  color: var(--wb-text, #0f172a);
+}
+
+@media (max-width: 1024px) {
+  .wb-indication-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
 /* 详情抽屉内 4 列核心指标条（防数字换行截断） */
 .wb-drawer-kpis {
   display: grid;
@@ -2950,4 +3064,109 @@ body,
   .redhead-paper {
     padding: 24px 18px;
   }
+}
+
+/* 湖北省自定义审方规则库（第一批 43 种药品）文档条与按药品分组面板 */
+.wb-rule-doc-banner {
+  padding: 10px 14px;
+  margin-bottom: 10px;
+  border-radius: 10px;
+  border: 1px solid rgba(0, 113, 227, 0.16);
+  background: linear-gradient(180deg, rgba(0, 113, 227, 0.045), rgba(0, 113, 227, 0.02));
+}
+
+.wb-dark .wb-rule-doc-banner {
+  border-color: rgba(77, 163, 255, 0.24);
+  background: rgba(77, 163, 255, 0.08);
+}
+
+.wb-rule-doc-detail {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed rgba(0, 113, 227, 0.2);
+  font-size: 12px;
+  line-height: 1.65;
+  color: var(--ant-color-text-secondary);
+}
+
+.wb-rule-drug-collapse {
+  background: transparent;
+  border: none;
+}
+
+.wb-rule-drug-collapse .ant-collapse-item {
+  margin-bottom: 10px;
+  border: 1px solid var(--ant-color-border-secondary) !important;
+  border-radius: 10px !important;
+  overflow: hidden;
+  background: var(--ant-color-bg-container);
+}
+
+.wb-rule-drug-collapse .ant-collapse-item:last-child {
+  margin-bottom: 0;
+}
+
+.wb-rule-drug-collapse .ant-collapse-header {
+  padding: 10px 14px !important;
+  align-items: center !important;
+  background: rgba(15, 23, 42, 0.018);
+}
+
+.wb-dark .wb-rule-drug-collapse .ant-collapse-header {
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.wb-rule-drug-collapse .ant-collapse-content {
+  border-top: 1px solid var(--ant-color-border-secondary);
+}
+
+.wb-rule-drug-collapse .ant-collapse-content-box {
+  padding: 0 !important;
+}
+
+.wb-rule-seq-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 28px;
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 6px;
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.wb-rule-seq-badge.is-batch1 {
+  background: rgba(0, 113, 227, 0.1);
+  color: #0071e3;
+}
+
+.wb-dark .wb-rule-seq-badge.is-batch1 {
+  background: rgba(77, 163, 255, 0.18);
+  color: #60a5fa;
+}
+
+.wb-rule-seq-badge.is-extra {
+  background: rgba(100, 116, 139, 0.12);
+  color: var(--ant-color-text-secondary);
+}
+
+.wb-rule-prompt-cell {
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--ant-color-text);
+  word-break: break-word;
+  white-space: pre-wrap;
+}
+
+.wb-rule-ref-cell {
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--ant-color-text-secondary);
+  word-break: break-word;
+}
+
+th.wb-th-nowrap {
+  white-space: nowrap !important;
 }

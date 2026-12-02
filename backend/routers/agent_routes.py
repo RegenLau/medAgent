@@ -199,26 +199,32 @@ def delivery_performance(
 
 
 class ProvincialRuleCreate(BaseModel):
-    rule_name: str = Field(min_length=2, max_length=60)
-    category: str = Field(default="自定义监管", max_length=30)
-    severity: Literal["禁用", "重度", "警示"] = "警示"
+    rule_name: str = Field(min_length=2, max_length=80)
+    category: str = Field(default="适应症", max_length=30)
+    severity: Literal["禁用", "重度", "警示", ""] = ""
+    popup_type: Literal["拦截", "拦截/警示", "警示", ""] = ""
+    drug_generic_name: str = Field(default="", max_length=40)
     target_drug_keyword: str = Field(default="", max_length=40)
     target_diag_keyword: str = Field(default="", max_length=40)
     target_age_group: str = Field(default="", max_length=10)
-    condition_desc: str = Field(min_length=4, max_length=300)
-    action_advice: str = Field(default="", max_length=240)
+    condition_desc: str = Field(min_length=4, max_length=4000)
+    action_advice: str = Field(default="", max_length=1000)
+    reference_basis: str = Field(default="说明书", max_length=1000)
 
 
 class ProvincialRuleUpdate(BaseModel):
     enabled: bool | None = None
-    rule_name: str | None = Field(default=None, min_length=2, max_length=60)
+    rule_name: str | None = Field(default=None, min_length=2, max_length=80)
     category: str | None = Field(default=None, max_length=30)
     severity: Literal["禁用", "重度", "警示"] | None = None
+    popup_type: Literal["拦截", "拦截/警示", "警示"] | None = None
+    drug_generic_name: str | None = Field(default=None, max_length=40)
     target_drug_keyword: str | None = Field(default=None, max_length=40)
     target_diag_keyword: str | None = Field(default=None, max_length=40)
     target_age_group: str | None = Field(default=None, max_length=10)
-    condition_desc: str | None = Field(default=None, min_length=4, max_length=300)
-    action_advice: str | None = Field(default=None, max_length=240)
+    condition_desc: str | None = Field(default=None, min_length=4, max_length=4000)
+    action_advice: str | None = Field(default=None, max_length=1000)
+    reference_basis: str | None = Field(default=None, max_length=1000)
 
 
 class SyndromeRuleUpdate(BaseModel):
@@ -298,9 +304,28 @@ def list_audit_prescriptions(
 
 
 @agent_router.get("/api/audit-rules")
-def list_audit_rules(actor: str = Depends(overview_actor)):
-    """读取湖北省卫健委自定义处方审核规则库。"""
-    return {"items": analytics.list_provincial_audit_rules(only_enabled=False)}
+def list_audit_rules(
+    batch: str = "",
+    drug: str = "",
+    category: str = "",
+    popup_type: str = "",
+    actor: str = Depends(overview_actor),
+):
+    """读取湖北省卫健委自定义处方审核规则库（支持按批次、药品、规则类型、弹框类型筛选）。"""
+    from ..hubei_audit_rules_batch1 import BATCH1_DOC_META, OFFICIAL_POPUP_TYPES, OFFICIAL_RULE_TYPES
+
+    return {
+        "doc_meta": BATCH1_DOC_META,
+        "rule_types": list(OFFICIAL_RULE_TYPES),
+        "popup_types": list(OFFICIAL_POPUP_TYPES),
+        "items": analytics.list_provincial_audit_rules(
+            only_enabled=False,
+            batch=batch,
+            drug_keyword=drug,
+            category=category,
+            popup_type=popup_type,
+        ),
+    }
 
 
 @agent_router.post("/api/audit-rules", status_code=201)
@@ -323,11 +348,14 @@ def create_audit_rule(
             rule_name=body.rule_name,
             category=body.category,
             severity=body.severity,
+            popup_type=body.popup_type,
+            drug_generic_name=body.drug_generic_name,
             target_drug_keyword=body.target_drug_keyword,
             target_diag_keyword=body.target_diag_keyword,
             target_age_group=body.target_age_group,
             condition_desc=body.condition_desc,
             action_advice=body.action_advice,
+            reference_basis=body.reference_basis,
             actor_ctx=actor_ctx,
         )
     except ValueError as exc:
@@ -358,11 +386,14 @@ def update_audit_rule(
             rule_name=body.rule_name,
             category=body.category,
             severity=body.severity,
+            popup_type=body.popup_type,
+            drug_generic_name=body.drug_generic_name,
             target_drug_keyword=body.target_drug_keyword,
             target_diag_keyword=body.target_diag_keyword,
             target_age_group=body.target_age_group,
             condition_desc=body.condition_desc,
             action_advice=body.action_advice,
+            reference_basis=body.reference_basis,
             actor_ctx=actor_ctx,
         )
     except LookupError as exc:

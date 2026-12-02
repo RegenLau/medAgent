@@ -931,7 +931,7 @@ export default function CommissionView({
         onClick: () =>
           triggerAgentReport(
             "syndrome-warning-report",
-            `根据${currentScopeLabel} ${month} 月药品异动编制五大症候群预警报告，列出各症候群预警等级、核心驱动药品、区域分化与下月预测。`
+            `聚焦退烧药、抗病毒药、止泻药等必需对症用药异动编制${currentScopeLabel} ${month} 月五大症候群预警报告，列出各症候群等级、三类适应症用药走势、基层处方诊断辅助核验、区域分化与下月预测。`
           ),
       };
     }
@@ -1126,8 +1126,8 @@ export default function CommissionView({
             triggerAgentReport(
               "syndrome-warning-report",
               focusSyndrome
-                ? `重点针对${currentScopeLabel} ${month} 月「${focusSyndrome.syndrome_name}」（当月哨点用药量 ${focusSyndrome.current_qty}，同比 ${focusSyndrome.yoy_pct ?? "—"}%）开展专项监测研判，列出分院异动、驱动品规与下月备药建议。`
-                : `根据${currentScopeLabel} ${month} 月药品异动编制五大症候群预警报告，列出各症候群预警等级、核心驱动药品、区域分化与下月预测。`
+                ? `重点针对${currentScopeLabel} ${month} 月「${focusSyndrome.syndrome_name}」（当月哨点用药量 ${focusSyndrome.current_qty}，同比 ${focusSyndrome.yoy_pct ?? "—"}%）开展专项监测研判，结合退烧/抗病毒/止泻对症用药异动与基层处方诊断核验，列出分院异动、驱动品规与下月备药建议。`
+                : `聚焦退烧药、抗病毒药、止泻药等必需对症用药异动编制${currentScopeLabel} ${month} 月五大症候群预警报告，列出各症候群等级、三类适应症用药走势、基层处方诊断辅助核验、区域分化与下月预测。`
             )
           }
         />

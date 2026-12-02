@@ -100,10 +100,16 @@ MCP_TOOL_CATALOG: tuple[dict[str, str], ...] = (
         "description": "按药品说明书和湖北省自定义规则库双轨抽查医共体处方，定位基层审方中心规则缺陷。",
     },
     {
+        "id": "query_provincial_audit_rules",
+        "label": "检索湖北省自定义审方规则库（第一批）",
+        "access": "只读 · 43种重点监控药品 / 257条细则",
+        "description": "按药品通用名、规则类型（适应症/用量/疗程/禁忌证/相互作用/溶媒/皮试等）或弹框类型检索省卫健委官方审方口径与参考依据。",
+    },
+    {
         "id": "query_syndrome_warning",
         "label": "监测五大症候群药品预警",
         "access": "只读 · 按省市县权限隔离",
-        "description": "基于哨点药品销量同环比异动，研判五大症候群预警等级与疾病趋势。",
+        "description": "聚焦退烧药、抗病毒药、止泻药等必需对症用药异动研判五大症候群预警，并对照基层处方诊断做辅助核验。",
     },
     {
         "id": "query_delivery_performance",
@@ -411,6 +417,7 @@ BUILTIN_SKILLS_META: tuple[dict[str, Any], ...] = (
         "allowed_portals": ["commission"],
         "allowed_tools": [
             "query_prescription_audit_sample",
+            "query_provincial_audit_rules",
             "lookup_drug_monograph",
         ],
         "required_tool": "query_prescription_audit_sample",
@@ -421,8 +428,8 @@ BUILTIN_SKILLS_META: tuple[dict[str, Any], ...] = (
         "skill_id": "syndrome-warning-report",
         "name": "五大症候群预警报告",
         "category": "report",
-        "description": "根据药品消耗异动监测五大法定症候群（发热呼吸道、腹泻、发热伴出疹/出血、脑炎脑膜炎）走势并预测下月风险。",
-        "prompt_template": "根据本期药品异动编制五大症候群预警报告，列出各症候群预警等级、核心驱动药品、区域分化与下月预测。",
+        "description": "聚焦退烧药、抗病毒药、止泻药等必需对症用药异动监测五大法定症候群走势，并用基层处方诊断做辅助核验。",
+        "prompt_template": "聚焦退烧药、抗病毒药、止泻药等适应症用药异动编制本期五大症候群预警报告，列出各症候群等级、三类对症用药走势、基层诊断辅助核验、区域分化与下月预测。",
         "allowed_portals": ["commission"],
         "allowed_tools": [
             "query_syndrome_warning",
@@ -430,7 +437,7 @@ BUILTIN_SKILLS_META: tuple[dict[str, Any], ...] = (
         ],
         "required_tool": "query_syndrome_warning",
         "sort_order": 6,
-        "version": "v1.0",
+        "version": "v1.1",
     },
     {
         "skill_id": "delivery-performance-report",
@@ -470,6 +477,7 @@ BUILTIN_SKILLS_META: tuple[dict[str, Any], ...] = (
         "allowed_tools": [
             "query_catalog_governance",
             "query_prescription_audit_sample",
+            "query_provincial_audit_rules",
             "query_syndrome_warning",
             "query_delivery_performance",
             "query_essential_drug_analysis",

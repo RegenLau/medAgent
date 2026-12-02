@@ -24,10 +24,17 @@ from .config import (
     SNAPSHOT_DATE,
 )
 from .db import get_conn
+from .hubei_audit_rules_batch1 import (
+    BATCH1_DOC_META,
+    OFFICIAL_POPUP_TYPES,
+    OFFICIAL_RULE_TYPES,
+    popup_action_advice,
+    popup_to_severity,
+)
 from .ops_service import record_audit_log
 
-# 当前目录不列院内制剂。历史登记和说明书仍按原品规查询完整主表。
-ACTIVE_DRUG_CATALOG = "(SELECT * FROM drug_master WHERE release_type <> '院内制剂')"
+# 当前目录不列院内制剂及仅用于处方双轨抽查的重点监控品规；历史登记和说明书仍按完整主表查询。
+ACTIVE_DRUG_CATALOG = "(SELECT * FROM drug_master WHERE release_type <> '院内制剂' AND drug_type <> '重点监控抽查品规')"
 
 STORAGE_LABELS = {
     "normal": "常温密封",
@@ -3348,77 +3355,242 @@ def get_catalog_governance(scope: str, issue_filter: str = "") -> dict[str, Any]
     }
 
 
-def list_provincial_audit_rules(*, only_enabled: bool = False) -> list[dict[str, Any]]:
-    sql = "SELECT * FROM provincial_audit_rules"
+def _normalize_audit_rule_row(row: dict[str, Any]) -> dict[str, Any]:
+    r = dict(row)
+    r["enabled"] = bool(r.get("enabled", 1))
+    r["is_builtin"] = bool(r.get("is_builtin", 0))
+    sev = r.get("severity") or "警示"
+    popup = (r.get("popup_type") or "").strip()
+    if popup not in OFFICIAL_POPUP_TYPES:
+        popup = "拦截" if sev in ("禁用", "重度") else "警示"
+    r["popup_type"] = popup
+    r["reference_basis"] = (r.get("reference_basis") or "说明书").strip()
+    batch = (r.get("rule_batch") or "").strip()
+    if not batch:
+        batch = "grassroots_demo" if r["is_builtin"] else "custom"
+    r["rule_batch"] = batch
+    r["drug_seq"] = int(r.get("drug_seq") or 0)
+    r["drug_generic_name"] = (r.get("drug_generic_name") or r.get("target_drug_keyword") or "").strip()
+    return r
+
+
+def list_provincial_audit_rules(
+    *,
+    only_enabled: bool = False,
+    batch: str = "",
+    drug_keyword: str = "",
+    category: str = "",
+    popup_type: str = "",
+) -> list[dict[str, Any]]:
+    conds: list[str] = []
+    params: list[Any] = []
     if only_enabled:
-        sql += " WHERE enabled = 1"
-    sql += " ORDER BY is_builtin DESC, rule_code ASC"
+        conds.append("enabled = 1")
+    if batch.strip():
+        conds.append("rule_batch = ?")
+        params.append(batch.strip())
+    if category.strip():
+        conds.append("category = ?")
+        params.append(category.strip())
+    if popup_type.strip():
+        conds.append("popup_type = ?")
+        params.append(popup_type.strip())
+    if drug_keyword.strip():
+        q = f"%{drug_keyword.strip()}%"
+        conds.append(
+            "(drug_generic_name LIKE ? OR target_drug_keyword LIKE ? OR rule_name LIKE ? OR condition_desc LIKE ? OR reference_basis LIKE ? OR rule_code LIKE ?)"
+        )
+        params.extend([q, q, q, q, q, q])
+    sql = "SELECT * FROM provincial_audit_rules"
+    if conds:
+        sql += " WHERE " + " AND ".join(conds)
+    sql += (
+        " ORDER BY CASE rule_batch WHEN 'custom' THEN 0 WHEN 'grassroots_demo' THEN 1 ELSE 2 END, "
+        "drug_seq ASC, rule_code ASC"
+    )
     with get_conn() as conn:
-        rows = [dict(r) for r in conn.execute(sql).fetchall()]
-    for r in rows:
-        r["enabled"] = bool(r["enabled"])
-        r["is_builtin"] = bool(r["is_builtin"])
-    return rows
+        rows = [dict(r) for r in conn.execute(sql, params).fetchall()]
+    return [_normalize_audit_rule_row(r) for r in rows]
+
+
+def query_provincial_audit_rules_knowledge(
+    *,
+    drug_keyword: str = "",
+    category: str = "",
+    popup_type: str = "",
+    batch: str = "",
+    limit: int = 80,
+) -> dict[str, Any]:
+    """面向智能体与接口的省级审方规则知识检索（默认返回官方批次口径、匹配细则与参考依据）。"""
+    all_rules = list_provincial_audit_rules(only_enabled=False)
+    matched = list_provincial_audit_rules(
+        only_enabled=False,
+        batch=batch,
+        drug_keyword=drug_keyword,
+        category=category,
+        popup_type=popup_type,
+    )
+    by_popup: dict[str, int] = {}
+    by_cat: dict[str, int] = {}
+    drugs_seen: list[str] = []
+    drug_set: set[str] = set()
+    for r in matched:
+        by_popup[r["popup_type"]] = by_popup.get(r["popup_type"], 0) + 1
+        by_cat[r["category"]] = by_cat.get(r["category"], 0) + 1
+        dn = r["drug_generic_name"]
+        if dn and dn not in drug_set:
+            drug_set.add(dn)
+            drugs_seen.append(dn)
+
+    batch1_drugs = sorted(
+        {
+            (r["drug_seq"], r["drug_generic_name"])
+            for r in all_rules
+            if r["rule_batch"] == "batch1_monitored" and r["drug_seq"] > 0
+        }
+    )
+    safe_limit = max(1, min(300, int(limit or 80)))
+    return {
+        "doc_meta": BATCH1_DOC_META,
+        "total_rules_in_library": len(all_rules),
+        "batch1_drug_count": len(batch1_drugs),
+        "batch1_drugs_index": [f"{seq}.{name}" for seq, name in batch1_drugs],
+        "filters": {
+            "drug_keyword": drug_keyword.strip(),
+            "category": category.strip(),
+            "popup_type": popup_type.strip(),
+            "batch": batch.strip(),
+        },
+        "matched_count": len(matched),
+        "matched_drug_count": len(drugs_seen),
+        "matched_drugs": drugs_seen[:50],
+        "by_popup_type": by_popup,
+        "by_category": by_cat,
+        "truncated": len(matched) > safe_limit,
+        "items": [
+            {
+                "rule_code": r["rule_code"],
+                "drug_seq": r["drug_seq"],
+                "drug_generic_name": r["drug_generic_name"],
+                "rule_name": r["rule_name"],
+                "popup_type": r["popup_type"],
+                "category": r["category"],
+                "severity": r["severity"],
+                "enabled": r["enabled"],
+                "rule_batch": r["rule_batch"],
+                "condition_desc": r["condition_desc"],
+                "action_advice": r["action_advice"],
+                "reference_basis": r["reference_basis"],
+            }
+            for r in matched[:safe_limit]
+        ],
+    }
+
+
+def find_drug_id_in_master(keyword: str) -> str | None:
+    """在完整药品主表（含重点监控抽查品规）中按关键词查找最匹配的 std_drug_id。"""
+    kw = (keyword or "").strip()
+    if not kw:
+        return None
+    q = f"%{kw}%"
+    with get_conn() as conn:
+        row = conn.execute(
+            """
+            SELECT std_drug_id FROM drug_master
+            WHERE common_name LIKE ? OR trade_name LIKE ? OR license_info LIKE ? OR medicare_code LIKE ?
+            ORDER BY CASE WHEN common_name = ? THEN 0 WHEN common_name LIKE ? THEN 1 ELSE 2 END, std_drug_id ASC
+            LIMIT 1
+            """,
+            (q, q, q, q, kw, f"{kw}%"),
+        ).fetchone()
+    return row["std_drug_id"] if row else None
 
 
 def create_provincial_audit_rule(
     *,
     rule_name: str,
     category: str,
-    severity: str,
+    severity: str = "",
+    popup_type: str = "",
+    drug_generic_name: str = "",
     target_drug_keyword: str,
     target_diag_keyword: str = "",
     target_age_group: str = "",
     condition_desc: str,
-    action_advice: str,
+    action_advice: str = "",
+    reference_basis: str = "",
     actor_ctx: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     name_clean = rule_name.strip()
     drug_kw = target_drug_keyword.strip()
     diag_kw = target_diag_keyword.strip()
     age_clean = target_age_group.strip()
+    popup_clean = popup_type.strip()
+    sev_clean = severity.strip()
+
+    if popup_clean:
+        if popup_clean not in OFFICIAL_POPUP_TYPES:
+            raise ValueError("弹框类型仅支持：拦截 / 拦截/警示 / 警示。")
+        if not sev_clean:
+            sev_clean = popup_to_severity(popup_clean)
+    else:
+        sev_clean = sev_clean or "警示"
+        popup_clean = "拦截" if sev_clean in ("禁用", "重度") else "警示"
+
     if len(name_clean) < 2:
         raise ValueError("规则名称至少 2 个字。")
     if not drug_kw and not diag_kw:
         raise ValueError("请至少填写「目标药品关键词」或「目标诊断关键词」之一，用于处方抽查匹配。")
-    if severity not in ("禁用", "重度", "警示"):
+    if sev_clean not in ("禁用", "重度", "警示"):
         raise ValueError("拦截等级仅支持：禁用 / 重度 / 警示。")
     if age_clean and age_clean not in ("儿童", "成人", "老年"):
         raise ValueError("人群限定仅支持：留空（不限）、儿童、成人、老年。")
 
     now = datetime.now().astimezone().strftime("%Y-%m-%d %H:%M")
     actor_label = (actor_ctx or {}).get("display_name") or "省卫健委药政处"
+    generic_clean = (drug_generic_name or drug_kw).strip()
+    ref_clean = (reference_basis or "说明书").strip()
+    advice_clean = action_advice.strip() or popup_action_advice(popup_clean)
     with get_conn() as conn:
-        cnt = conn.execute("SELECT COUNT(*) FROM provincial_audit_rules").fetchone()[0]
+        custom_cnt = conn.execute(
+            "SELECT COUNT(*) FROM provincial_audit_rules WHERE is_builtin = 0"
+        ).fetchone()[0]
         suffix = uuid4().hex[:4].upper()
         rule_id = f"RULE-HB-C{suffix}"
-        rule_code = f"HB-C{cnt + 1:02d}"
+        rule_code = f"HB-C{custom_cnt + 1:02d}"
+        while conn.execute("SELECT 1 FROM provincial_audit_rules WHERE rule_code = ?", (rule_code,)).fetchone():
+            custom_cnt += 1
+            rule_code = f"HB-C{custom_cnt + 1:02d}"
         conn.execute(
             """
             INSERT INTO provincial_audit_rules(
-                id, rule_code, rule_name, category, severity, rule_source,
+                id, rule_code, rule_name, category, severity, popup_type, rule_source,
+                rule_batch, drug_seq, drug_generic_name,
                 target_drug_keyword, target_diag_keyword, target_age_group,
-                condition_desc, action_advice, enabled, is_builtin, updated_at, updated_by
-            ) VALUES (?,?,?,?,?,'湖北省卫健委自定义规则库',?,?,?,?,?,1,0,?,?)
+                condition_desc, action_advice, reference_basis,
+                enabled, is_builtin, updated_at, updated_by
+            ) VALUES (?,?,?,?,?,?,'湖北省卫健委自定义规则库','custom',0,?,?,?,?,?,?,?,1,0,?,?)
             """,
             (
                 rule_id,
                 rule_code,
                 name_clean,
-                category.strip() or "自定义监管",
-                severity,
+                category.strip() or "适应症",
+                sev_clean,
+                popup_clean,
+                generic_clean,
                 drug_kw,
                 diag_kw,
                 age_clean,
                 condition_desc.strip(),
-                action_advice.strip() or "纳入省级处方抽查清单并推送医共体中心药房复核。",
+                advice_clean,
+                ref_clean,
                 now,
                 actor_label,
             ),
         )
         row = dict(conn.execute("SELECT * FROM provincial_audit_rules WHERE id = ?", (rule_id,)).fetchone())
-    row["enabled"] = bool(row["enabled"])
-    row["is_builtin"] = bool(row["is_builtin"])
+    row = _normalize_audit_rule_row(row)
     if actor_ctx:
         record_audit_log(
             actor_ctx=actor_ctx,
@@ -3426,7 +3598,7 @@ def create_provincial_audit_rule(
             action="新增省级自定义审核规则",
             target=f"{rule_code} {name_clean}",
             result="success",
-            detail={"rule_id": rule_id, "drug_keyword": drug_kw, "severity": severity},
+            detail={"rule_id": rule_id, "drug_keyword": drug_kw, "severity": sev_clean, "popup_type": popup_clean},
         )
     return row
 
@@ -3438,11 +3610,14 @@ def update_provincial_audit_rule(
     rule_name: str | None = None,
     category: str | None = None,
     severity: str | None = None,
+    popup_type: str | None = None,
+    drug_generic_name: str | None = None,
     target_drug_keyword: str | None = None,
     target_diag_keyword: str | None = None,
     target_age_group: str | None = None,
     condition_desc: str | None = None,
     action_advice: str | None = None,
+    reference_basis: str | None = None,
     actor_ctx: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     now = datetime.now().astimezone().strftime("%Y-%m-%d %H:%M")
@@ -3451,17 +3626,29 @@ def update_provincial_audit_rule(
         row = conn.execute("SELECT * FROM provincial_audit_rules WHERE id = ?", (rule_id,)).fetchone()
         if not row:
             raise LookupError("指定的省级审核规则不存在。")
-        cur = dict(row)
+        cur = _normalize_audit_rule_row(dict(row))
 
         next_enabled = bool(cur["enabled"]) if enabled is None else bool(enabled)
         next_name = cur["rule_name"] if rule_name is None else rule_name.strip()
-        next_cat = cur["category"] if category is None else (category.strip() or "自定义监管")
-        next_sev = cur["severity"] if severity is None else severity.strip()
+        next_cat = cur["category"] if category is None else (category.strip() or "适应症")
+        next_popup = cur["popup_type"] if popup_type is None else popup_type.strip()
+        if popup_type is not None and severity is None:
+            next_sev = popup_to_severity(next_popup)
+        else:
+            next_sev = cur["severity"] if severity is None else severity.strip()
+            if severity is not None and popup_type is None:
+                next_popup = "拦截" if next_sev in ("禁用", "重度") else "警示"
         next_drug = cur["target_drug_keyword"] if target_drug_keyword is None else target_drug_keyword.strip()
+        next_generic = (
+            cur["drug_generic_name"]
+            if drug_generic_name is None
+            else (drug_generic_name.strip() or next_drug)
+        )
         next_diag = cur["target_diag_keyword"] if target_diag_keyword is None else target_diag_keyword.strip()
         next_age = cur["target_age_group"] if target_age_group is None else target_age_group.strip()
         next_desc = cur["condition_desc"] if condition_desc is None else condition_desc.strip()
         next_adv = cur["action_advice"] if action_advice is None else action_advice.strip()
+        next_ref = cur["reference_basis"] if reference_basis is None else (reference_basis.strip() or "说明书")
 
         edited_fields = any(
             v is not None
@@ -3469,11 +3656,14 @@ def update_provincial_audit_rule(
                 rule_name,
                 category,
                 severity,
+                popup_type,
+                drug_generic_name,
                 target_drug_keyword,
                 target_diag_keyword,
                 target_age_group,
                 condition_desc,
                 action_advice,
+                reference_basis,
             )
         )
         if edited_fields:
@@ -3481,19 +3671,21 @@ def update_provincial_audit_rule(
                 raise ValueError("规则名称至少 2 个字。")
             if not next_drug and not next_diag:
                 raise ValueError("请至少填写「目标药品关键词」或「目标诊断关键词」之一，用于处方抽查匹配。")
+            if next_popup not in OFFICIAL_POPUP_TYPES:
+                raise ValueError("弹框类型仅支持：拦截 / 拦截/警示 / 警示。")
             if next_sev not in ("禁用", "重度", "警示"):
                 raise ValueError("拦截等级仅支持：禁用 / 重度 / 警示。")
             if next_age and next_age not in ("儿童", "成人", "老年"):
                 raise ValueError("人群限定仅支持：留空（不限）、儿童、成人、老年。")
             if len(next_desc) < 4:
-                raise ValueError("规则口径与触发条件说明至少 4 个字。")
+                raise ValueError("规则口径与提示内容至少 4 个字。")
 
         conn.execute(
             """
             UPDATE provincial_audit_rules
-            SET rule_name = ?, category = ?, severity = ?,
-                target_drug_keyword = ?, target_diag_keyword = ?, target_age_group = ?,
-                condition_desc = ?, action_advice = ?, enabled = ?,
+            SET rule_name = ?, category = ?, severity = ?, popup_type = ?,
+                drug_generic_name = ?, target_drug_keyword = ?, target_diag_keyword = ?, target_age_group = ?,
+                condition_desc = ?, action_advice = ?, reference_basis = ?, enabled = ?,
                 updated_at = ?, updated_by = ?
             WHERE id = ?
             """,
@@ -3501,20 +3693,23 @@ def update_provincial_audit_rule(
                 next_name,
                 next_cat,
                 next_sev,
+                next_popup,
+                next_generic,
                 next_drug,
                 next_diag,
                 next_age,
                 next_desc,
-                next_adv or "纳入省级处方抽查清单并推送医共体中心药房复核。",
+                next_adv or popup_action_advice(next_popup),
+                next_ref,
                 1 if next_enabled else 0,
                 now,
                 actor_label,
                 rule_id,
             ),
         )
-        updated = dict(conn.execute("SELECT * FROM provincial_audit_rules WHERE id = ?", (rule_id,)).fetchone())
-    updated["enabled"] = bool(updated["enabled"])
-    updated["is_builtin"] = bool(updated["is_builtin"])
+        updated = _normalize_audit_rule_row(
+            dict(conn.execute("SELECT * FROM provincial_audit_rules WHERE id = ?", (rule_id,)).fetchone())
+        )
     if actor_ctx:
         action_label = (
             "编辑省级审核规则"
@@ -3559,6 +3754,22 @@ def delete_provincial_audit_rule(
     return cur
 
 
+def _strip_drug_salts(text: str) -> str:
+    """移除药品通用名中的常见盐基字符，避免「头孢哌酮钠舒巴坦钠」无法命中「头孢哌酮舒巴坦」。"""
+    cleaned = (text or "").lower().replace(" ", "")
+    for token in ("钠", "钾", "钙", "镁"):
+        cleaned = cleaned.replace(token, "")
+    return cleaned
+
+
+def _drug_kw_matches(drug_kw: str, hay_drug: str) -> bool:
+    if not drug_kw:
+        return True
+    if drug_kw in hay_drug:
+        return True
+    return _strip_drug_salts(drug_kw) in _strip_drug_salts(hay_drug)
+
+
 def _match_provincial_rule(rule: dict[str, Any], pres: dict[str, Any]) -> bool:
     drug_kw = (rule.get("target_drug_keyword") or "").strip().lower()
     diag_kw = (rule.get("target_diag_keyword") or "").strip().lower()
@@ -3568,14 +3779,39 @@ def _match_provincial_rule(rule: dict[str, Any], pres: dict[str, Any]) -> bool:
         return False
     if drug_kw:
         hay_drug = f"{pres['common_name']} {pres['trade_name']} {pres['category_l1']} {pres['release_type']} {pres['drug_prob_type']}".lower()
-        if drug_kw not in hay_drug:
+        if not _drug_kw_matches(drug_kw, hay_drug):
             return False
     if diag_kw:
         hay_diag = f"{pres['diag_name']} {pres['drug_prob_type']}".lower()
         if diag_kw not in hay_diag:
             return False
-    # 内置红线规则优先锚定高风险/超量处方，避免将全部常规处方误判为违规；管理员新增规则实时命中对应处方
+    # 内置红线与第一批重点监控规则优先锚定高风险/违规处方，避免将全部常规合规处方误判为违规；管理员新增规则实时命中对应处方
     if rule.get("is_builtin"):
+        if rule.get("rule_batch") == "batch1_monitored":
+            if pres["drug_warn_level"] == "合理":
+                return False
+            cat = (rule.get("category") or "").strip()
+            hint = (pres.get("rule_target_hint") or "").strip()
+            if hint:
+                return hint == cat
+            prob = pres.get("drug_prob_type") or ""
+            if cat and cat in prob:
+                return True
+            if cat == "适应症" and ("超适应症" in prob or "无指征" in prob):
+                return True
+            if cat == "疗程" and "疗程" in prob:
+                return True
+            if cat == "禁忌证" and ("禁忌" in prob or "禁用" in prob or "过敏" in prob):
+                return True
+            if cat == "相互作用" and ("相互作用" in prob or "合用" in prob):
+                return True
+            if cat == "溶媒选择" and "溶媒" in prob:
+                return True
+            if cat == "特殊药品处方量" and ("精神药品" in prob or "处方量" in prob):
+                return True
+            if cat == "皮试要求" and "皮试" in prob:
+                return True
+            return False
         code = rule.get("rule_code", "")
         if code in ("HB-R01", "HB-R02", "HB-R03", "HB-R04"):
             return pres["drug_warn_level"] != "合理"
@@ -3586,6 +3822,34 @@ def _match_provincial_rule(rule: dict[str, Any], pres: dict[str, Any]) -> bool:
     return True
 
 
+def _build_rule_dispatch_map(
+    eval_rules: list[dict[str, Any]],
+    pres_rows: list[dict[str, Any]],
+) -> dict[str, list[dict[str, Any]]]:
+    """按药品名预过滤候选省级规则，将 260+ 条规则的逐方评估复杂度压缩 30 倍以上。"""
+    always_check: list[dict[str, Any]] = []
+    batch1_rules: list[tuple[str, dict[str, Any]]] = []
+    for r in eval_rules:
+        kw = (r.get("target_drug_keyword") or "").strip().lower()
+        if r.get("rule_batch") == "batch1_monitored" and kw:
+            batch1_rules.append((kw, r))
+        else:
+            always_check.append(r)
+
+    dispatch: dict[str, list[dict[str, Any]]] = {}
+    for p in pres_rows:
+        key = p["common_name"]
+        if key in dispatch:
+            continue
+        hay = f"{p['common_name']} {p['trade_name']} {p['category_l1']}".lower()
+        cand = list(always_check)
+        for kw, r in batch1_rules:
+            if _drug_kw_matches(kw, hay):
+                cand.append(r)
+        dispatch[key] = cand
+    return dispatch
+
+
 def _query_scoped_prescriptions(org_ids: list[str], start_d: str, cutoff: str) -> list[dict[str, Any]]:
     ph = ",".join("?" for _ in org_ids)
     with get_conn() as conn:
@@ -3593,25 +3857,46 @@ def _query_scoped_prescriptions(org_ids: list[str], start_d: str, cutoff: str) -
             dict(r)
             for r in conn.execute(
                 f"""
-                SELECT p.id, p.std_org_id, p.lic_no, p.pres_no, p.pres_date, p.visit_type, p.dept_name,
-                       p.patient_hash, p.gender, p.age_group, p.diag_name, p.diag_code,
-                       p.std_drug_id, p.raw_drug_code, p.disp_qty, p.disp_unit,
-                       p.pres_warn_level, p.drug_warn_level, p.drug_prob_type, p.phar_status,
-                       p.is_narcotic, p.is_psychotropic,
-                       d.common_name, d.trade_name, d.spec, d.dose_form, d.category_l1,
-                       d.release_type, d.license_info, d.medicare_code AS std_medicare_code,
-                       d.storage_mode, d.storage_note, d.amend_date,
-                       COALESCE(m.indication, '') AS indication,
-                       COALESCE(m.dosage, '') AS dosage,
-                       COALESCE(m.contraindication, '') AS contraindication,
-                       COALESCE(m.interaction, '') AS interaction
-                FROM outp_pres_detail_clean p
-                JOIN drug_master d ON d.std_drug_id = p.std_drug_id
-                LEFT JOIN drug_monographs m ON m.std_drug_id = d.std_drug_id
-                WHERE p.std_org_id IN ({ph}) AND p.pres_date BETWEEN ? AND ?
-                ORDER BY p.pres_date DESC, p.id DESC
+                SELECT * FROM (
+                    SELECT p.id, p.std_org_id, p.lic_no, p.pres_no, p.pres_date, p.visit_type, p.dept_name,
+                           p.patient_hash, p.gender, p.age_group, p.diag_name, p.diag_code,
+                           p.std_drug_id, p.raw_drug_code, p.disp_qty, p.disp_unit,
+                           p.pres_warn_level, p.drug_warn_level, p.drug_prob_type,
+                           '' AS rule_target_hint, p.phar_status,
+                           p.is_narcotic, p.is_psychotropic,
+                           d.common_name, d.trade_name, d.spec, d.dose_form, d.category_l1,
+                           d.release_type, d.license_info, d.medicare_code AS std_medicare_code,
+                           d.storage_mode, d.storage_note, d.amend_date,
+                           COALESCE(m.indication, '') AS indication,
+                           COALESCE(m.dosage, '') AS dosage,
+                           COALESCE(m.contraindication, '') AS contraindication,
+                           COALESCE(m.interaction, '') AS interaction
+                    FROM outp_pres_detail_clean p
+                    JOIN drug_master d ON d.std_drug_id = p.std_drug_id
+                    LEFT JOIN drug_monographs m ON m.std_drug_id = d.std_drug_id
+                    WHERE p.std_org_id IN ({ph}) AND p.pres_date BETWEEN ? AND ?
+                    UNION ALL
+                    SELECT p.id, p.std_org_id, p.lic_no, p.pres_no, p.pres_date, p.visit_type, p.dept_name,
+                           p.patient_hash, p.gender, p.age_group, p.diag_name, p.diag_code,
+                           p.std_drug_id, p.raw_drug_code, p.disp_qty, p.disp_unit,
+                           p.pres_warn_level, p.drug_warn_level, p.drug_prob_type,
+                           p.rule_target_hint, p.phar_status,
+                           p.is_narcotic, p.is_psychotropic,
+                           d.common_name, d.trade_name, d.spec, d.dose_form, d.category_l1,
+                           d.release_type, d.license_info, d.medicare_code AS std_medicare_code,
+                           d.storage_mode, d.storage_note, d.amend_date,
+                           COALESCE(m.indication, '') AS indication,
+                           COALESCE(m.dosage, '') AS dosage,
+                           COALESCE(m.contraindication, '') AS contraindication,
+                           COALESCE(m.interaction, '') AS interaction
+                    FROM monitored_audit_prescriptions p
+                    JOIN drug_master d ON d.std_drug_id = p.std_drug_id
+                    LEFT JOIN drug_monographs m ON m.std_drug_id = d.std_drug_id
+                    WHERE p.std_org_id IN ({ph}) AND p.pres_date BETWEEN ? AND ?
+                ) merged
+                ORDER BY merged.pres_date DESC, merged.id DESC
                 """,
-                (*org_ids, start_d, cutoff),
+                (*org_ids, start_d, cutoff, *org_ids, start_d, cutoff),
             ).fetchall()
         ]
 
@@ -3625,6 +3910,7 @@ def _evaluate_prescription_dual_track(
     matched_rules = [r for r in eval_rules if _match_provincial_rule(r, p)]
     is_flagged = mono_hit or fake_code or bool(matched_rules)
 
+    batch1_hit = next((r for r in matched_rules if r.get("rule_batch") == "batch1_monitored"), None)
     gap_type = ""
     gap_reason = ""
     monograph_basis = ""
@@ -3632,6 +3918,11 @@ def _evaluate_prescription_dual_track(
         gap_type = "审方码表映射缺失"
         gap_reason = "院内上报 23 位全 1 假医保码，基层审方引擎无法关联说明书成分表导致规则失效"
         monograph_basis = f"《{p['common_name']}》批准文号与标准成分映射（修订 {p['amend_date']}）"
+    elif batch1_hit is not None:
+        pt = batch1_hit.get("popup_type") or "警示"
+        gap_type = f"省第一批重点监控规则命中（{batch1_hit['category']}·{pt}）"
+        gap_reason = f"命中《{BATCH1_DOC_META['title']}》{batch1_hit['rule_code']}「{batch1_hit['rule_name']}」：{batch1_hit['action_advice']}"
+        monograph_basis = f"{batch1_hit['condition_desc']}（参考依据：{batch1_hit['reference_basis']}）"
     elif "缓释片" in (p["drug_prob_type"] or ""):
         gap_type = "基层审方规则漏拦（剂型用法未校验）"
         gap_reason = "基层审方规则仅校验单次总量，未解析「掰开/半片」文本，缓控释制剂误放行至发药环节"
@@ -3712,6 +4003,8 @@ def _evaluate_prescription_dual_track(
                 "rule_name": r["rule_name"],
                 "category": r["category"],
                 "severity": r["severity"],
+                "popup_type": r.get("popup_type", "警示"),
+                "reference_basis": r.get("reference_basis", "说明书"),
                 "condition_desc": r["condition_desc"],
                 "action_advice": r["action_advice"],
             }
@@ -3756,6 +4049,7 @@ def get_prescription_audit_sample(
         p["hosp_level"] = org_map.get(p["std_org_id"], {}).get("hosp_level", "")
         p["hospital"] = org_map.get(p["std_org_id"], {}).get("dept_name", p["std_org_id"])
 
+    dispatch_map = _build_rule_dispatch_map(eval_rules, pres_rows)
     rule_hits: dict[str, int] = {r["id"]: 0 for r in all_rules}
     flagged: list[dict[str, Any]] = []
     monograph_issues = 0
@@ -3764,7 +4058,7 @@ def get_prescription_audit_sample(
 
     for p in pres_rows:
         item, matched_rules, mono_hit, fake_code, gap_type, gap_reason, monograph_basis = _evaluate_prescription_dual_track(
-            p, eval_rules
+            p, dispatch_map.get(p["common_name"], eval_rules)
         )
         for r in matched_rules:
             rule_hits[r["id"]] += 1
@@ -3805,12 +4099,20 @@ def get_prescription_audit_sample(
     ]
     total_prov_hits = sum(rule_hits.values())
     defect_gaps = [g for g in grassroots_gaps if "已生效" not in g["gap_type"]]
+    batch1_rules = [r for r in all_rules if r["rule_batch"] == "batch1_monitored"]
+    batch1_drugs = {r["drug_generic_name"] for r in batch1_rules if r["drug_generic_name"]}
+    grassroots_rules = [r for r in all_rules if r["rule_batch"] == "grassroots_demo"]
+    custom_rules = [r for r in all_rules if not r["is_builtin"]]
+    intercept_rules = [r for r in all_rules if "拦截" in (r.get("popup_type") or "")]
 
     return {
         "scope": scope,
         "scope_name": scope_name,
         "month": m,
         "as_of": cutoff,
+        "rule_doc_meta": BATCH1_DOC_META,
+        "rule_types": list(OFFICIAL_RULE_TYPES),
+        "popup_types": list(OFFICIAL_POPUP_TYPES),
         "summary": {
             "sampled_prescriptions": len(pres_rows),
             "flagged_total": len(flagged),
@@ -3821,6 +4123,11 @@ def get_prescription_audit_sample(
             "provincial_rule_hits": total_prov_hits,
             "enabled_rules_count": len(active_rules),
             "total_rules_count": len(all_rules),
+            "batch1_drug_count": len(batch1_drugs),
+            "batch1_rule_count": len(batch1_rules),
+            "grassroots_rule_count": len(grassroots_rules),
+            "custom_rule_count": len(custom_rules),
+            "intercept_rule_count": len(intercept_rules),
         },
         "hospitals": [
             {"std_org_id": o["std_org_id"], "hospital": o["dept_name"], "hosp_level": o["hosp_level"]}
@@ -3851,6 +4158,7 @@ def list_audit_prescriptions(
 
     active_rules = list_provincial_audit_rules(only_enabled=True)
     pres_rows = _query_scoped_prescriptions(org_ids, start_d, cutoff)
+    dispatch_map = _build_rule_dispatch_map(active_rules, pres_rows)
 
     hosp_kw = (hospital or "").strip()
     q_kw = (query or "").strip().lower()
@@ -3865,7 +4173,7 @@ def list_audit_prescriptions(
         if hosp_kw and p["std_org_id"] != hosp_kw and p["hospital"] != hosp_kw:
             continue
 
-        item, _, _, _, _, _, _ = _evaluate_prescription_dual_track(p, active_rules)
+        item, _, _, _, _, _, _ = _evaluate_prescription_dual_track(p, dispatch_map.get(p["common_name"], active_rules))
         if item["is_flagged"]:
             flagged_total += 1
         else:
@@ -4097,6 +4405,66 @@ def reset_syndrome_monitoring_rules(*, actor_ctx: dict[str, Any] | None = None) 
     return items
 
 
+# 公卫五大症候群核心适应症用药归类（以退烧药、抗病毒药、止泻药等必需对症用药为主预警信号）
+SYNDROME_INDICATION_GROUPS: tuple[dict[str, Any], ...] = (
+    {
+        "group_code": "antipyretic",
+        "group_name": "退烧药",
+        "group_tag": "解热对症",
+        "syndrome_code": "respiratory_fever",
+        "syndrome_name": "发热呼吸道症候群",
+        "drug_ids": ("YP-1001", "YP-1002", "YP-1008", "YP-1009"),
+        "clinical_rationale": "无论基层诊断写成发热待查、咽炎还是普通感冒，发热患者均需开具退烧缓解药，用药异动更早且抗诊断噪音更强。",
+    },
+    {
+        "group_code": "antiviral",
+        "group_name": "抗病毒药",
+        "group_tag": "抗流感病毒",
+        "syndrome_code": "respiratory_fever",
+        "syndrome_name": "发热呼吸道症候群",
+        "drug_ids": ("YP-1020", "YP-1007"),
+        "clinical_rationale": "基层缺乏病原检测时常将流感记为普通感冒或上感，磷酸奥司他韦等抗病毒用药飙升可先于确诊报卡捕捉流行波峰。",
+    },
+    {
+        "group_code": "antidiarrheal",
+        "group_name": "止泻药",
+        "group_tag": "止泻补液",
+        "syndrome_code": "diarrhea",
+        "syndrome_name": "腹泻症候群",
+        "drug_ids": ("YP-1021", "YP-1022"),
+        "clinical_rationale": "秋冬季病毒性腹泻在基层常笼统记为消化不良或腹痛待查，但蒙脱石散与口服补液盐散(Ⅲ)属必开对症药，能直接暴露聚集抬头。",
+    },
+)
+
+SYNDROME_DRUG_META: dict[str, dict[str, str]] = {
+    "YP-1001": {"indication_group_code": "antipyretic", "indication_group_label": "退烧药", "syndrome_code": "respiratory_fever", "syndrome_name": "发热呼吸道症候群"},
+    "YP-1002": {"indication_group_code": "antipyretic", "indication_group_label": "退烧药", "syndrome_code": "respiratory_fever", "syndrome_name": "发热呼吸道症候群"},
+    "YP-1008": {"indication_group_code": "antipyretic", "indication_group_label": "退烧药", "syndrome_code": "respiratory_fever", "syndrome_name": "发热呼吸道症候群"},
+    "YP-1009": {"indication_group_code": "antipyretic", "indication_group_label": "退烧药", "syndrome_code": "respiratory_fever", "syndrome_name": "发热呼吸道症候群"},
+    "YP-1020": {"indication_group_code": "antiviral", "indication_group_label": "抗病毒药", "syndrome_code": "respiratory_fever", "syndrome_name": "发热呼吸道症候群"},
+    "YP-1007": {"indication_group_code": "antiviral", "indication_group_label": "抗病毒药", "syndrome_code": "respiratory_fever", "syndrome_name": "发热呼吸道症候群"},
+    "YP-1021": {"indication_group_code": "antidiarrheal", "indication_group_label": "止泻药", "syndrome_code": "diarrhea", "syndrome_name": "腹泻症候群"},
+    "YP-1022": {"indication_group_code": "antidiarrheal", "indication_group_label": "止泻药", "syndrome_code": "diarrhea", "syndrome_name": "腹泻症候群"},
+    "YP-1004": {"indication_group_code": "respiratory_support", "indication_group_label": "呼吸抗感染", "syndrome_code": "respiratory_fever", "syndrome_name": "发热呼吸道症候群"},
+    "YP-1003": {"indication_group_code": "respiratory_support", "indication_group_label": "呼吸平喘", "syndrome_code": "respiratory_fever", "syndrome_name": "发热呼吸道症候群"},
+    "YP-1006": {"indication_group_code": "respiratory_support", "indication_group_label": "呼吸平喘", "syndrome_code": "respiratory_fever", "syndrome_name": "发热呼吸道症候群"},
+    "YP-1005": {"indication_group_code": "respiratory_support", "indication_group_label": "呼吸抗感染", "syndrome_code": "respiratory_fever", "syndrome_name": "发热呼吸道症候群"},
+    "YP-1018": {"indication_group_code": "respiratory_support", "indication_group_label": "呼吸抗感染", "syndrome_code": "respiratory_fever", "syndrome_name": "发热呼吸道症候群"},
+}
+
+# 各适应症哨点药对应的笼统/疑似偏离诊断集合（用于量化基层诊断噪声，辅助印证对症用药预警价值）
+_VAGUE_DIAG_BY_DRUG: dict[str, frozenset[str]] = {
+    "YP-1020": frozenset({"普通感冒", "发热待查", "急性上呼吸道感染"}),
+    "YP-1007": frozenset({"普通感冒", "咽痛不适", "发热待查"}),
+    "YP-1001": frozenset({"发热待查", "急性咽炎", "小儿不适待查", "普通感冒"}),
+    "YP-1002": frozenset({"发热待查", "普通感冒", "小儿不适待查"}),
+    "YP-1008": frozenset({"发热待查", "普通感冒", "急性咽炎"}),
+    "YP-1009": frozenset({"发热待查", "急性咽炎"}),
+    "YP-1021": frozenset({"功能性消化不良", "腹痛待查", "胃肠功能紊乱"}),
+    "YP-1022": frozenset({"功能性消化不良", "腹痛待查", "胃肠功能紊乱"}),
+}
+
+
 def _syndrome_alert_level(
     yoy_pct: float | None,
     mom_pct: float | None,
@@ -4120,7 +4488,7 @@ def _syndrome_alert_level(
 
 
 def get_syndrome_warning(scope: str, month: str = DEFAULT_MONTH) -> dict[str, Any]:
-    """药政管理 2.3.1：公卫五大症候群预警（读取可配置监测规则动态计算预警等级与疾病流行趋势）。"""
+    """药政管理 2.3.1：公卫五大症候群预警（聚焦退烧药、抗病毒药、止泻药等必需对症用药异动，处方诊断作辅助核验）。"""
     m = month if month in MONTHS else DEFAULT_MONTH
     scope_name, orgs = resolve_scope_orgs(scope)
     _, cutoff = month_bounds(m)
@@ -4131,9 +4499,14 @@ def get_syndrome_warning(scope: str, month: str = DEFAULT_MONTH) -> dict[str, An
 
     ordered_months = sorted(MONTHS)
     trend_months = [mm for mm in ordered_months if mm <= m]
+    prev_month = trend_months[-2] if len(trend_months) >= 2 else ""
 
     monitoring_rules = list_syndrome_monitoring_rules()
     rule_map = {r["syndrome_code"]: r for r in monitoring_rules}
+    focus_drug_ids = tuple(
+        dict.fromkeys(did for grp in SYNDROME_INDICATION_GROUPS for did in grp["drug_ids"])
+    )
+    ph_focus = ",".join("?" for _ in focus_drug_ids)
 
     with get_conn() as conn:
         rows = [
@@ -4151,6 +4524,49 @@ def get_syndrome_warning(scope: str, month: str = DEFAULT_MONTH) -> dict[str, An
             r[0]
             for r in conn.execute(
                 "SELECT DISTINCT common_name FROM drug_master ORDER BY common_name ASC"
+            ).fetchall()
+        ]
+        focus_pres_monthly = [
+            dict(r)
+            for r in conn.execute(
+                f"""
+                SELECT substr(p.pres_date, 1, 7) AS ym, p.std_drug_id,
+                       COUNT(DISTINCT p.pres_no) AS pres_cnt,
+                       SUM(p.disp_qty) AS qty
+                FROM outp_pres_detail_clean p
+                WHERE p.std_org_id IN ({ph}) AND substr(p.pres_date, 1, 7) <= ?
+                  AND p.std_drug_id IN ({ph_focus})
+                GROUP BY ym, p.std_drug_id
+                """,
+                (*org_ids, m, *focus_drug_ids),
+            ).fetchall()
+        ]
+        focus_yoy_rows = [
+            dict(r)
+            for r in conn.execute(
+                f"""
+                SELECT std_drug_id, SUM(yoy_disp_qty) AS yoy_qty
+                FROM drug_usage_yoy_baseline
+                WHERE std_org_id IN ({ph}) AND stat_month = ?
+                  AND std_drug_id IN ({ph_focus})
+                GROUP BY std_drug_id
+                """,
+                (*org_ids, m, *focus_drug_ids),
+            ).fetchall()
+        ]
+        focus_diag_rows = [
+            dict(r)
+            for r in conn.execute(
+                f"""
+                SELECT p.std_drug_id, p.std_org_id, p.diag_name,
+                       COUNT(DISTINCT p.pres_no) AS pres_cnt,
+                       SUM(p.disp_qty) AS qty
+                FROM outp_pres_detail_clean p
+                WHERE p.std_org_id IN ({ph}) AND substr(p.pres_date, 1, 7) = ?
+                  AND p.std_drug_id IN ({ph_focus})
+                GROUP BY p.std_drug_id, p.std_org_id, p.diag_name
+                """,
+                (*org_ids, m, *focus_drug_ids),
             ).fetchall()
         ]
 
@@ -4244,6 +4660,288 @@ def get_syndrome_warning(scope: str, month: str = DEFAULT_MONTH) -> dict[str, An
                 resp_by_region[rk]["prev"] += o_prev
                 resp_by_region[rk]["yoy"] += o_yoy
 
+    # 结合真实处方明细构建全部症候群驱动品规（彻底剔除痛风/慢病等无关药品）
+    usage_anm = get_usage_anomaly_analysis(scope, month=m)
+    usage_by_drug = {d["std_drug_id"]: d for d in usage_anm.get("top_surge_drugs") or []}
+    # top_surge_drugs 仅取前 12，若 22 个品规中有部分止泻/补液药不在前 12，补充直接聚合
+    missing_syn_ids = [did for did in SYNDROME_DRUG_META if did not in usage_by_drug]
+    if missing_syn_ids:
+        ph_miss = ",".join("?" for _ in missing_syn_ids)
+        with get_conn() as conn:
+            miss_pres = [
+                dict(r)
+                for r in conn.execute(
+                    f"""
+                    SELECT substr(p.pres_date, 1, 7) AS ym, p.std_drug_id, p.age_group,
+                           COUNT(DISTINCT p.pres_no) AS pres_cnt, SUM(p.disp_qty) AS qty,
+                           d.common_name, d.spec, d.pkg_unit, d.category_l1, d.storage_mode,
+                           COALESCE(m.indication, '') AS indication
+                    FROM outp_pres_detail_clean p
+                    JOIN drug_master d ON d.std_drug_id = p.std_drug_id
+                    LEFT JOIN drug_monographs m ON m.std_drug_id = d.std_drug_id
+                    WHERE p.std_org_id IN ({ph}) AND substr(p.pres_date, 1, 7) <= ?
+                      AND p.std_drug_id IN ({ph_miss})
+                    GROUP BY ym, p.std_drug_id, p.age_group
+                    """,
+                    (*org_ids, m, *missing_syn_ids),
+                ).fetchall()
+            ]
+            miss_yoy = {
+                r["std_drug_id"]: float(r["yoy_qty"] or 0.0)
+                for r in conn.execute(
+                    f"""
+                    SELECT std_drug_id, SUM(yoy_disp_qty) AS yoy_qty
+                    FROM drug_usage_yoy_baseline
+                    WHERE std_org_id IN ({ph}) AND stat_month = ?
+                      AND std_drug_id IN ({ph_miss})
+                    GROUP BY std_drug_id
+                    """,
+                    (*org_ids, m, *missing_syn_ids),
+                ).fetchall()
+            }
+            miss_inv = {
+                r["std_drug_id"]: dict(r)
+                for r in conn.execute(
+                    f"""
+                    SELECT std_drug_id, SUM(inventory_num) AS total_inv, SUM(expend_num) AS total_exp30
+                    FROM his_hos_drug_inventory
+                    WHERE std_org_id IN ({ph}) AND std_drug_id IN ({ph_miss})
+                    GROUP BY std_drug_id
+                    """,
+                    (*org_ids, *missing_syn_ids),
+                ).fetchall()
+            }
+        cur_m_acc: dict[str, dict[str, Any]] = {}
+        prev_m_acc: dict[str, float] = defaultdict(float)
+        for r in miss_pres:
+            did = r["std_drug_id"]
+            if r["ym"] == m:
+                if did not in cur_m_acc:
+                    cur_m_acc[did] = {
+                        "std_drug_id": did,
+                        "common_name": r["common_name"],
+                        "spec": r["spec"],
+                        "pkg_unit": r["pkg_unit"],
+                        "category_l1": r["category_l1"],
+                        "storage_mode": r["storage_mode"],
+                        "indication": str(r["indication"] or "").strip()[:52].rstrip("，。；; "),
+                        "qty": 0.0,
+                        "pres": 0,
+                        "ped_qty": 0.0,
+                    }
+                cur_m_acc[did]["qty"] += float(r["qty"])
+                cur_m_acc[did]["pres"] += int(r["pres_cnt"])
+                if r["age_group"] == "儿童":
+                    cur_m_acc[did]["ped_qty"] += float(r["qty"])
+            elif prev_month and r["ym"] == prev_month:
+                prev_m_acc[did] += float(r["qty"])
+        for did, dc in cur_m_acc.items():
+            q_cur = round(dc["qty"], 1)
+            q_prev = round(prev_m_acc.get(did, 0.0), 1)
+            q_yoy = round(miss_yoy.get(did, 0.0), 1)
+            inv = miss_inv.get(did, {})
+            t_inv = float(inv.get("total_inv") or 0.0)
+            t_exp = float(inv.get("total_exp30") or 0.0)
+            cover_days = round(t_inv / (t_exp / 30.0), 1) if t_exp > 0 else 999.0
+            usage_by_drug[did] = {
+                "std_drug_id": did,
+                "common_name": dc["common_name"],
+                "spec": dc["spec"],
+                "pkg_unit": dc["pkg_unit"],
+                "category_l1": dc["category_l1"],
+                "storage_mode": dc["storage_mode"],
+                "indication": dc["indication"],
+                "current_qty": q_cur,
+                "prev_qty": q_prev,
+                "mom_pct": round((q_cur - q_prev) / q_prev * 100, 1) if q_prev > 0 else None,
+                "yoy_qty": q_yoy,
+                "yoy_pct": round((q_cur - q_yoy) / q_yoy * 100, 1) if q_yoy > 0 else None,
+                "pres_count": dc["pres"],
+                "pediatric_share_pct": round(dc["ped_qty"] / q_cur * 100, 1) if q_cur > 0 else 0.0,
+                "total_inventory": round(t_inv, 1),
+                "estimated_cover_days": cover_days,
+            }
+
+    syndrome_drivers: list[dict[str, Any]] = []
+    for did, meta in SYNDROME_DRUG_META.items():
+        base_d = usage_by_drug.get(did)
+        if not base_d:
+            continue
+        syndrome_drivers.append({**base_d, **meta})
+    syndrome_drivers.sort(
+        key=lambda x: (
+            0 if x["indication_group_code"] in ("antipyretic", "antiviral", "antidiarrheal") else 1,
+            -(x.get("yoy_pct") if x.get("yoy_pct") is not None else -999.0),
+            -float(x.get("current_qty") or 0.0),
+        )
+    )
+    # 展示前 10 个核心症候群驱动单品，完整覆盖退烧药、抗病毒药、止泻药及呼吸道配套品规
+    top_driver_drugs = syndrome_drivers[:10]
+
+    # 构建三类重点适应症用药（退烧药 / 抗病毒药 / 止泻药）及基层处方诊断辅助核验
+    focus_monthly_map: dict[tuple[str, str], tuple[float, int]] = {}
+    for r in focus_pres_monthly:
+        focus_monthly_map[(r["ym"], r["std_drug_id"])] = (float(r["qty"] or 0.0), int(r["pres_cnt"] or 0))
+    focus_yoy_map = {r["std_drug_id"]: float(r["yoy_qty"] or 0.0) for r in focus_yoy_rows}
+
+    diag_by_drug: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for r in focus_diag_rows:
+        diag_by_drug[r["std_drug_id"]].append(r)
+
+    indication_groups: list[dict[str, Any]] = []
+    indication_by_syn: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    total_symp_pres = 0
+    total_gr_pres = 0
+    total_gr_vague = 0
+    total_lead_pres = 0
+    total_lead_vague = 0
+
+    for grp in SYNDROME_INDICATION_GROUPS:
+        g_dids = grp["drug_ids"]
+        g_cur = round(sum(focus_monthly_map.get((m, d), (0.0, 0))[0] for d in g_dids), 1)
+        g_pres = sum(focus_monthly_map.get((m, d), (0.0, 0))[1] for d in g_dids)
+        g_prev = round(
+            sum(focus_monthly_map.get((prev_month, d), (0.0, 0))[0] for d in g_dids), 1
+        ) if prev_month else 0.0
+        g_yoy = round(sum(focus_yoy_map.get(d, 0.0) for d in g_dids), 1)
+        g_mom_pct = round((g_cur - g_prev) / g_prev * 100, 1) if g_prev > 0 else None
+        g_yoy_pct = round((g_cur - g_yoy) / g_yoy * 100, 1) if g_yoy > 0 else None
+        syn_rule = rule_map.get(grp["syndrome_code"])
+        g_lvl, g_lbl = _syndrome_alert_level(g_yoy_pct, g_mom_pct, syn_rule)
+
+        # 汇总该类适应症用药在基层 vs 牵头院的处方诊断分布
+        gr_pres = 0
+        gr_vague = 0
+        lead_pres = 0
+        lead_vague = 0
+        diag_counter: dict[str, dict[str, Any]] = {}
+        for d in g_dids:
+            vague_set = _VAGUE_DIAG_BY_DRUG.get(d, frozenset())
+            for dr in diag_by_drug.get(d, []):
+                cnt = int(dr["pres_cnt"] or 0)
+                dname = str(dr["diag_name"] or "未填诊断").strip() or "未填诊断"
+                is_vague = dname in vague_set
+                o_lvl_str = org_map.get(dr["std_org_id"], {}).get("hosp_level", "")
+                if o_lvl_str == "基层":
+                    gr_pres += cnt
+                    if is_vague:
+                        gr_vague += cnt
+                else:
+                    lead_pres += cnt
+                    if is_vague:
+                        lead_vague += cnt
+                if dname not in diag_counter:
+                    diag_counter[dname] = {"diag_name": dname, "pres_count": 0, "grassroots_count": 0, "is_vague": is_vague}
+                diag_counter[dname]["pres_count"] += cnt
+                if o_lvl_str == "基层":
+                    diag_counter[dname]["grassroots_count"] += cnt
+                diag_counter[dname]["is_vague"] = diag_counter[dname]["is_vague"] or is_vague
+
+        g_diag_total = gr_pres + lead_pres
+        total_symp_pres += g_diag_total
+        total_gr_pres += gr_pres
+        total_gr_vague += gr_vague
+        total_lead_pres += lead_pres
+        total_lead_vague += lead_vague
+
+        top_diags = sorted(diag_counter.values(), key=lambda x: (-x["pres_count"], x["diag_name"]))[:5]
+        for td in top_diags:
+            td["share_pct"] = round(td["pres_count"] / g_diag_total * 100, 1) if g_diag_total > 0 else 0.0
+
+        gr_vague_pct = round(gr_vague / gr_pres * 100, 1) if gr_pres > 0 else 0.0
+        lead_vague_pct = round(lead_vague / lead_pres * 100, 1) if lead_pres > 0 else 0.0
+
+        grp_drugs = [
+            {
+                "std_drug_id": d,
+                "common_name": usage_by_drug[d]["common_name"],
+                "spec": usage_by_drug[d]["spec"],
+                "pkg_unit": usage_by_drug[d]["pkg_unit"],
+                "current_qty": usage_by_drug[d]["current_qty"],
+                "yoy_pct": usage_by_drug[d]["yoy_pct"],
+                "mom_pct": usage_by_drug[d]["mom_pct"],
+                "estimated_cover_days": usage_by_drug[d]["estimated_cover_days"],
+            }
+            for d in g_dids
+            if d in usage_by_drug
+        ]
+        grp_drugs.sort(key=lambda x: -(x["yoy_pct"] if x["yoy_pct"] is not None else -999.0))
+
+        item = {
+            "group_code": grp["group_code"],
+            "group_name": grp["group_name"],
+            "group_tag": grp["group_tag"],
+            "syndrome_code": grp["syndrome_code"],
+            "syndrome_name": grp["syndrome_name"],
+            "current_qty": g_cur,
+            "prev_qty": g_prev,
+            "mom_pct": g_mom_pct,
+            "yoy_qty": g_yoy,
+            "yoy_pct": g_yoy_pct,
+            "pres_count": g_pres,
+            "alert_level": g_lvl,
+            "alert_label": g_lbl,
+            "clinical_rationale": grp["clinical_rationale"],
+            "drugs": grp_drugs,
+            "monthly_series": [
+                {
+                    "month": mm,
+                    "qty": round(sum(focus_monthly_map.get((mm, d), (0.0, 0))[0] for d in g_dids), 1),
+                }
+                for mm in trend_months
+            ],
+            "diagnosis_check": {
+                "total_pres": g_diag_total,
+                "grassroots_pres": gr_pres,
+                "grassroots_vague_count": gr_vague,
+                "grassroots_vague_pct": gr_vague_pct,
+                "lead_pres": lead_pres,
+                "lead_vague_count": lead_vague,
+                "lead_vague_pct": lead_vague_pct,
+                "top_diagnoses": top_diags,
+            },
+        }
+        indication_groups.append(item)
+        indication_by_syn[grp["syndrome_code"]].append(item)
+
+    overall_gr_vague_pct = round(total_gr_vague / total_gr_pres * 100, 1) if total_gr_pres > 0 else 0.0
+    overall_lead_vague_pct = round(total_lead_vague / total_lead_pres * 100, 1) if total_lead_pres > 0 else 0.0
+
+    diagnosis_crosscheck = {
+        "methodology_title": "监测口径：适应症用药异动为主，处方诊断作辅助核验",
+        "methodology_note": (
+            "门急诊处方虽记录临床诊断，但基层机构易出现笼统或偏离诊断（如将流感写成普通感冒、病毒性腹泻写成消化不良）；"
+            "退烧药、抗病毒药、止泻药等缓解症状用药为临床必开品规，以此为主预警锚点更早且更抗干扰。"
+        ),
+        "total_symptomatic_pres": total_symp_pres,
+        "grassroots_pres_count": total_gr_pres,
+        "grassroots_vague_count": total_gr_vague,
+        "grassroots_vague_pct": overall_gr_vague_pct,
+        "lead_pres_count": total_lead_pres,
+        "lead_vague_count": total_lead_vague,
+        "lead_vague_pct": overall_lead_vague_pct,
+        "by_group": [
+            {
+                "group_code": g["group_code"],
+                "group_name": g["group_name"],
+                "group_tag": g["group_tag"],
+                "syndrome_name": g["syndrome_name"],
+                "current_qty": g["current_qty"],
+                "yoy_pct": g["yoy_pct"],
+                "mom_pct": g["mom_pct"],
+                "alert_level": g["alert_level"],
+                "alert_label": g["alert_label"],
+                "total_pres": g["diagnosis_check"]["total_pres"],
+                "grassroots_pres": g["diagnosis_check"]["grassroots_pres"],
+                "grassroots_vague_pct": g["diagnosis_check"]["grassroots_vague_pct"],
+                "lead_vague_pct": g["diagnosis_check"]["lead_vague_pct"],
+                "top_diagnoses": g["diagnosis_check"]["top_diagnoses"],
+                "clinical_rationale": g["clinical_rationale"],
+            }
+            for g in indication_groups
+        ],
+    }
+
     syndromes: list[dict[str, Any]] = []
     for code in syn_order:
         acc = cur_acc.get(code)
@@ -4262,6 +4960,31 @@ def get_syndrome_warning(scope: str, month: str = DEFAULT_MONTH) -> dict[str, An
             syn_by_org.get(code, []),
             key=lambda x: (-(x["yoy_pct"] or 0), -x["current_qty"]),
         )
+        linked_groups = indication_by_syn.get(code, [])
+        syn_gr_pres = sum(g["diagnosis_check"]["grassroots_pres"] for g in linked_groups)
+        syn_gr_vague = sum(g["diagnosis_check"]["grassroots_vague_count"] for g in linked_groups)
+        syn_lead_pres = sum(g["diagnosis_check"]["lead_pres"] for g in linked_groups)
+        syn_lead_vague = sum(g["diagnosis_check"]["lead_vague_count"] for g in linked_groups)
+        diagnosis_insight = (
+            {
+                "has_prescription_crosscheck": True,
+                "grassroots_pres": syn_gr_pres,
+                "grassroots_vague_pct": round(syn_gr_vague / syn_gr_pres * 100, 1) if syn_gr_pres > 0 else 0.0,
+                "lead_vague_pct": round(syn_lead_vague / syn_lead_pres * 100, 1) if syn_lead_pres > 0 else 0.0,
+                "note": (
+                    f"关联对症处方基层笼统/疑似偏离诊断占 {round(syn_gr_vague / syn_gr_pres * 100, 1) if syn_gr_pres else 0.0}%，"
+                    f"二/三级牵头院占 {round(syn_lead_vague / syn_lead_pres * 100, 1) if syn_lead_pres else 0.0}%，以必需对症用药异动为主信号可避免漏警。"
+                ),
+            }
+            if linked_groups
+            else {
+                "has_prescription_crosscheck": False,
+                "grassroots_pres": 0,
+                "grassroots_vague_pct": None,
+                "lead_vague_pct": None,
+                "note": "该类属低发重症法定症候群，当前哨点用药处于基线平稳区间，出现单院突增时再联动急诊诊断与传染病报卡复核。",
+            }
+        )
         syndromes.append(
             {
                 "syndrome_code": code,
@@ -4276,9 +4999,11 @@ def get_syndrome_warning(scope: str, month: str = DEFAULT_MONTH) -> dict[str, An
                 "alert_label": lbl,
                 "next_month_forecast_qty": next_q,
                 "sentinel_drugs": acc["sentinel_drugs"],
+                "indication_group_names": [g["group_name"] for g in linked_groups],
                 "clinical_signal": acc["clinical_signal"],
                 "response_advice": (syn_rule or {}).get("response_advice") or "",
                 "rule": syn_rule,
+                "diagnosis_insight": diagnosis_insight,
                 "by_hospital": hospitals_list,
                 "monthly_series": [
                     {"month": mm, "qty": round(trend_acc[mm].get(code, 0.0), 1)}
@@ -4287,7 +5012,6 @@ def get_syndrome_warning(scope: str, month: str = DEFAULT_MONTH) -> dict[str, An
             }
         )
 
-    usage_anm = get_usage_anomaly_analysis(scope, month=m)
     resp_rule = rule_map.get("respiratory_fever")
     by_region = []
     for (rid, rname), vals in resp_by_region.items():
@@ -4321,6 +5045,11 @@ def get_syndrome_warning(scope: str, month: str = DEFAULT_MONTH) -> dict[str, An
 
     active_syndromes = [s for s in syndromes if s.get("enabled", True)]
     lead_item = active_syndromes[0] if active_syndromes else (syndromes[0] if syndromes else None)
+    lead_ind = max(
+        indication_groups,
+        key=lambda g: g["yoy_pct"] if g["yoy_pct"] is not None else -999.0,
+        default=None,
+    )
     all_sentinel_drugs = {d for r in monitoring_rules if r["enabled"] for d in r["sentinel_drugs"]}
 
     return {
@@ -4340,11 +5069,18 @@ def get_syndrome_warning(scope: str, month: str = DEFAULT_MONTH) -> dict[str, An
             "normal_count": sum(1 for s in syndromes if s["alert_level"] == "normal"),
             "lead_syndrome": lead_item["syndrome_name"] if lead_item else "",
             "lead_yoy_pct": lead_item["yoy_pct"] if lead_item else None,
+            "focus_indication_count": len(indication_groups),
+            "lead_indication_group": lead_ind["group_name"] if lead_ind else "",
+            "lead_indication_yoy_pct": lead_ind["yoy_pct"] if lead_ind else None,
+            "grassroots_vague_diag_pct": overall_gr_vague_pct,
+            "lead_vague_diag_pct": overall_lead_vague_pct,
         },
         "syndromes": syndromes,
+        "indication_groups": indication_groups,
+        "diagnosis_crosscheck": diagnosis_crosscheck,
         "monitoring_rules": monitoring_rules,
         "available_drugs": available_drugs,
-        "top_driver_drugs": usage_anm["top_surge_drugs"][:8],
+        "top_driver_drugs": top_driver_drugs,
         "by_region": by_region,
         "monthly_trend": monthly_trend,
     }

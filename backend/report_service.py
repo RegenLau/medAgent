@@ -335,7 +335,7 @@ def delete_thread(thread_id: str, scope: str) -> bool:
     return deleted
 
 
-PRESET_CACHE_VERSION = "v2"
+PRESET_CACHE_VERSION = "v3"
 
 
 def compute_data_fingerprint(scope: str, month: str) -> str:

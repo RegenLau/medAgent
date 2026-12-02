@@ -45,6 +45,7 @@ FAST_REPORT_SKILLS: frozenset[str] = frozenset(
 PUBLIC_DATA_SOURCE_LABELS: dict[str, str] = {
     "query_catalog_governance": "医疗机构药品目录治理监测数据",
     "query_prescription_audit_sample": "湖北省医共体处方双轨抽查数据",
+    "query_provincial_audit_rules": "湖北省医疗机构自定义审方规则库（第一批）",
     "query_syndrome_warning": "公卫五大症候群哨点用药监测数据",
     "query_delivery_performance": "供应商药品配送履约监测数据",
     "query_essential_drug_analysis": "国家基本药物配备使用监测数据",
@@ -61,6 +62,7 @@ PUBLIC_DATA_SOURCE_LABELS: dict[str, str] = {
 PUBLIC_TABLE_LABELS: dict[str, str] = {
     "catalog_governance_records": "医疗机构药品目录治理台账",
     "prescription_audit_samples": "医共体处方抽查脱敏样本库",
+    "monitored_audit_prescriptions": "重点监控药品处方抽查脱敏样本库",
     "provincial_audit_rules": "湖北省自定义审核规则库",
     "drug_monographs": "药品说明书知识库",
     "drug_interactions": "用药相互作用（DDI）知识库",
