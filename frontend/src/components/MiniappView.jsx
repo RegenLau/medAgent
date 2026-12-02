@@ -1219,21 +1219,6 @@ export default function MiniappView({
                       ) : (
                         <>
                           <div className="ma-body">
-                            <div className="ma-notice">
-                              <div className="ma-notice-text">
-                                <div>{currentOrgObj?.dept_name || "当前医院"}</div>
-                                <div>仅展示本浏览器在该院提交的缺药回执</div>
-                              </div>
-                              <button
-                                type="button"
-                                className="ma-progress-pill"
-                                onClick={() => setOrgSheetOpen(true)}
-                              >
-                                <span>切换医院</span>
-                                <RightOutlined style={{ fontSize: 10 }} />
-                              </button>
-                            </div>
-
                             {!receiptReady ? (
                               <div className="ma-empty-box">正在同步该院登记回执...</div>
                             ) : myRequests.length === 0 ? (
