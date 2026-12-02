@@ -2,17 +2,15 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Button,
   Card,
-  Col,
   Descriptions,
   Drawer,
   Empty,
   Flex,
   Input,
-  Row,
   Select,
   Space,
-  Statistic,
   Table,
+  Tabs,
   Tag,
   Typography,
   theme,
@@ -20,19 +18,11 @@ import {
 import {
   AlertOutlined,
   AuditOutlined,
-  BankOutlined,
-  BarChartOutlined,
-  CheckCircleOutlined,
-  ClockCircleOutlined,
-  DatabaseOutlined,
   FileTextOutlined,
-  MedicineBoxOutlined,
   RadarChartOutlined,
   RightOutlined,
   SafetyCertificateOutlined,
   SearchOutlined,
-  SettingOutlined,
-  TableOutlined,
   TruckOutlined,
 } from "@ant-design/icons";
 import { api } from "../api";
@@ -46,7 +36,6 @@ import {
   PrescriptionAuditPanel,
   SyndromeWarningPanel,
 } from "./commission/CommissionGovernancePanels";
-import { SectionTitle, TargetBar } from "./commission/CommissionCharts";
 
 const { Text } = Typography;
 
@@ -71,12 +60,6 @@ const FALLBACK_COMMISSION_SCOPES = [
   { id: "CITY_4228", label: "恩施州卫健委", short_label: "恩施州", tier: "city", tier_label: "市州级", area_prefix: "4228", parent_id: "hubei" },
   { id: "COUNTY_421222", label: "通城县卫健局", short_label: "通城县", tier: "county", tier_label: "区县级", area_prefix: "421222", parent_id: "CITY_4212" },
   { id: "COUNTY_422828", label: "鹤峰县卫健局", short_label: "鹤峰县", tier: "county", tier_label: "区县级", area_prefix: "422828", parent_id: "CITY_4228" },
-];
-
-const GOV_AUDIT_SUBTABS = [
-  { key: "governance", label: "目录治理", icon: <DatabaseOutlined /> },
-  { key: "audit", label: "处方抽查", icon: <AuditOutlined /> },
-  { key: "rules", label: "抽查规则", icon: <SafetyCertificateOutlined /> },
 ];
 
 const MODULE_TITLES = {
@@ -135,9 +118,9 @@ export default function CommissionView({
 }) {
   const [requestedNav, setActiveNav] = useState("chat");
   const [govSubTab, setGovSubTab] = useState("governance");
-  const [syndromeView, setSyndromeView] = useState("board");
-  const [essentialView, setEssentialView] = useState("board");
-  const [deliveryView, setDeliveryView] = useState("board");
+  const [syndromeTab, setSyndromeTab] = useState("analysis");
+  const [essentialTab, setEssentialTab] = useState("analysis");
+  const [deliveryTab, setDeliveryTab] = useState("analysis");
   const canView = Boolean(boot?.actor?.permissions?.includes("view_overview"));
   const activeNav = canView ? requestedNav : "chat";
 
@@ -154,7 +137,7 @@ export default function CommissionView({
   const [mutatingRuleId, setMutatingRuleId] = useState("");
   const [mutatingSyndromeCode, setMutatingSyndromeCode] = useState("");
 
-  const [inventorySubTab, setInventorySubTab] = useState("board");
+  const [inventorySubTab, setInventorySubTab] = useState("alerts");
   const [invRiskFilter, setInvRiskFilter] = useState("alert");
   const [invOrgFilter, setInvOrgFilter] = useState("");
   const [invQuery, setInvQuery] = useState("");
@@ -443,33 +426,9 @@ export default function CommissionView({
     },
   ];
 
-  const invHospitalSummary = useMemo(() => {
-    const byOrg = new Map();
-    for (const r of invItems) {
-      const key = r.std_org_id || r.dept_name;
-      const cur = byOrg.get(key) || {
-        std_org_id: key,
-        dept_name: r.dept_name,
-        ygt_name: r.ygt_name,
-        high: 0,
-        medium: 0,
-        total: 0,
-      };
-      cur.total += 1;
-      if (r.risk_level === "high") cur.high += 1;
-      else if (r.risk_level === "medium") cur.medium += 1;
-      byOrg.set(key, cur);
-    }
-    const list = Array.from(byOrg.values()).sort((a, b) => b.high - a.high || b.medium - a.medium);
-    const maxAlert = Math.max(1, ...list.map((x) => x.high + x.medium));
-    return list.map((x) => ({ ...x, alertTotal: x.high + x.medium, maxAlert }));
-  }, [invItems]);
-
-  const urgentInvWatchlist = useMemo(() => {
-    return [...invItems]
-      .filter((r) => r.risk_level === "high" || r.risk_level === "medium")
-      .sort((a, b) => (a.estimated_cover_days ?? 999) - (b.estimated_cover_days ?? 999))
-      .slice(0, 6);
+  const invOrgOptions = useMemo(() => {
+    const names = Array.from(new Set(invItems.map((r) => r.dept_name).filter(Boolean)));
+    return [{ value: "", label: "全部医疗机构" }, ...names.map((n) => ({ value: n, label: n }))];
   }, [invItems]);
 
   const filteredInvItems = useMemo(() => {
@@ -568,7 +527,7 @@ export default function CommissionView({
       width: 112,
       render: (v) => {
         const meta = RISK_META[v] || { label: v, color: "default" };
-        return <Tag color={meta.color} variant="filled" style={{ marginInlineEnd: 0 }}>{meta.label}</Tag>;
+        return <Tag color={meta.color} style={{ marginInlineEnd: 0 }}>{meta.label}</Tag>;
       },
     },
     {
@@ -692,7 +651,7 @@ export default function CommissionView({
       dataIndex: "verify_type",
       key: "verify_type",
       width: 102,
-      render: (v) => <Tag variant="filled" style={{ marginInlineEnd: 0 }}>{v || "待核实"}</Tag>,
+      render: (v) => <Tag style={{ marginInlineEnd: 0 }}>{v || "待核实"}</Tag>,
     },
     {
       title: "状态",
@@ -702,7 +661,7 @@ export default function CommissionView({
       render: (v) => (
         <Tag
           color={v === "已满足" ? "success" : v === "处理中" ? "processing" : v === "待核实" ? "warning" : "error"}
-          variant="filled"
+         
           style={{ marginInlineEnd: 0 }}
         >
           {v}
@@ -749,7 +708,7 @@ export default function CommissionView({
       key: "document_type",
       width: 92,
       render: (v) => (
-        <Tag color={v === "2" ? "error" : "processing"} variant="filled" style={{ marginInlineEnd: 0 }}>
+        <Tag color={v === "2" ? "error" : "processing"} style={{ marginInlineEnd: 0 }}>
           {v === "2" ? "短缺报缺" : "积压余量"}
         </Tag>
       ),
@@ -793,7 +752,7 @@ export default function CommissionView({
       render: (v, r) => {
         const meta = SURPLUS_STATE_META[v] || { label: r.state_label || v, color: "default" };
         return (
-          <Tag color={meta.color} variant="filled" style={{ marginInlineEnd: 0 }}>
+          <Tag color={meta.color} style={{ marginInlineEnd: 0 }}>
             {meta.label}
           </Tag>
         );
@@ -815,74 +774,130 @@ export default function CommissionView({
   const isChatView = activeNav === "chat";
   const isNewChatActive = isChatView && (!activeThread || activeThread.turns.length === 0);
 
-  const renderHeaderTabs = (tabs, activeKey, onChange, ariaLabel) => (
-    <div className="wb-header-tabs" role="tablist" aria-label={ariaLabel}>
-      {tabs.map((t) => (
-        <button
-          key={t.key}
-          type="button"
-          role="tab"
-          aria-selected={activeKey === t.key}
-          className={`wb-header-tab ${activeKey === t.key ? "is-active" : ""}`}
-          onClick={() => onChange(t.key)}
-        >
-          {t.icon && <span className="wb-header-tab-icon">{t.icon}</span>}
-          <span>{t.label}</span>
-        </button>
-      ))}
-    </div>
-  );
-
-  const activeTitleExtra = useMemo(() => {
+  const activePageTabs = useMemo(() => {
     if (!canView || isChatView) return null;
     if (activeNav === "gov-audit") {
-      return renderHeaderTabs(GOV_AUDIT_SUBTABS, govSubTab, setGovSubTab, "目录与处方抽查切换");
+      return (
+        <Tabs
+          className="wb-page-tabs"
+          activeKey={govSubTab}
+          onChange={setGovSubTab}
+          items={[
+            {
+              key: "governance",
+              label: (
+                <span>
+                  目录治理
+                  <span className="wb-tab-count">{governanceData?.summary?.total_records ?? 0}</span>
+                </span>
+              ),
+            },
+            {
+              key: "audit",
+              label: (
+                <span>
+                  处方双轨抽查
+                  <span className="wb-tab-count">{auditData?.flagged_prescriptions?.length ?? 0}</span>
+                </span>
+              ),
+            },
+            {
+              key: "rules",
+              label: (
+                <span>
+                  省审方规则库
+                  <span className="wb-tab-count">{auditData?.provincial_rules?.length ?? 0}</span>
+                </span>
+              ),
+            },
+          ]}
+        />
+      );
     }
     if (activeNav === "syndrome") {
-      return renderHeaderTabs(
-        [
-          { key: "board", label: "监测看板", icon: <BarChartOutlined /> },
-          { key: "table", label: "明细数据", icon: <TableOutlined /> },
-          { key: "rules", label: "监测规则", icon: <SettingOutlined /> },
-        ],
-        syndromeView,
-        setSyndromeView,
-        "五大症候群预警视图切换"
+      return (
+        <Tabs
+          className="wb-page-tabs"
+          activeKey={syndromeTab}
+          onChange={setSyndromeTab}
+          items={[
+            { key: "analysis", label: "可视化分析" },
+            { key: "detail", label: "预警与驱动明细" },
+            {
+              key: "rules",
+              label: (
+                <span>
+                  监测规则配置
+                  <span className="wb-tab-count">{syndromeData?.monitoring_rules?.length ?? 5}</span>
+                </span>
+              ),
+            },
+          ]}
+        />
       );
     }
     if (activeNav === "essential") {
-      return renderHeaderTabs(
-        [
-          { key: "board", label: "监测看板", icon: <BarChartOutlined /> },
-          { key: "table", label: "明细数据", icon: <TableOutlined /> },
-        ],
-        essentialView,
-        setEssentialView,
-        "基本药物分析视图切换"
+      return (
+        <Tabs
+          className="wb-page-tabs"
+          activeKey={essentialTab}
+          onChange={setEssentialTab}
+          items={[
+            { key: "analysis", label: "可视化分析" },
+            { key: "detail", label: "达标考核明细" },
+          ]}
+        />
       );
     }
     if (activeNav === "delivery") {
-      return renderHeaderTabs(
-        [
-          { key: "board", label: "监测看板", icon: <BarChartOutlined /> },
-          { key: "table", label: "督办明细", icon: <TableOutlined /> },
-        ],
-        deliveryView,
-        setDeliveryView,
-        "供应商监测视图切换"
+      return (
+        <Tabs
+          className="wb-page-tabs"
+          activeKey={deliveryTab}
+          onChange={setDeliveryTab}
+          items={[
+            { key: "analysis", label: "可视化分析" },
+            { key: "detail", label: "企业与督办明细" },
+          ]}
+        />
       );
     }
     if (activeNav === "inventory") {
-      return renderHeaderTabs(
-        [
-          { key: "board", label: "风险看板", icon: <BarChartOutlined /> },
-          { key: "alerts", label: `库存预警 (${invSummary.alert_count ?? 0})`, icon: <AlertOutlined /> },
-          { key: "patient", label: `缺药登记 (${shortages.length})`, icon: <MedicineBoxOutlined /> },
-          { key: "surplus", label: `余缺上报 (${surplusReports.length})`, icon: <FileTextOutlined /> },
-        ],
-        inventorySubTab,
-        setInventorySubTab,
-        "库存预警视图切换"
+      return (
+        <Tabs
+          className="wb-page-tabs"
+          activeKey={inventorySubTab}
+          onChange={setInventorySubTab}
+          items={[
+            {
+              key: "alerts",
+              label: (
+                <span>
+                  重点药品库存预警
+                  <span className="wb-tab-count">{invSummary.alert_count ?? 0}</span>
+                </span>
+              ),
+            },
+            {
+              key: "patient",
+              label: (
+                <span>
+                  患者缺药登记
+                  <span className="wb-tab-count">{shortages.length}</span>
+                </span>
+              ),
+            },
+            {
+              key: "surplus",
+              label: (
+                <span>
+                  医院余缺上报
+                  <span className="wb-tab-count">{surplusReports.length}</span>
+                </span>
+              ),
+            },
+          ]}
+        />
       );
     }
     return null;
@@ -891,10 +906,14 @@ export default function CommissionView({
     isChatView,
     activeNav,
     govSubTab,
-    syndromeView,
-    essentialView,
-    deliveryView,
+    syndromeTab,
+    essentialTab,
+    deliveryTab,
     inventorySubTab,
+    governanceData?.summary?.total_records,
+    auditData?.flagged_prescriptions?.length,
+    auditData?.provincial_rules?.length,
+    syndromeData?.monitoring_rules?.length,
     invSummary.alert_count,
     shortages.length,
     surplusReports.length,
@@ -1012,20 +1031,22 @@ export default function CommissionView({
       isDark={isDark}
       onToggleTheme={onToggleTheme}
       isChatView={isChatView}
-      scrollResetKey={`${activeNav}-${govSubTab}-${syndromeView}-${essentialView}-${deliveryView}-${inventorySubTab}`}
+      scrollResetKey={`${activeNav}-${govSubTab}-${syndromeTab}-${essentialTab}-${deliveryTab}-${inventorySubTab}`}
       pageTitle={resolvedPageTitle}
-      titleExtra={activeTitleExtra}
+      pageTabs={activePageTabs}
       headerExtra={
         <Space size={8}>
           {!isChatView && (
-            <span className="wb-scope-pill">{currentScopeShort}</span>
+            <Tag color="blue" style={{ margin: 0 }}>
+              {currentScopeShort}
+            </Tag>
           )}
           {boot?.actor?.is_simulated_account && (
             <>
               <Tag color="orange" style={{ margin: 0 }}>
                 模拟账号 · {boot.actor.role_name}
               </Tag>
-              <Button size="small" onClick={() => onSwitchOrganization?.("admin", "hubei")}>
+              <Button onClick={() => onSwitchOrganization?.("admin", "hubei")}>
                 返回运营后台
               </Button>
             </>
@@ -1034,10 +1055,9 @@ export default function CommissionView({
       }
       headerPrimaryAction={
         moduleReportAction ? (
-          <button type="button" className="wb-primary-btn" onClick={moduleReportAction.onClick}>
-            {moduleReportAction.icon}
-            <span>{moduleReportAction.label}</span>
-          </button>
+          <Button type="primary" icon={moduleReportAction.icon} onClick={moduleReportAction.onClick}>
+            {moduleReportAction.label}
+          </Button>
         ) : null
       }
     >
@@ -1076,7 +1096,7 @@ export default function CommissionView({
         />
       )}
 
-      {/* 模块 1：目录与处方抽查（目录治理 / 处方抽查 / 抽查规则） */}
+      {/* 模块 1：目录与处方抽查（页头 Tabs 切换：目录治理 / 处方双轨抽查 / 省审方规则库） */}
       {activeNav === "gov-audit" && canView && govSubTab === "governance" && (
         <CatalogGovernancePanel
           data={governanceData}
@@ -1110,13 +1130,13 @@ export default function CommissionView({
         />
       )}
 
-      {/* 模块 2：五大症候群预警 */}
+      {/* 模块 2：五大症候群预警（页头 Tabs 切换：可视化分析 / 预警与驱动明细 / 监测规则配置） */}
       {activeNav === "syndrome" && canView && (
         <SyndromeWarningPanel
           data={syndromeData}
           loading={ledgerLoading && !syndromeData}
-          viewMode={syndromeView}
-          onSwitchViewMode={setSyndromeView}
+          activeTab={syndromeTab}
+          onSwitchTab={setSyndromeTab}
           mutatingRuleCode={mutatingSyndromeCode}
           canManageRules={!boot?.actor?.scope || boot.actor.scope === "hubei"}
           onUpdateRule={handleUpdateSyndromeRule}
@@ -1133,13 +1153,13 @@ export default function CommissionView({
         />
       )}
 
-      {/* 模块 3：供应商监测 */}
+      {/* 模块 3：供应商监测（页头 Tabs 切换：可视化分析 / 企业与督办明细） */}
       {activeNav === "delivery" && canView && (
         <DeliveryLedgerPanel
           data={deliveryData}
           loading={ledgerLoading && !deliveryData}
-          viewMode={deliveryView}
-          onSwitchViewMode={setDeliveryView}
+          activeTab={deliveryTab}
+          onSwitchTab={setDeliveryTab}
           onAskReport={() =>
             triggerAgentReport(
               "delivery-performance-report",
@@ -1149,12 +1169,13 @@ export default function CommissionView({
         />
       )}
 
-      {/* 模块 4：基本药物分析 */}
+      {/* 模块 4：基本药物分析（页头 Tabs 切换：可视化分析 / 达标考核明细） */}
       {activeNav === "essential" && canView && (
         <EssentialDrugPanel
           data={essentialData}
           loading={ledgerLoading && !essentialData}
-          viewMode={essentialView}
+          activeTab={essentialTab}
+          onSwitchTab={setEssentialTab}
           onOpenMonograph={onOpenMonograph}
           onAskReport={() =>
             triggerAgentReport(
@@ -1165,314 +1186,323 @@ export default function CommissionView({
         />
       )}
 
-      {/* 模块 5：库存预警（顶栏拆分：风险看板 / 库存预警 / 缺药登记 / 余缺上报） */}
+      {/* 模块 5：库存预警（标准 Ant Design Pro 查询列表页：指标带 + 查询表单卡 + 全宽数据表格卡） */}
       {activeNav === "inventory" && canView && (
-        <Space orientation="vertical" size={14} style={{ width: "100%" }}>
-          {inventorySubTab === "board" ? (
+        <Space orientation="vertical" size={16} style={{ width: "100%" }}>
+          <div className="wb-kpi-strip">
+            <button
+              type="button"
+              className={`wb-kpi-cell is-clickable ${inventorySubTab === "alerts" && invRiskFilter === "high" ? "is-selected" : ""}`}
+              onClick={() => {
+                setInventorySubTab("alerts");
+                setInvRiskFilter("high");
+              }}
+            >
+              <div className="wb-kpi-cell-head">
+                <span>14天断货高危品规</span>
+              </div>
+              <div className="wb-kpi-cell-val is-danger">
+                <span>{invSummary.high_risk_count ?? 0}</span>
+                <span className="wb-kpi-cell-unit">项</span>
+              </div>
+              <div className="wb-kpi-cell-sub">
+                <span>偏紧关注 {invSummary.medium_risk_count ?? 0} 项 · 监测 {invSummary.total_records ?? 0} 项</span>
+              </div>
+            </button>
+
+            <button
+              type="button"
+              className={`wb-kpi-cell is-clickable ${inventorySubTab === "patient" ? "is-selected" : ""}`}
+              onClick={() => setInventorySubTab("patient")}
+            >
+              <div className="wb-kpi-cell-head">
+                <span>患者缺药登记</span>
+              </div>
+              <div className="wb-kpi-cell-val is-blue">
+                <span>{kpi?.registered ?? shortages.length}</span>
+                <span className="wb-kpi-cell-unit">笔</span>
+              </div>
+              <div className="wb-kpi-cell-sub">
+                <span>未满足 {kpi?.pending ?? 0} 笔 · 涉及 {kpi?.varieties ?? 0} 品规</span>
+              </div>
+            </button>
+
+            <div className="wb-kpi-cell">
+              <div className="wb-kpi-cell-head">
+                <span>缺药满足率</span>
+              </div>
+              <div className="wb-kpi-cell-val">
+                <span>{kpi?.resolve_rate ?? 0}</span>
+                <span className="wb-kpi-cell-unit">%</span>
+              </div>
+              <div className="wb-kpi-cell-sub">
+                <span>已满足 {kpi?.resolved ?? 0} 笔（儿童 {kpi?.pediatric_requests ?? 0} · 老年 {kpi?.elderly_requests ?? 0}）</span>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              className={`wb-kpi-cell is-clickable ${inventorySubTab === "surplus" ? "is-selected" : ""}`}
+              onClick={() => setInventorySubTab("surplus")}
+            >
+              <div className="wb-kpi-cell-head">
+                <span>医院余缺上报</span>
+              </div>
+              <div className="wb-kpi-cell-val">
+                <span>{surplusReports.length}</span>
+                <span className="wb-kpi-cell-unit">条</span>
+              </div>
+              <div className="wb-kpi-cell-sub">
+                <span>覆盖 {scopedOrgs.length} 家医疗机构</span>
+              </div>
+            </button>
+          </div>
+
+          {inventorySubTab === "alerts" && (
             <>
-              <Row gutter={[14, 14]}>
-                <Col xs={24} sm={12} lg={6}>
-                  <Card className="dsh-kpi-card dsh-kpi-card--danger" size="small">
-                    <Flex align="flex-start" justify="space-between" gap={8}>
-                      <Statistic title="14天断货高危品规" value={invSummary.high_risk_count ?? 0} suffix="项" />
-                      <span className="dsh-kpi-icon" aria-hidden="true">
-                        <AlertOutlined />
-                      </span>
-                    </Flex>
-                    <div className="dsh-kpi-footer">
-                      <span>库存偏紧关注 {invSummary.medium_risk_count ?? 0} 项 · 监测 {invSummary.total_records ?? 0} 项</span>
+              <Card className="wb-query-card">
+                <div className="wb-query-grid">
+                  <div className="wb-query-fields">
+                    <div className="wb-query-item">
+                      <span className="wb-query-label">医疗机构</span>
+                      <Select
+                        style={{ width: 200 }}
+                        value={invOrgFilter}
+                        onChange={setInvOrgFilter}
+                        options={invOrgOptions}
+                      />
                     </div>
-                  </Card>
-                </Col>
-                <Col xs={24} sm={12} lg={6}>
-                  <Card className="dsh-kpi-card dsh-kpi-card--blue" size="small">
-                    <Flex align="flex-start" justify="space-between" gap={8}>
-                      <Statistic title="患者缺药登记" value={kpi?.registered ?? shortages.length} suffix="笔" />
-                      <span className="dsh-kpi-icon" aria-hidden="true">
-                        <MedicineBoxOutlined />
-                      </span>
-                    </Flex>
-                    <div className="dsh-kpi-footer">
-                      <span>未满足 {kpi?.pending ?? 0} 笔 · 涉及 {kpi?.varieties ?? 0} 个品规</span>
+                    <div className="wb-query-item">
+                      <span className="wb-query-label">预警级别</span>
+                      <Select
+                        style={{ width: 196 }}
+                        value={invRiskFilter}
+                        onChange={setInvRiskFilter}
+                        options={[
+                          { value: "alert", label: "全部预警（高危/偏紧/临期）" },
+                          { value: "high", label: "仅看 14 天断货高危" },
+                          { value: "cold_chain", label: "仅看冷链药品" },
+                          { value: "near_expiry", label: "仅看近效期（90天内）" },
+                          { value: "all", label: "全部库存台账" },
+                        ]}
+                      />
                     </div>
-                  </Card>
-                </Col>
-                <Col xs={24} sm={12} lg={6}>
-                  <Card className="dsh-kpi-card" size="small">
-                    <Flex align="flex-start" justify="space-between" gap={8}>
-                      <Statistic title="缺药满足率" value={kpi?.resolve_rate ?? 0} suffix="%" />
-                      <span className="dsh-kpi-icon" aria-hidden="true">
-                        <CheckCircleOutlined />
-                      </span>
-                    </Flex>
-                    <div className="dsh-kpi-footer">
-                      <span>已满足 {kpi?.resolved ?? 0} 笔（儿童 {kpi?.pediatric_requests ?? 0} · 老年 {kpi?.elderly_requests ?? 0}）</span>
+                    <div className="wb-query-item">
+                      <span className="wb-query-label">关键词</span>
+                      <Input
+                        allowClear
+                        prefix={<SearchOutlined style={{ color: token.colorTextQuaternary }} />}
+                        placeholder="医院 / 药品 / 药理大类"
+                        style={{ width: 220 }}
+                        value={invQuery}
+                        onChange={(e) => setInvQuery(e.target.value)}
+                      />
                     </div>
-                  </Card>
-                </Col>
-                <Col xs={24} sm={12} lg={6}>
-                  <Card className="dsh-kpi-card" size="small">
-                    <Flex align="flex-start" justify="space-between" gap={8}>
-                      <Statistic title="医院余缺上报" value={surplusReports.length} suffix="条" />
-                      <span className="dsh-kpi-icon" aria-hidden="true">
-                        <FileTextOutlined />
-                      </span>
-                    </Flex>
-                    <div className="dsh-kpi-footer">
-                      <span>覆盖 {scopedOrgs.length} 家医疗机构</span>
-                    </div>
-                  </Card>
-                </Col>
-              </Row>
-
-              <Row gutter={[14, 14]}>
-                <Col xs={24} lg={12}>
-                  <Card
-                    size="small"
-                    loading={ledgerLoading && invItems.length === 0}
-                    title={<SectionTitle icon={<BankOutlined />} tone="blue">各医疗机构库存风险分布</SectionTitle>}
-                    extra={<Text type="secondary" style={{ fontSize: 12 }}>红=高危 · 橙=偏紧 · 点击医院查台账</Text>}
-                    style={{ height: "100%" }}
+                  </div>
+                  <Button
+                    onClick={() => {
+                      setInvOrgFilter("");
+                      setInvRiskFilter("alert");
+                      setInvQuery("");
+                    }}
                   >
-                    <div className="wb-viz-list">
-                      {invHospitalSummary.map((h) => {
-                        const highPct = Math.round((h.high / h.maxAlert) * 100);
-                        const medPct = Math.round((h.medium / h.maxAlert) * 100);
-                        return (
-                          <button
-                            key={h.std_org_id}
-                            type="button"
-                            className="wb-viz-row is-clickable"
-                            onClick={() => {
-                              setInvOrgFilter(h.dept_name);
-                              setInventorySubTab("alerts");
-                            }}
-                          >
-                            <div className="wb-viz-row-head">
-                              <span className="wb-viz-row-title">
-                                <span className="wb-hosp-name">{h.dept_name}</span>
-                              </span>
-                              <span className="wb-viz-row-meta tabular-nums">
-                                {h.high > 0 && <Text strong style={{ color: token.colorError }}>高危 {h.high}</Text>}
-                                {h.medium > 0 && <Text style={{ color: token.colorWarning }}>偏紧 {h.medium}</Text>}
-                                {h.alertTotal === 0 && <Text style={{ color: token.colorSuccess }}>库存平稳</Text>}
-                                <span className="wb-row-hint"><RightOutlined style={{ fontSize: 10 }} /></span>
-                              </span>
-                            </div>
-                            <div className="wb-stack-track" style={{ height: 8 }}>
-                              {h.high > 0 && <div className="wb-stack-seg" style={{ width: `${Math.max(8, highPct)}%`, background: "#dc2626" }} />}
-                              {h.medium > 0 && <div className="wb-stack-seg" style={{ width: `${Math.max(6, medPct)}%`, background: "#d97706" }} />}
-                            </div>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </Card>
-                </Col>
+                    重置
+                  </Button>
+                </div>
+              </Card>
 
-                <Col xs={24} lg={12}>
-                  <Card
-                    size="small"
-                    loading={ledgerLoading && invItems.length === 0}
-                    title={<SectionTitle icon={<ClockCircleOutlined />} tone="red">最紧迫预警品规 · 预计可撑倒计时（Top 6）</SectionTitle>}
-                    extra={<Text type="secondary" style={{ fontSize: 12 }}>点击查看调剂方案</Text>}
-                    style={{ height: "100%" }}
-                  >
-                    <div className="wb-viz-list">
-                      {urgentInvWatchlist.map((r) => {
-                        const days = Number(r.estimated_cover_days ?? 0);
-                        const fillPct = Math.min(100, Math.max(4, (days / 14) * 100));
-                        return (
-                          <button
-                            key={`${r.std_org_id}-${r.std_drug_id}`}
-                            type="button"
-                            className="wb-viz-row is-clickable"
-                            onClick={() => setSelectedInvDetail(r)}
-                          >
-                            <div className="wb-viz-row-head">
-                              <span className="wb-viz-row-title">
-                                <Text strong style={{ fontSize: 13 }}>{r.common_name}</Text>
-                                <Text type="secondary" style={{ fontSize: 11.5 }}>{r.dept_name}</Text>
-                                {r.transfer_cover_qty > 0 && (
-                                  <Tag color="blue" variant="filled" style={{ marginInlineEnd: 0, fontSize: 11 }}>
-                                    可调入 {r.transfer_cover_qty}{r.pkg_unit}
-                                  </Tag>
-                                )}
-                              </span>
-                              <span className="wb-viz-row-meta tabular-nums">
-                                <Text strong style={{ color: days <= 3 ? token.colorError : token.colorWarning }}>
-                                  剩 {days} 天
-                                </Text>
-                                <span className="wb-row-hint"><RightOutlined style={{ fontSize: 10 }} /></span>
-                              </span>
-                            </div>
-                            <TargetBar value={fillPct} max={100} tone={days <= 3 ? "red" : "amber"} />
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </Card>
-                </Col>
-              </Row>
+              <Card>
+                <div className="wb-table-toolbar">
+                  <Text strong style={{ fontSize: 15 }}>重点药品库存预警列表</Text>
+                  <Text type="secondary" className="tabular-nums" style={{ fontSize: 13 }}>
+                    共 {filteredInvItems.length} 项 · 点击行查看补货与跨院调剂方案
+                  </Text>
+                </div>
+                <Table
+                  size="middle"
+                  rowKey={(r) => `${r.std_org_id}-${r.std_drug_id}`}
+                  columns={inventoryColumns}
+                  dataSource={filteredInvItems}
+                  loading={ledgerLoading && invItems.length === 0}
+                  pagination={{
+                    pageSize: 10,
+                    showSizeChanger: true,
+                    showTotal: (t) => `共 ${t} 条记录`,
+                  }}
+                  scroll={{ x: 960 }}
+                  rowClassName={() => "ds-table-row-clickable"}
+                  onRow={(record) => ({
+                    onClick: () => setSelectedInvDetail(record),
+                  })}
+                />
+              </Card>
             </>
-          ) : inventorySubTab === "alerts" ? (
-            <Card
-              size="small"
-              title={<SectionTitle icon={<AlertOutlined />} tone="red">重点药品库存预警台账（{filteredInvItems.length} 项）</SectionTitle>}
-              extra={
-                <Flex gap={8} wrap="wrap" align="center">
-                  {invOrgFilter && (
-                    <Tag color="blue" closable onClose={() => setInvOrgFilter("")} style={{ marginInlineEnd: 0 }}>
-                      医院：{invOrgFilter}
-                    </Tag>
-                  )}
-                  <Select
-                    size="small"
-                    style={{ width: 175 }}
-                    value={invRiskFilter}
-                    onChange={setInvRiskFilter}
-                    options={[
-                      { value: "alert", label: "全部预警（高危/偏紧/临期）" },
-                      { value: "high", label: "仅看 14 天断货高危" },
-                      { value: "cold_chain", label: "仅看冷链药品" },
-                      { value: "near_expiry", label: "仅看近效期（90天内）" },
-                      { value: "all", label: "全部库存台账" },
-                    ]}
-                  />
-                  <Input
-                    size="small"
-                    allowClear
-                    prefix={<SearchOutlined style={{ color: token.colorTextQuaternary }} />}
-                    placeholder="搜医院 / 药品 / 药理大类"
-                    style={{ width: 220 }}
-                    value={invQuery}
-                    onChange={(e) => setInvQuery(e.target.value)}
-                  />
-                </Flex>
-              }
-            >
-              <Table
-                size="small"
-                rowKey={(r) => `${r.std_org_id}-${r.std_drug_id}`}
-                columns={inventoryColumns}
-                dataSource={filteredInvItems}
-                loading={ledgerLoading && invItems.length === 0}
-                pagination={{ pageSize: 12, hideOnSinglePage: true }}
-                scroll={{ x: 960 }}
-                rowClassName={() => "ds-table-row-clickable"}
-                onRow={(record) => ({
-                  onClick: () => setSelectedInvDetail(record),
-                })}
-              />
-            </Card>
-          ) : inventorySubTab === "patient" ? (
-            <Card
-              size="small"
-              title={<SectionTitle icon={<MedicineBoxOutlined />} tone="blue">患者缺药登记台账（{filteredShortages.length} 笔）</SectionTitle>}
-              extra={
-                <Flex gap={8} wrap="wrap" align="center">
-                  <Select
-                    size="small"
-                    style={{ width: 210 }}
-                    value={shortageOrgFilter}
-                    onChange={setShortageOrgFilter}
-                    options={[
-                      { value: "all", label: "全部辖区医院" },
-                      ...scopedOrgs.map((o) => ({ value: o.std_org_id, label: o.dept_name })),
-                    ]}
-                  />
-                  <Select
-                    size="small"
-                    style={{ width: 130 }}
-                    value={shortageStatusFilter}
-                    onChange={setShortageStatusFilter}
-                    options={[
-                      { value: "all", label: "全部状态" },
-                      { value: "unmet", label: "未满足" },
-                      { value: "待核实", label: "待核实" },
-                      { value: "处理中", label: "处理中" },
-                      { value: "已满足", label: "已满足" },
-                    ]}
-                  />
-                  <Input
-                    size="small"
-                    allowClear
-                    prefix={<SearchOutlined style={{ color: token.colorTextQuaternary }} />}
-                    placeholder="搜单号 / 药品 / 医院"
-                    style={{ width: 220 }}
-                    value={shortageQuery}
-                    onChange={(e) => setShortageQuery(e.target.value)}
-                  />
-                </Flex>
-              }
-            >
-              <Table
-                size="small"
-                rowKey="id"
-                columns={shortageColumns}
-                dataSource={filteredShortages}
-                loading={ledgerLoading && shortages.length === 0}
-                pagination={{ pageSize: 12, hideOnSinglePage: true }}
-                scroll={{ x: 1050 }}
-                rowClassName={() => "ds-table-row-clickable"}
-                onRow={(record) => ({
-                  onClick: () => setSelectedShortageDetail(record),
-                })}
-              />
-            </Card>
-          ) : (
-            <Card
-              size="small"
-              title={<SectionTitle icon={<FileTextOutlined />} tone="amber">医院余缺上报台账（{filteredSurplus.length} 条）</SectionTitle>}
-              extra={
-                <Flex gap={8} wrap="wrap" align="center">
-                  <Select
-                    size="small"
-                    style={{ width: 210 }}
-                    value={surplusOrgFilter}
-                    onChange={setSurplusOrgFilter}
-                    options={[
-                      { value: "all", label: "全部辖区医院" },
-                      ...scopedOrgs.map((o) => ({ value: o.std_org_id, label: o.dept_name })),
-                    ]}
-                  />
-                  <Select
-                    size="small"
-                    style={{ width: 130 }}
-                    value={surplusTypeFilter}
-                    onChange={setSurplusTypeFilter}
-                    options={[
-                      { value: "all", label: "全部类型" },
-                      { value: "2", label: "短缺报缺" },
-                      { value: "1", label: "积压余量" },
-                    ]}
-                  />
-                  <Input
-                    size="small"
-                    allowClear
-                    prefix={<SearchOutlined style={{ color: token.colorTextQuaternary }} />}
-                    placeholder="搜单号 / 药品 / 批号"
-                    style={{ width: 220 }}
-                    value={surplusQuery}
-                    onChange={(e) => setSurplusQuery(e.target.value)}
-                  />
-                </Flex>
-              }
-            >
-              <Table
-                size="small"
-                rowKey="id"
-                columns={surplusColumns}
-                dataSource={filteredSurplus}
-                loading={ledgerLoading && surplusReports.length === 0}
-                pagination={{ pageSize: 12, hideOnSinglePage: true }}
-                scroll={{ x: 990 }}
-                rowClassName={() => "ds-table-row-clickable"}
-                onRow={(record) => ({
-                  onClick: () => setSelectedSurplusDetail(record),
-                })}
-              />
-            </Card>
+          )}
+
+          {inventorySubTab === "patient" && (
+            <>
+              <Card className="wb-query-card">
+                <div className="wb-query-grid">
+                  <div className="wb-query-fields">
+                    <div className="wb-query-item">
+                      <span className="wb-query-label">医疗机构</span>
+                      <Select
+                        style={{ width: 210 }}
+                        value={shortageOrgFilter}
+                        onChange={setShortageOrgFilter}
+                        options={[
+                          { value: "all", label: "全部辖区医院" },
+                          ...scopedOrgs.map((o) => ({ value: o.std_org_id, label: o.dept_name })),
+                        ]}
+                      />
+                    </div>
+                    <div className="wb-query-item">
+                      <span className="wb-query-label">处理状态</span>
+                      <Select
+                        style={{ width: 140 }}
+                        value={shortageStatusFilter}
+                        onChange={setShortageStatusFilter}
+                        options={[
+                          { value: "all", label: "全部状态" },
+                          { value: "unmet", label: "未满足" },
+                          { value: "待核实", label: "待核实" },
+                          { value: "处理中", label: "处理中" },
+                          { value: "已满足", label: "已满足" },
+                        ]}
+                      />
+                    </div>
+                    <div className="wb-query-item">
+                      <span className="wb-query-label">关键词</span>
+                      <Input
+                        allowClear
+                        prefix={<SearchOutlined style={{ color: token.colorTextQuaternary }} />}
+                        placeholder="单号 / 药品 / 医院"
+                        style={{ width: 220 }}
+                        value={shortageQuery}
+                        onChange={(e) => setShortageQuery(e.target.value)}
+                      />
+                    </div>
+                  </div>
+                  <Button
+                    onClick={() => {
+                      setShortageOrgFilter("all");
+                      setShortageStatusFilter("all");
+                      setShortageQuery("");
+                    }}
+                  >
+                    重置
+                  </Button>
+                </div>
+              </Card>
+
+              <Card>
+                <div className="wb-table-toolbar">
+                  <Text strong style={{ fontSize: 15 }}>患者缺药登记台账</Text>
+                  <Text type="secondary" className="tabular-nums" style={{ fontSize: 13 }}>
+                    共 {filteredShortages.length} 笔 · 点击行查看登记与核实详情
+                  </Text>
+                </div>
+                <Table
+                  size="middle"
+                  rowKey="id"
+                  columns={shortageColumns}
+                  dataSource={filteredShortages}
+                  loading={ledgerLoading && shortages.length === 0}
+                  pagination={{
+                    pageSize: 10,
+                    showSizeChanger: true,
+                    showTotal: (t) => `共 ${t} 条记录`,
+                  }}
+                  scroll={{ x: 1050 }}
+                  rowClassName={() => "ds-table-row-clickable"}
+                  onRow={(record) => ({
+                    onClick: () => setSelectedShortageDetail(record),
+                  })}
+                />
+              </Card>
+            </>
+          )}
+
+          {inventorySubTab === "surplus" && (
+            <>
+              <Card className="wb-query-card">
+                <div className="wb-query-grid">
+                  <div className="wb-query-fields">
+                    <div className="wb-query-item">
+                      <span className="wb-query-label">医疗机构</span>
+                      <Select
+                        style={{ width: 210 }}
+                        value={surplusOrgFilter}
+                        onChange={setSurplusOrgFilter}
+                        options={[
+                          { value: "all", label: "全部辖区医院" },
+                          ...scopedOrgs.map((o) => ({ value: o.std_org_id, label: o.dept_name })),
+                        ]}
+                      />
+                    </div>
+                    <div className="wb-query-item">
+                      <span className="wb-query-label">上报类型</span>
+                      <Select
+                        style={{ width: 140 }}
+                        value={surplusTypeFilter}
+                        onChange={setSurplusTypeFilter}
+                        options={[
+                          { value: "all", label: "全部类型" },
+                          { value: "2", label: "短缺报缺" },
+                          { value: "1", label: "积压余量" },
+                        ]}
+                      />
+                    </div>
+                    <div className="wb-query-item">
+                      <span className="wb-query-label">关键词</span>
+                      <Input
+                        allowClear
+                        prefix={<SearchOutlined style={{ color: token.colorTextQuaternary }} />}
+                        placeholder="单号 / 药品 / 批号"
+                        style={{ width: 220 }}
+                        value={surplusQuery}
+                        onChange={(e) => setSurplusQuery(e.target.value)}
+                      />
+                    </div>
+                  </div>
+                  <Button
+                    onClick={() => {
+                      setSurplusOrgFilter("all");
+                      setSurplusTypeFilter("all");
+                      setSurplusQuery("");
+                    }}
+                  >
+                    重置
+                  </Button>
+                </div>
+              </Card>
+
+              <Card>
+                <div className="wb-table-toolbar">
+                  <Text strong style={{ fontSize: 15 }}>医院余缺上报台账</Text>
+                  <Text type="secondary" className="tabular-nums" style={{ fontSize: 13 }}>
+                    共 {filteredSurplus.length} 条 · 点击行查看上报明细
+                  </Text>
+                </div>
+                <Table
+                  size="middle"
+                  rowKey="id"
+                  columns={surplusColumns}
+                  dataSource={filteredSurplus}
+                  loading={ledgerLoading && surplusReports.length === 0}
+                  pagination={{
+                    pageSize: 10,
+                    showSizeChanger: true,
+                    showTotal: (t) => `共 ${t} 条记录`,
+                  }}
+                  scroll={{ x: 990 }}
+                  rowClassName={() => "ds-table-row-clickable"}
+                  onRow={(record) => ({
+                    onClick: () => setSelectedSurplusDetail(record),
+                  })}
+                />
+              </Card>
+            </>
           )}
 
           <Drawer
@@ -1491,12 +1521,12 @@ export default function CommissionView({
             {selectedInvDetail && (
               <Space orientation="vertical" size={14} style={{ width: "100%" }}>
                 <Flex gap={8} wrap="wrap" align="center">
-                  <Tag color={(RISK_META[selectedInvDetail.risk_level] || {}).color || "default"} variant="filled">
+                  <Tag color={(RISK_META[selectedInvDetail.risk_level] || {}).color || "default"}>
                     {(RISK_META[selectedInvDetail.risk_level] || {}).label || selectedInvDetail.risk_level}
                   </Tag>
-                  {selectedInvDetail.storage_mode === "cold_chain" && <Tag color="error" variant="filled">冷链 2–8℃</Tag>}
-                  {selectedInvDetail.near_expiry && <Tag color="warning" variant="filled">近效期（≤90天）</Tag>}
-                  {selectedInvDetail.is_essential_drug && <Tag color="success" variant="filled">国家基药</Tag>}
+                  {selectedInvDetail.storage_mode === "cold_chain" && <Tag color="error">冷链 2–8℃</Tag>}
+                  {selectedInvDetail.near_expiry && <Tag color="warning">近效期（≤90天）</Tag>}
+                  {selectedInvDetail.is_essential_drug && <Tag color="success">国家基药</Tag>}
                 </Flex>
                 <Descriptions size="small" column={2} bordered>
                   <Descriptions.Item label="医疗机构" span={2}>{selectedInvDetail.dept_name}（{selectedInvDetail.ygt_name}）</Descriptions.Item>
@@ -1557,7 +1587,7 @@ export default function CommissionView({
                           ? "processing"
                           : "warning"
                     }
-                    variant="filled"
+                   
                   >
                     {selectedShortageDetail.status}
                   </Tag>
@@ -1592,7 +1622,7 @@ export default function CommissionView({
               <Descriptions size="small" column={2} bordered>
                 <Descriptions.Item label="上报单号">{selectedSurplusDetail.apply_no}</Descriptions.Item>
                 <Descriptions.Item label="上报类型">
-                  <Tag color={selectedSurplusDetail.document_type === "2" ? "error" : "processing"} variant="filled">
+                  <Tag color={selectedSurplusDetail.document_type === "2" ? "error" : "processing"}>
                     {selectedSurplusDetail.document_type === "2" ? "短缺报缺" : "积压余量"}
                   </Tag>
                 </Descriptions.Item>
@@ -1600,7 +1630,7 @@ export default function CommissionView({
                 <Descriptions.Item label="药品规格" span={2}>{selectedSurplusDetail.common_name} · {selectedSurplusDetail.spec}</Descriptions.Item>
                 <Descriptions.Item label="上报数量">{selectedSurplusDetail.report_quantity} {selectedSurplusDetail.pkg_unit}</Descriptions.Item>
                 <Descriptions.Item label="当前状态">
-                  <Tag color={(SURPLUS_STATE_META[selectedSurplusDetail.state] || {}).color || "default"} variant="filled">
+                  <Tag color={(SURPLUS_STATE_META[selectedSurplusDetail.state] || {}).color || "default"}>
                     {(SURPLUS_STATE_META[selectedSurplusDetail.state] || {}).label || selectedSurplusDetail.state_label || selectedSurplusDetail.state}
                   </Tag>
                 </Descriptions.Item>

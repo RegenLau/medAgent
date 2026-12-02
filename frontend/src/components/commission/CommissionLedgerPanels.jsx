@@ -9,7 +9,9 @@ import {
   Flex,
   Input,
   Progress,
+  Radio,
   Row,
+  Select,
   Space,
   Statistic,
   Table,
@@ -20,18 +22,14 @@ import {
 import {
   AlertOutlined,
   ArrowRightOutlined,
-  CheckCircleOutlined,
-  ClockCircleOutlined,
   EnvironmentOutlined,
   FileTextOutlined,
   LineChartOutlined,
   RightOutlined,
   RiseOutlined,
   SearchOutlined,
-  TableOutlined,
-  TruckOutlined,
 } from "@ant-design/icons";
-import { MultiLineTrendChart, SectionTitle, TargetBar, TargetLegend } from "./CommissionCharts";
+import { MultiLineTrendChart, SectionTitle } from "./CommissionCharts";
 
 const { Text } = Typography;
 
@@ -69,10 +67,11 @@ function fmtSignedDiff(val, unit = "") {
 }
 
 /**
- * 卫健委数据台账 · Tab 1：医院采购计划与企业配送履约（只读核对表，与 MCP 工具 query_delivery_performance 同源）。
+ * 卫健委数据台账 · Tab 1：供应商配送履约监测（页头双页签：可视化分析 / 企业与督办明细）
  */
-export function DeliveryLedgerPanel({ data, loading, viewMode = "board", onSwitchViewMode }) {
+export function DeliveryLedgerPanel({ data, loading, activeTab = "analysis", onSwitchTab }) {
   const { token } = theme.useToken();
+  const [detailSubView, setDetailSubView] = useState("companies");
   const [companyFilter, setCompanyFilter] = useState("");
   const [orderQuery, setOrderQuery] = useState("");
   const [selectedCompany, setSelectedCompany] = useState(null);
@@ -115,6 +114,147 @@ export function DeliveryLedgerPanel({ data, loading, viewMode = "board", onSwitc
     return <Empty description="暂无本期企业配送履约记录" />;
   }
 
+  const companyColumns = [
+    {
+      title: "配送企业",
+      key: "company",
+      width: 210,
+      render: (_, c) => (
+        <div>
+          <span className="wb-hosp-name" title={c.company_name}>{c.company_name}</span>
+          <div style={{ fontSize: 11, color: token.colorTextTertiary }}>
+            {(c.cities || []).join("、") || "试点区域"} · {c.order_count} 单
+          </div>
+        </div>
+      ),
+    },
+    {
+      title: "配送完成率",
+      key: "completion",
+      width: 112,
+      align: "right",
+      render: (_, c) => (
+        <div className="tabular-nums" style={{ whiteSpace: "nowrap" }}>
+          <Text
+            strong
+            style={{
+              color: c.completion_rate >= 95 ? token.colorSuccess : c.completion_rate >= 90 ? token.colorPrimary : c.completion_rate >= 83 ? token.colorWarning : token.colorError,
+            }}
+          >
+            {c.completion_rate}%
+          </Text>
+          {c.mom_completion_diff != null && (
+            <div style={{ fontSize: 11, color: c.mom_completion_diff < 0 ? token.colorError : token.colorSuccess }}>
+              {c.mom_completion_diff > 0 ? "+" : ""}{c.mom_completion_diff}pp
+            </div>
+          )}
+        </div>
+      ),
+    },
+    {
+      title: "按期及时率",
+      dataIndex: "on_time_rate",
+      key: "on_time_rate",
+      width: 90,
+      align: "right",
+      render: (v) => <Text strong className="tabular-nums" style={{ whiteSpace: "nowrap" }}>{v}%</Text>,
+    },
+    {
+      title: "平均时效",
+      dataIndex: "avg_delivery_hours",
+      key: "hours",
+      width: 82,
+      align: "right",
+      render: (v) => (
+        <Text
+          strong={v >= 35}
+          className="tabular-nums"
+          style={{ whiteSpace: "nowrap", color: v >= 45 ? token.colorError : v >= 35 ? token.colorWarning : token.colorText }}
+        >
+          {v} h
+        </Text>
+      ),
+    },
+    {
+      title: "缺配单",
+      dataIndex: "shortfall_orders",
+      key: "shortfall",
+      width: 72,
+      align: "right",
+      render: (v) => (
+        <Text strong={v > 0} className="tabular-nums" style={{ whiteSpace: "nowrap", color: v > 0 ? token.colorError : token.colorTextTertiary }}>
+          {v} 单
+        </Text>
+      ),
+    },
+    {
+      title: "考核评级",
+      dataIndex: "grade",
+      key: "grade",
+      width: 86,
+      align: "center",
+      render: (v) => (
+        <Tag color={GRADE_COLORS[v] || "default"} style={{ marginInlineEnd: 0, fontSize: 11 }}>
+          {v}
+        </Tag>
+      ),
+    },
+    {
+      title: "",
+      key: "detail",
+      width: 54,
+      align: "right",
+      render: () => (
+        <span className="wb-row-hint">
+          明细 <RightOutlined style={{ fontSize: 10 }} />
+        </span>
+      ),
+    },
+  ];
+
+  const regionColumns = [
+    {
+      title: data?.region_level || "区域",
+      dataIndex: "region_name",
+      key: "region_name",
+      render: (v, r) => (
+        <div>
+          <Text strong style={{ fontSize: 12.5 }}>{v}</Text>
+          <div style={{ fontSize: 11, color: token.colorTextTertiary }}>{r.order_count} 单</div>
+        </div>
+      ),
+    },
+    {
+      title: "完成率",
+      dataIndex: "completion_rate",
+      key: "comp",
+      align: "right",
+      render: (v) => (
+        <Text strong className="tabular-nums" style={{ color: v < 88 ? token.colorError : v >= 94 ? token.colorSuccess : token.colorText }}>
+          {v}%
+        </Text>
+      ),
+    },
+    {
+      title: "及时率",
+      dataIndex: "on_time_rate",
+      key: "ontime",
+      align: "right",
+      render: (v) => <span className="tabular-nums">{v}%</span>,
+    },
+    {
+      title: "均时效",
+      dataIndex: "avg_delivery_hours",
+      key: "hours",
+      align: "right",
+      render: (v) => (
+        <span className="tabular-nums" style={{ color: v >= 40 ? token.colorWarning : token.colorTextSecondary }}>
+          {v}h
+        </span>
+      ),
+    },
+  ];
+
   const alertColumns = [
     {
       title: "采购单号 / 日期",
@@ -130,7 +270,7 @@ export function DeliveryLedgerPanel({ data, loading, viewMode = "board", onSwitc
     {
       title: "医疗机构",
       key: "hospital",
-      width: 186,
+      width: 182,
       render: (_, r) => (
         <div>
           <span className="wb-hosp-name" title={r.hospital}>{r.hospital}</span>
@@ -143,26 +283,26 @@ export function DeliveryLedgerPanel({ data, loading, viewMode = "board", onSwitc
     {
       title: "药品及规格",
       key: "drug",
-      width: 186,
+      width: 178,
       render: (_, r) => (
         <div>
           <Text strong style={{ fontSize: 12.5 }}>{r.common_name}</Text>
-          <Flex align="center" gap={5} wrap="wrap" style={{ marginTop: 3 }}>
+          <Flex align="center" gap={5} wrap="wrap" style={{ marginTop: 2 }}>
             {r.storage_mode === "cold_chain" && (
               <Tag color="error" style={{ marginInlineEnd: 0, fontSize: 11, lineHeight: "16px", padding: "0 5px" }}>
                 冷链
               </Tag>
             )}
-            <span style={{ fontSize: 11.5, color: token.colorTextTertiary }}>{r.spec}</span>
+            <span style={{ fontSize: 11, color: token.colorTextTertiary }}>{r.spec}</span>
           </Flex>
         </div>
       ),
     },
-    { title: "配送企业", dataIndex: "company_name", key: "company_name", width: 150 },
+    { title: "配送企业", dataIndex: "company_name", key: "company_name", width: 146 },
     {
       title: "实配 / 计划",
       key: "qty",
-      width: 98,
+      width: 96,
       align: "right",
       render: (_, r) => (
         <div className="tabular-nums">
@@ -176,11 +316,11 @@ export function DeliveryLedgerPanel({ data, loading, viewMode = "board", onSwitc
     {
       title: "时效 / 状态",
       key: "hours_status",
-      width: 104,
+      width: 100,
       align: "center",
       render: (_, r) => (
         <Flex vertical gap={3} align="center">
-          <Tag color={ORDER_STATUS_COLORS[r.status] || "default"} variant="filled" style={{ marginInlineEnd: 0, fontSize: 11 }}>
+          <Tag color={ORDER_STATUS_COLORS[r.status] || "default"} style={{ marginInlineEnd: 0, fontSize: 11 }}>
             {r.status}
           </Tag>
           <span className="tabular-nums" style={{ fontSize: 11, color: r.delivery_hours > r.sla_hours ? token.colorError : token.colorTextTertiary }}>
@@ -190,7 +330,7 @@ export function DeliveryLedgerPanel({ data, loading, viewMode = "board", onSwitc
       ),
     },
     {
-      title: "延迟 / 缺配主因（完整展示）",
+      title: "延迟 / 缺配主因",
       dataIndex: "delay_reason",
       key: "delay_reason",
       render: (v) => <div className="wb-cell-full-note">{v || "—"}</div>,
@@ -198,7 +338,7 @@ export function DeliveryLedgerPanel({ data, loading, viewMode = "board", onSwitc
     {
       title: "",
       key: "detail",
-      width: 56,
+      width: 52,
       align: "right",
       render: () => (
         <span className="wb-row-hint">
@@ -211,253 +351,253 @@ export function DeliveryLedgerPanel({ data, loading, viewMode = "board", onSwitc
   const drawerOrderColumns = alertColumns.filter((c) => !["company_name", "detail"].includes(c.key));
 
   return (
-    <Space orientation="vertical" size={14} style={{ width: "100%" }}>
-      {viewMode === "board" ? (
+    <Space orientation="vertical" size={16} style={{ width: "100%" }}>
+      {activeTab === "analysis" ? (
         <>
-          <Row gutter={[14, 14]}>
-            <Col xs={24} sm={12} lg={6}>
-              <Card className="dsh-kpi-card dsh-kpi-card--blue" size="small" loading={loading}>
-                <Flex align="flex-start" justify="space-between" gap={8}>
-                  <Statistic title="整体配送完成率" value={kpi.completion_rate ?? 0} suffix="%" />
-                  <span className="dsh-kpi-icon" aria-hidden="true">
-                    <TruckOutlined />
-                  </span>
-                </Flex>
-                <Flex justify="space-between" style={{ marginTop: 8, fontSize: 12, color: token.colorTextTertiary }}>
-                  <span className="tabular-nums">
-                    实配 {(kpi.delivered_qty ?? 0).toLocaleString()} / {(kpi.plan_qty ?? 0).toLocaleString()}
-                  </span>
-                  <span
-                    className="tabular-nums"
-                    style={{ color: (kpi.mom_completion_diff ?? 0) < 0 ? token.colorError : token.colorSuccess }}
+          <div className="wb-kpi-strip">
+            <button
+              type="button"
+              className="wb-kpi-cell is-clickable"
+              onClick={() => {
+                setDetailSubView("companies");
+                onSwitchTab?.("detail");
+              }}
+            >
+              <div className="wb-kpi-cell-head"><span>整体配送完成率</span></div>
+              <div className="wb-kpi-cell-val is-blue">
+                <span>{kpi.completion_rate ?? 0}</span>
+                <span className="wb-kpi-cell-unit">%</span>
+              </div>
+              <div className="wb-kpi-cell-sub tabular-nums">
+                <span>实配 {(kpi.delivered_qty ?? 0).toLocaleString()} / {(kpi.plan_qty ?? 0).toLocaleString()}</span>
+                <span style={{ color: (kpi.mom_completion_diff ?? 0) < 0 ? token.colorError : token.colorSuccess }}>
+                  {fmtSignedDiff(kpi.mom_completion_diff, "pp")}
+                </span>
+              </div>
+            </button>
+
+            <div className="wb-kpi-cell">
+              <div className="wb-kpi-cell-head"><span>平均配送时效</span></div>
+              <div className="wb-kpi-cell-val">
+                <span>{kpi.avg_delivery_hours ?? 0}</span>
+                <span className="wb-kpi-cell-unit">小时</span>
+              </div>
+              <div className="wb-kpi-cell-sub tabular-nums">
+                <span>共 {kpi.company_count ?? 0} 家配送企业</span>
+                <span style={{ color: (kpi.mom_hours_diff ?? 0) > 0 ? token.colorWarning : token.colorSuccess }}>
+                  {fmtSignedDiff(kpi.mom_hours_diff, "h")}
+                </span>
+              </div>
+            </div>
+
+            <div className="wb-kpi-cell">
+              <div className="wb-kpi-cell-head"><span>按期及时率</span></div>
+              <div className="wb-kpi-cell-val">
+                <span>{kpi.on_time_rate ?? 0}</span>
+                <span className="wb-kpi-cell-unit">%</span>
+              </div>
+              <div className="wb-kpi-cell-sub">
+                <span>计划 {kpi.order_count ?? 0} 笔 · 截至 {data?.as_of || "—"}</span>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              className="wb-kpi-cell is-clickable"
+              onClick={() => {
+                setDetailSubView("alerts");
+                onSwitchTab?.("detail");
+              }}
+            >
+              <div className="wb-kpi-cell-head"><span>超期 / 缺配告警</span></div>
+              <div className="wb-kpi-cell-val is-danger">
+                <span>{kpi.alert_orders_count ?? kpi.delayed_orders ?? 0}</span>
+                <span className="wb-kpi-cell-unit">笔</span>
+              </div>
+              <div className="wb-kpi-cell-sub">
+                <span>其中缺配或未到 <strong style={{ color: token.colorError }}>{kpi.shortfall_orders ?? 0}</strong> 笔</span>
+              </div>
+            </button>
+          </div>
+
+          <Row gutter={[16, 16]} align="stretch">
+            <Col xs={24} lg={14}>
+              <Card
+                loading={loading}
+                style={{ height: "100%" }}
+                title={<SectionTitle icon={<LineChartOutlined />} tone="blue">近三月配送完成率走势</SectionTitle>}
+              >
+                <MultiLineTrendChart
+                  data={trendChartData}
+                  height={240}
+                  yMinOverride={70}
+                  yMaxOverride={100}
+                  valueFormatter={(v, s) => (s.key === "completion_rate" ? `${v}%` : `${v}h`)}
+                  series={[
+                    { key: "completion_rate", label: "配送完成率", color: "#1677ff", area: true },
+                  ]}
+                />
+              </Card>
+            </Col>
+
+            <Col xs={24} lg={10}>
+              <Card
+                loading={loading}
+                style={{ height: "100%" }}
+                title={<SectionTitle icon={<EnvironmentOutlined />} tone="amber">区域履约对比（按{data?.region_level || "区域"}）</SectionTitle>}
+                extra={
+                  <Button
+                    type="link"
+                    style={{ paddingInline: 2 }}
+                    onClick={() => {
+                      setDetailSubView("companies");
+                      onSwitchTab?.("detail");
+                    }}
                   >
-                    {fmtSignedDiff(kpi.mom_completion_diff, "pp")}
-                  </span>
-                </Flex>
-              </Card>
-            </Col>
-            <Col xs={24} sm={12} lg={6}>
-              <Card className="dsh-kpi-card" size="small" loading={loading}>
-                <Flex align="flex-start" justify="space-between" gap={8}>
-                  <Statistic title="平均配送时效" value={kpi.avg_delivery_hours ?? 0} suffix="小时" />
-                  <span className="dsh-kpi-icon" aria-hidden="true">
-                    <ClockCircleOutlined />
-                  </span>
-                </Flex>
-                <Flex justify="space-between" style={{ marginTop: 8, fontSize: 12, color: token.colorTextTertiary }}>
-                  <span>共 {kpi.company_count ?? 0} 家配送企业</span>
-                  <span
-                    className="tabular-nums"
-                    style={{ color: (kpi.mom_hours_diff ?? 0) > 0 ? token.colorWarning : token.colorSuccess }}
-                  >
-                    {fmtSignedDiff(kpi.mom_hours_diff, "h")}
-                  </span>
-                </Flex>
-              </Card>
-            </Col>
-            <Col xs={24} sm={12} lg={6}>
-              <Card className="dsh-kpi-card" size="small" loading={loading}>
-                <Flex align="flex-start" justify="space-between" gap={8}>
-                  <Statistic title="按期及时率" value={kpi.on_time_rate ?? 0} suffix="%" />
-                  <span className="dsh-kpi-icon" aria-hidden="true">
-                    <CheckCircleOutlined />
-                  </span>
-                </Flex>
-                <div style={{ marginTop: 8, fontSize: 12, color: token.colorTextTertiary, whiteSpace: "nowrap" }}>
-                  计划 {kpi.order_count ?? 0} 笔 · 截至 {data?.as_of || "—"}
-                </div>
-              </Card>
-            </Col>
-            <Col xs={24} sm={12} lg={6}>
-              <Card className="dsh-kpi-card dsh-kpi-card--danger" size="small" loading={loading}>
-                <Flex align="flex-start" justify="space-between" gap={8}>
-                  <Statistic title="超期 / 缺配告警" value={kpi.alert_orders_count ?? kpi.delayed_orders ?? 0} suffix="笔" />
-                  <span className="dsh-kpi-icon" aria-hidden="true">
-                    <AlertOutlined />
-                  </span>
-                </Flex>
-                <div style={{ marginTop: 8, fontSize: 12, color: token.colorTextTertiary, whiteSpace: "nowrap" }}>
-                  其中缺配或未到 <strong style={{ color: token.colorError }}>{kpi.shortfall_orders ?? 0}</strong> 笔
-                </div>
+                    进入企业明细 ›
+                  </Button>
+                }
+              >
+                <Table
+                  size="middle"
+                  rowKey="region_id"
+                  columns={regionColumns}
+                  dataSource={byRegion}
+                  pagination={false}
+                />
               </Card>
             </Col>
           </Row>
 
           <Card
-            size="small"
             loading={loading}
-            title={<SectionTitle icon={<TruckOutlined />} tone="blue">配送企业履约综合考核排行</SectionTitle>}
+            title="配送企业履约概览"
             extra={
-              <Flex align="center" gap={12}>
-                <TargetLegend text="95% 优秀线 / 90% 及时线" />
-                <Text type="secondary" style={{ fontSize: 12 }}>点击企业查超期明细</Text>
-              </Flex>
+              <Button
+                type="link"
+                style={{ paddingInline: 2 }}
+                onClick={() => {
+                  setDetailSubView("alerts");
+                  onSwitchTab?.("detail");
+                }}
+              >
+                查看超期督办单据 ({alertOrders.length}) ›
+              </Button>
             }
           >
-            <div className="wb-viz-list">
-              {byCompany.map((c) => {
-                const compTone = c.completion_rate >= 95 ? "green" : c.completion_rate >= 90 ? "blue" : c.completion_rate >= 83 ? "amber" : "red";
-                const timeTone = c.avg_delivery_hours >= 45 ? "red" : c.avg_delivery_hours >= 35 ? "amber" : "green";
-                const isSelected = selectedCompany?.company_name === c.company_name;
-                return (
-                  <button
-                    key={c.company_name}
-                    type="button"
-                    className={`wb-bench-row ${isSelected ? "is-selected" : ""}`}
-                    onClick={() => setSelectedCompany(c)}
-                  >
-                    <div>
-                      <span className="wb-hosp-name" title={c.company_name}>{c.company_name}</span>
-                      <div style={{ fontSize: 11, color: token.colorTextTertiary, marginTop: 2 }}>
-                        覆盖：{(c.cities || []).join("、") || "试点区域"} · {c.order_count} 单
-                      </div>
-                    </div>
-
-                    <div>
-                      <Flex justify="space-between" className="tabular-nums" style={{ fontSize: 12, marginBottom: 5 }}>
-                        <span style={{ color: token.colorTextSecondary }}>配送完成率</span>
-                        <span>
-                          <Text strong>{c.completion_rate}%</Text>
-                          {c.mom_completion_diff != null && (
-                            <span style={{ fontSize: 11, marginLeft: 5, color: c.mom_completion_diff < 0 ? token.colorError : token.colorSuccess }}>
-                              {c.mom_completion_diff > 0 ? "+" : ""}{c.mom_completion_diff}pp
-                            </span>
-                          )}
-                        </span>
-                      </Flex>
-                      <TargetBar value={c.completion_rate} max={100} target={95} tone={compTone} />
-                    </div>
-
-                    <div>
-                      <Flex justify="space-between" className="tabular-nums" style={{ fontSize: 12, marginBottom: 5 }}>
-                        <span style={{ color: token.colorTextSecondary }}>按期及时率 / 时效</span>
-                        <span>
-                          <Text strong>{c.on_time_rate}%</Text>
-                          <span style={{ fontSize: 11, marginLeft: 6, color: c.avg_delivery_hours >= 45 ? token.colorError : c.avg_delivery_hours >= 35 ? token.colorWarning : token.colorTextTertiary }}>
-                            均值 {c.avg_delivery_hours}h
-                          </span>
-                        </span>
-                      </Flex>
-                      <TargetBar value={c.on_time_rate} max={100} target={90} tone={timeTone} />
-                    </div>
-
-                    <Flex vertical align="flex-end" gap={4} className="tabular-nums">
-                      <Tag color={GRADE_COLORS[c.grade] || "default"} variant="filled" style={{ marginInlineEnd: 0 }}>
-                        {c.grade}
-                      </Tag>
-                      <span style={{ fontSize: 11, color: c.shortfall_orders > 0 ? token.colorError : token.colorTextTertiary }}>
-                        缺配 {c.shortfall_orders} 单 · 实配 {c.delivered_qty.toLocaleString()}
-                      </span>
-                    </Flex>
-
-                    <span className="wb-row-hint" style={{ justifySelf: "end" }}>
-                      明细 <RightOutlined style={{ fontSize: 10 }} />
-                    </span>
-                  </button>
-                );
+            <Table
+              size="middle"
+              rowKey="company_name"
+              columns={companyColumns}
+              dataSource={byCompany}
+              pagination={false}
+              scroll={{ x: 760 }}
+              rowClassName={(r) =>
+                `ds-table-row-clickable ${selectedCompany?.company_name === r.company_name ? "ds-table-row-selected" : ""}`
+              }
+              onRow={(record) => ({
+                onClick: () => setSelectedCompany(record),
               })}
-            </div>
+            />
           </Card>
-
-          <Row gutter={[14, 14]} align="stretch">
-            <Col xs={24} lg={12}>
-              <Card
-                size="small"
-                loading={loading}
-                className="wb-stretch-card"
-                title={<SectionTitle icon={<EnvironmentOutlined />} tone="amber">区域横向履约对比（按{data?.region_level || "区域"}）</SectionTitle>}
-              >
-                <div className="wb-compare-grid wb-compare-grid--stretch">
-                  {byRegion.map((r) => {
-                    const tone = r.completion_rate >= 94 ? "green" : r.completion_rate >= 88 ? "blue" : "red";
-                    return (
-                      <div key={r.region_id} className="wb-compare-tile">
-                        <div>
-                          <Flex justify="space-between" align="center">
-                            <span className="wb-hosp-name">{r.region_name}</span>
-                            <Text type="secondary" className="tabular-nums" style={{ fontSize: 11.5 }}>{r.order_count} 单</Text>
-                          </Flex>
-                          <div
-                            className="wb-compare-val tabular-nums"
-                            style={{ color: r.completion_rate < 88 ? token.colorError : token.colorText }}
-                          >
-                            {r.completion_rate}%
-                            <span style={{ fontSize: 11.5, fontWeight: 500, color: token.colorTextTertiary, marginLeft: 5 }}>完成率</span>
-                          </div>
-                        </div>
-                        <div>
-                          <div style={{ marginTop: 8 }}>
-                            <TargetBar value={r.completion_rate} max={100} target={95} tone={tone} />
-                          </div>
-                          <Flex justify="space-between" className="tabular-nums" style={{ marginTop: 8, fontSize: 11.5, color: token.colorTextTertiary }}>
-                            <span>及时率 <strong style={{ color: token.colorText }}>{r.on_time_rate}%</strong></span>
-                            <span>平均时效 <strong style={{ color: r.avg_delivery_hours >= 40 ? token.colorWarning : token.colorText }}>{r.avg_delivery_hours} h</strong></span>
-                          </Flex>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </Card>
-            </Col>
-            <Col xs={24} lg={12}>
-              <Card
-                size="small"
-                loading={loading}
-                className="wb-stretch-card wb-stretch-card-center"
-                title={<SectionTitle icon={<LineChartOutlined />} tone="blue">近三月配送完成率走势</SectionTitle>}
-              >
-                <MultiLineTrendChart
-                  data={trendChartData}
-                  height={180}
-                  yMinOverride={70}
-                  yMaxOverride={100}
-                  valueFormatter={(v, s) => (s.key === "completion_rate" ? `${v}%` : `${v}h`)}
-                  series={[
-                    { key: "completion_rate", label: "配送完成率", color: "#0071e3", area: true },
-                  ]}
-                />
-              </Card>
-            </Col>
-          </Row>
         </>
       ) : (
-        <Card
-          size="small"
-          title={<SectionTitle icon={<TableOutlined />} tone="red">重点超期与缺配督办单据（{filteredAlerts.length} 笔）</SectionTitle>}
-          extra={
-            <Flex align="center" gap={8} wrap="wrap">
-              {companyFilter && (
-                <Tag color="blue" closable onClose={() => setCompanyFilter("")} style={{ marginInlineEnd: 0 }}>
-                  企业：{companyFilter}
-                </Tag>
-              )}
-              <Input
-                size="small"
-                allowClear
-                prefix={<SearchOutlined style={{ color: token.colorTextQuaternary }} />}
-                placeholder="搜单号 / 医院 / 药品 / 配送企业"
-                style={{ width: 240 }}
-                value={orderQuery}
-                onChange={(e) => setOrderQuery(e.target.value)}
+        <>
+          {detailSubView === "alerts" && (
+            <Card className="wb-query-card">
+              <div className="wb-query-grid">
+                <div className="wb-query-fields">
+                  <div className="wb-query-item">
+                    <span className="wb-query-label">配送企业</span>
+                    <Select
+                      style={{ width: 220 }}
+                      value={companyFilter}
+                      onChange={setCompanyFilter}
+                      options={[
+                        { value: "", label: "全部配送企业" },
+                        ...byCompany.map((c) => ({ value: c.company_name, label: c.company_name })),
+                      ]}
+                    />
+                  </div>
+                  <div className="wb-query-item">
+                    <span className="wb-query-label">关键词</span>
+                    <Input
+                      allowClear
+                      prefix={<SearchOutlined style={{ color: token.colorTextQuaternary }} />}
+                      placeholder="单号 / 医院 / 药品 / 延迟原因"
+                      style={{ width: 240 }}
+                      value={orderQuery}
+                      onChange={(e) => setOrderQuery(e.target.value)}
+                    />
+                  </div>
+                </div>
+                <Button
+                  onClick={() => {
+                    setCompanyFilter("");
+                    setOrderQuery("");
+                  }}
+                >
+                  重置
+                </Button>
+              </div>
+            </Card>
+          )}
+
+          <Card loading={loading}>
+            <div className="wb-table-toolbar">
+              <Radio.Group
+                optionType="button"
+                buttonStyle="outline"
+                value={detailSubView}
+                onChange={(e) => setDetailSubView(e.target.value)}
+                options={[
+                  { value: "companies", label: `配送企业履约考核 (${byCompany.length})` },
+                  { value: "alerts", label: `超期缺配督办单据 (${alertOrders.length})` },
+                ]}
               />
-            </Flex>
-          }
-        >
-          <Table
-            size="small"
-            rowKey="id"
-            columns={alertColumns}
-            dataSource={filteredAlerts}
-            loading={loading}
-            pagination={{ pageSize: 12, hideOnSinglePage: true }}
-            scroll={{ x: 1100 }}
-            rowClassName={() => "ds-table-row-clickable"}
-            onRow={(record) => ({
-              onClick: () => setSelectedAlertOrder(record),
-            })}
-          />
-        </Card>
+              <Text type="secondary" className="tabular-nums" style={{ fontSize: 13 }}>
+                {detailSubView === "companies"
+                  ? "点击配送企业行查看该企业履约明细与超期单据"
+                  : `当前筛出 ${filteredAlerts.length} 笔 · 点击行查看单据详情`}
+              </Text>
+            </div>
+
+            {detailSubView === "companies" ? (
+              <Table
+                size="middle"
+                rowKey="company_name"
+                columns={companyColumns}
+                dataSource={byCompany}
+                pagination={false}
+                scroll={{ x: 760 }}
+                rowClassName={(r) =>
+                  `ds-table-row-clickable ${selectedCompany?.company_name === r.company_name ? "ds-table-row-selected" : ""}`
+                }
+                onRow={(record) => ({
+                  onClick: () => setSelectedCompany(record),
+                })}
+              />
+            ) : (
+              <Table
+                size="middle"
+                rowKey="id"
+                columns={alertColumns}
+                dataSource={filteredAlerts}
+                loading={loading}
+                pagination={{
+                  pageSize: 10,
+                  showSizeChanger: true,
+                  showTotal: (t) => `共 ${t} 笔督办单据`,
+                }}
+                scroll={{ x: 1020 }}
+                rowClassName={() => "ds-table-row-clickable"}
+                onRow={(record) => ({
+                  onClick: () => setSelectedAlertOrder(record),
+                })}
+              />
+            )}
+          </Card>
+        </>
       )}
 
       <Drawer
@@ -472,7 +612,8 @@ export function DeliveryLedgerPanel({ data, loading, viewMode = "board", onSwitc
               onClick={() => {
                 setCompanyFilter(selectedCompany.company_name);
                 setSelectedCompany(null);
-                onSwitchViewMode?.("table");
+                setDetailSubView("alerts");
+                onSwitchTab?.("detail");
               }}
             >
               前往督办明细筛选该企业
@@ -483,7 +624,7 @@ export function DeliveryLedgerPanel({ data, loading, viewMode = "board", onSwitc
         {selectedCompany && (
           <Space orientation="vertical" size={14} style={{ width: "100%" }}>
             <Flex align="center" gap={8} wrap="wrap">
-              <Tag color={GRADE_COLORS[selectedCompany.grade] || "default"} variant="filled">
+              <Tag color={GRADE_COLORS[selectedCompany.grade] || "default"}>
                 考核评级：{selectedCompany.grade}
               </Tag>
               <Text type="secondary" style={{ fontSize: 12.5 }}>
@@ -541,7 +682,7 @@ export function DeliveryLedgerPanel({ data, loading, viewMode = "board", onSwitc
             <Descriptions.Item label="药品规格" span={2}>
               {selectedAlertOrder.common_name} · {selectedAlertOrder.spec}
               {selectedAlertOrder.storage_mode === "cold_chain" && (
-                <Tag color="error" variant="filled" style={{ marginLeft: 8 }}>冷链</Tag>
+                <Tag color="error" style={{ marginLeft: 8 }}>冷链</Tag>
               )}
             </Descriptions.Item>
             <Descriptions.Item label="实配 / 计划">
@@ -556,7 +697,7 @@ export function DeliveryLedgerPanel({ data, loading, viewMode = "board", onSwitc
               </Text>
             </Descriptions.Item>
             <Descriptions.Item label="履约状态">
-              <Tag color={ORDER_STATUS_COLORS[selectedAlertOrder.status] || "default"} variant="filled">
+              <Tag color={ORDER_STATUS_COLORS[selectedAlertOrder.status] || "default"}>
                 {selectedAlertOrder.status}
               </Tag>
             </Descriptions.Item>
@@ -660,7 +801,7 @@ export function UsageAnomalyLedgerPanel({ data, loading, onOpenMonograph, onAskR
       width: 92,
       align: "center",
       render: (v, r) => (
-        <Tag color={ANOMALY_COLORS[r.alert_level] || "default"} variant="filled" style={{ marginInlineEnd: 0 }}>
+        <Tag color={ANOMALY_COLORS[r.alert_level] || "default"} style={{ marginInlineEnd: 0 }}>
           {v}
         </Tag>
       ),
@@ -750,7 +891,7 @@ export function UsageAnomalyLedgerPanel({ data, loading, onOpenMonograph, onAskR
       width: 86,
       align: "center",
       render: (v, r) => (
-        <Tag color={ANOMALY_COLORS[r.alert_level] || "default"} variant="filled" style={{ marginInlineEnd: 0 }}>
+        <Tag color={ANOMALY_COLORS[r.alert_level] || "default"} style={{ marginInlineEnd: 0 }}>
           {v}
         </Tag>
       ),

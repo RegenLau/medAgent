@@ -18,15 +18,15 @@ body,
 }
 
 :root {
-  --wb-accent: #0071e3;
-  --wb-accent-hover: #0062c4;
-  --wb-accent-soft: rgba(0, 113, 227, 0.08);
-  --wb-text: #111827;
-  --wb-text-2: #4b5563;
-  --wb-text-3: #8b92a2;
-  --wb-surface-sub: #f6f7f9;
-  --wb-pill-bg: #eff0f3;
-  --wb-border: rgba(15, 23, 42, 0.065);
+  --wb-accent: #1677ff;
+  --wb-accent-hover: #4096ff;
+  --wb-accent-soft: rgba(22, 119, 255, 0.08);
+  --wb-text: rgba(0, 0, 0, 0.88);
+  --wb-text-2: rgba(0, 0, 0, 0.65);
+  --wb-text-3: rgba(0, 0, 0, 0.45);
+  --wb-surface-sub: #fafafa;
+  --wb-pill-bg: #f5f5f5;
+  --wb-border: #f0f0f0;
 }
 
 .tabular-nums {
@@ -34,31 +34,32 @@ body,
 }
 
 /* ==========================================================================
-   数智药政智能体与运营后台 · Apple / macOS 极简冷灰画布 + 纯白圆角浮卡工作台
-   与缺药登记与智能库管后台（hospital-apple.css）保持一致的视觉体系：
-   画布统一冷灰 (#f5f6f8)、无界融入侧栏、16px 纯白浮卡、Apple Blue (#0071e3)
+   数智药政智能体与运营后台 · 标准 Ant Design Pro B 端布局
+   左侧固定细边导航 + 右侧白底 PageHeader（含一级 Tabs）+ #f5f5f5 内容画布
    ========================================================================== */
 .wb-shell {
-  --wb-canvas: #f5f6f8;
+  --wb-canvas: #f5f5f5;
+  --wb-sidebar-bg: #ffffff;
   --wb-surface: #ffffff;
-  --wb-surface-sub: #f6f7f9;
-  --wb-pill-bg: #eff0f3;
-  --wb-pill-hover: #e5e7ec;
-  --wb-nav-active: #e8eaee;
-  --wb-row-hover: #f8f9fb;
-  --wb-row-selected: #eceef3;
-  --wb-border: rgba(15, 23, 42, 0.065);
-  --wb-divider: #f0f1f5;
-  --wb-shadow: 0 1px 2px rgba(15, 23, 42, 0.03), 0 4px 16px rgba(15, 23, 42, 0.02);
-  --wb-text: #111827;
-  --wb-text-2: #4b5563;
-  --wb-text-3: #8b92a2;
-  --wb-accent: #0071e3;
-  --wb-accent-hover: #0062c4;
-  --wb-accent-soft: rgba(0, 113, 227, 0.08);
-  --wb-accent-border: rgba(0, 113, 227, 0.32);
-  --wb-red: #dc2626;
-  --wb-red-soft: rgba(220, 38, 38, 0.09);
+  --wb-surface-sub: #fafafa;
+  --wb-pill-bg: #f5f5f5;
+  --wb-pill-hover: #ebebeb;
+  --wb-nav-active: #e6f4ff;
+  --wb-row-hover: #fafafa;
+  --wb-row-selected: #e6f4ff;
+  --wb-border: #f0f0f0;
+  --wb-border-strong: #e5e7eb;
+  --wb-divider: #f0f0f0;
+  --wb-shadow: 0 1px 2px rgba(0, 0, 0, 0.03);
+  --wb-text: rgba(0, 0, 0, 0.88);
+  --wb-text-2: rgba(0, 0, 0, 0.65);
+  --wb-text-3: rgba(0, 0, 0, 0.45);
+  --wb-accent: #1677ff;
+  --wb-accent-hover: #4096ff;
+  --wb-accent-soft: #e6f4ff;
+  --wb-accent-border: #91caff;
+  --wb-red: #ff4d4f;
+  --wb-red-soft: #fff2f0;
 
   display: flex;
   width: 100%;
@@ -66,41 +67,44 @@ body,
   overflow: hidden;
   background: var(--wb-canvas);
   color: var(--wb-text);
-  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
 }
 
 .wb-dark.wb-shell {
-  --wb-canvas: #141518;
-  --wb-surface: #1c1e23;
-  --wb-surface-sub: #23262d;
-  --wb-pill-bg: #252830;
-  --wb-pill-hover: #2e323c;
-  --wb-nav-active: #272a33;
-  --wb-row-hover: #22252c;
-  --wb-row-selected: #2a2e38;
-  --wb-border: rgba(255, 255, 255, 0.08);
-  --wb-divider: rgba(255, 255, 255, 0.07);
-  --wb-shadow: 0 1px 2px rgba(0, 0, 0, 0.25), 0 6px 20px rgba(0, 0, 0, 0.18);
-  --wb-text: #f3f4f6;
-  --wb-text-2: #a1a8b5;
-  --wb-text-3: #6e7585;
-  --wb-accent: #2997ff;
-  --wb-accent-hover: #4ba8ff;
-  --wb-accent-soft: rgba(41, 151, 255, 0.14);
-  --wb-accent-border: rgba(41, 151, 255, 0.38);
-  --wb-red: #f87171;
-  --wb-red-soft: rgba(248, 113, 113, 0.14);
+  --wb-canvas: #141414;
+  --wb-sidebar-bg: #141414;
+  --wb-surface: #1f1f1f;
+  --wb-surface-sub: #262626;
+  --wb-pill-bg: #262626;
+  --wb-pill-hover: #303030;
+  --wb-nav-active: #111a2c;
+  --wb-row-hover: #262626;
+  --wb-row-selected: #111a2c;
+  --wb-border: #303030;
+  --wb-border-strong: #303030;
+  --wb-divider: #303030;
+  --wb-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
+  --wb-text: rgba(255, 255, 255, 0.88);
+  --wb-text-2: rgba(255, 255, 255, 0.65);
+  --wb-text-3: rgba(255, 255, 255, 0.45);
+  --wb-accent: #1668dc;
+  --wb-accent-hover: #3c89e8;
+  --wb-accent-soft: rgba(22, 104, 220, 0.18);
+  --wb-accent-border: rgba(22, 104, 220, 0.45);
+  --wb-red: #ff7875;
+  --wb-red-soft: rgba(255, 77, 79, 0.16);
 }
 
-/* 左侧无界导航栏（融入外层冷灰画布，对齐 .ha-sidebar） */
+/* 左侧固定导航栏（标准 Ant Design 白底细边侧栏） */
 .wb-sidebar {
-  width: 228px;
+  width: 224px;
   display: flex;
   flex-direction: column;
   flex-shrink: 0;
   height: 100vh;
-  padding: 12px 10px 14px;
-  background: var(--wb-canvas);
+  padding: 10px 10px 12px;
+  background: var(--wb-sidebar-bg);
+  border-right: 1px solid var(--wb-border-strong);
   transition: width 0.2s cubic-bezier(0.2, 0, 0, 1), padding 0.2s cubic-bezier(0.2, 0, 0, 1);
   user-select: none;
 }
@@ -588,7 +592,7 @@ body,
 }
 
 /* ==========================================================================
-   右侧主区：悬浮页头 + 纯白圆角浮卡（对齐 .ha-main / .ha-topbar / .ha-card）
+   右侧主区：Ant Design Pro PageHeader（白底通栏标题 + 贴底一级 Tabs）+ #f5f5f5 工作区
    ========================================================================== */
 .wb-main {
   flex: 1;
@@ -598,67 +602,86 @@ body,
   flex-direction: column;
   overflow: hidden;
   background: var(--wb-canvas);
-  padding: 0 20px 18px 8px;
+  padding: 0;
 }
 
 .wb-main.is-chat {
-  padding: 12px 20px 18px 8px;
+  padding: 0;
+  background: var(--wb-surface);
 }
 
-/* 对话工作台整张纯白浮卡 */
 .wb-chat-surface {
   flex: 1;
   min-height: 0;
   display: flex;
   flex-direction: column;
   background: var(--wb-surface);
-  border-radius: 16px;
-  border: 1px solid var(--wb-border);
-  box-shadow: var(--wb-shadow);
   overflow: hidden;
 }
 
 .wb-chat-topbar {
   height: 52px;
   flex-shrink: 0;
-  padding: 0 22px;
+  padding: 0 24px;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
   background: var(--wb-surface);
-  border-bottom: 1px solid var(--wb-divider);
+  border-bottom: 1px solid var(--wb-border-strong);
 }
 
-/* 业务模块悬浮页头（无底边框、26px 粗体大标题 + 右侧胶囊控制组） */
-.wb-topbar {
-  min-height: 62px;
+/* 标准 Ant Design Pro PageHeader */
+.wb-page-header {
   flex-shrink: 0;
-  padding: 10px 4px 12px;
+  background: var(--wb-surface);
+  border-bottom: 1px solid var(--wb-border-strong);
+  z-index: 10;
+}
+
+.wb-page-header-main {
+  min-height: 56px;
+  padding: 10px 24px;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 16px;
-  background: transparent;
+}
+
+.wb-page-header.has-tabs .wb-page-header-main {
+  padding-bottom: 6px;
+}
+
+.wb-page-header-tabs {
+  padding: 0 24px;
+}
+
+.wb-page-tabs.ant-tabs > .ant-tabs-nav {
+  margin-bottom: 0;
+}
+
+.wb-page-tabs.ant-tabs > .ant-tabs-nav::before {
   border-bottom: 0;
-  z-index: 10;
+}
+
+.wb-page-tabs.ant-tabs .ant-tabs-tab {
+  padding: 10px 0;
+  font-size: 14px;
 }
 
 .wb-title-group {
   display: flex;
   align-items: center;
   gap: 16px;
-  flex-wrap: wrap;
   min-width: 0;
   flex: 1;
 }
 
 .wb-page-title {
   margin: 0;
-  font-size: 26px;
-  font-weight: 700;
-  line-height: 1.2;
-  letter-spacing: -0.025em;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.4;
   color: var(--wb-text);
   white-space: nowrap;
   overflow: hidden;
@@ -668,30 +691,21 @@ body,
 .wb-topbar-actions {
   display: flex;
   align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
+  gap: 10px;
+  flex-wrap: nowrap;
   flex-shrink: 0;
 }
 
-/* 顶栏胶囊视图切换器（对齐缺药登记后台 .ha-view-switch，含图标与主蓝选中高亮） */
+/* 运营后台顶栏底线页签 */
 .wb-header-tabs {
   display: inline-flex;
   align-items: center;
-  height: 36px;
-  padding: 3px;
-  gap: 2px;
-  border-radius: 999px;
-  background: #dfe3ec;
-  border: 1px solid rgba(15, 23, 42, 0.08);
+  height: 44px;
+  gap: 18px;
   flex-shrink: 0;
   max-width: 100%;
   overflow-x: auto;
   scrollbar-width: none;
-}
-
-.wb-dark .wb-header-tabs {
-  background: #252831;
-  border-color: rgba(255, 255, 255, 0.1);
 }
 
 .wb-header-tabs::-webkit-scrollbar {
@@ -699,214 +713,45 @@ body,
 }
 
 .wb-header-tab {
+  position: relative;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   flex-shrink: 0;
-  height: 28px;
-  padding: 0 14px;
+  height: 44px;
+  padding: 0 2px;
   border: 0;
-  border-radius: 999px;
   background: transparent;
-  font-size: 13px;
-  line-height: 1;
-  font-weight: 500;
+  font-size: 14px;
+  line-height: 44px;
+  font-weight: 400;
   white-space: nowrap;
   color: var(--wb-text-2);
   cursor: pointer;
-  transition: background-color 0.14s ease, color 0.14s ease, box-shadow 0.14s ease;
-}
-
-.wb-header-tab-icon {
-  display: inline-flex;
-  align-items: center;
-  font-size: 13px;
-  color: var(--wb-text-3);
   transition: color 0.14s ease;
 }
 
 .wb-header-tab:hover {
-  color: var(--wb-text);
-}
-
-.wb-header-tab:hover .wb-header-tab-icon {
-  color: var(--wb-text-2);
+  color: var(--wb-accent);
 }
 
 .wb-header-tab.is-active {
-  background: var(--wb-surface);
   color: var(--wb-accent);
-  font-weight: 600;
-  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.14), inset 0 0 0 1px rgba(0, 113, 227, 0.18);
+  font-weight: 500;
 }
 
-.wb-header-tab.is-active .wb-header-tab-icon {
-  color: var(--wb-accent);
-}
-
-.wb-dark .wb-header-tab.is-active {
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35), inset 0 0 0 1px rgba(41, 151, 255, 0.32);
-}
-
-.wb-topbar-divider {
-  width: 1px;
-  height: 18px;
-  background: rgba(15, 23, 42, 0.12);
-  margin: 0 2px;
-  flex-shrink: 0;
-}
-
-.wb-dark .wb-topbar-divider {
-  background: rgba(255, 255, 255, 0.14);
-}
-
-.wb-primary-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  height: 36px;
-  padding: 0 16px;
-  border: 0;
-  border-radius: 999px;
+.wb-header-tab.is-active::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
   background: var(--wb-accent);
-  color: #ffffff;
-  font-size: 13.5px;
-  font-weight: 500;
-  cursor: pointer;
-  white-space: nowrap;
-  box-shadow: 0 1px 2px rgba(0, 113, 227, 0.25);
-  transition: background-color 0.14s ease, opacity 0.14s ease, transform 0.1s ease;
-}
-
-.wb-primary-btn:hover:not(:disabled) {
-  background: var(--wb-accent-hover);
-}
-
-.wb-primary-btn:active:not(:disabled) {
-  transform: scale(0.985);
-}
-
-.wb-primary-btn:focus-visible {
-  outline: 2px solid var(--wb-accent);
-  outline-offset: 2px;
-}
-
-/* 顶栏辖区胶囊与月份胶囊 */
-.wb-scope-pill {
-  display: inline-flex;
-  align-items: center;
-  height: 34px;
-  padding: 0 13px;
-  border-radius: 999px;
-  background: var(--wb-pill-bg);
-  color: var(--wb-text-2);
-  font-size: 12.5px;
-  font-weight: 500;
-  white-space: nowrap;
-}
-
-.wb-month-select {
-  width: 122px;
-  height: 34px !important;
-  border-radius: 999px !important;
-  background: var(--wb-pill-bg) !important;
-  padding-inline: 4px;
-  transition: background-color 0.14s ease;
-}
-
-.wb-month-select:hover {
-  background: var(--wb-pill-hover) !important;
-}
-
-.wb-month-select .ant-select-selector {
-  height: 34px !important;
-  border-radius: 999px !important;
-  background: transparent !important;
-  font-size: 13px;
-  font-weight: 500;
 }
 
 .wb-topbar-pill-btn.ant-btn {
-  height: 34px;
-  padding: 0 14px;
-  border: 0;
-  border-radius: 999px;
-  background: var(--wb-pill-bg);
-  color: var(--wb-text);
-  font-size: 13px;
-  font-weight: 500;
-  box-shadow: none;
-}
-
-.wb-topbar-pill-btn.ant-btn:hover {
-  background: var(--wb-pill-hover) !important;
-  color: var(--wb-text) !important;
-}
-
-/* 二级轻量胶囊筛选轨道 */
-.wb-filter-pills {
-  display: inline-flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 2px;
-  padding: 3px;
-  border-radius: 999px;
-  background: var(--wb-pill-bg);
-}
-
-.wb-filter-pill {
-  padding: 4px 12px;
-  border: 0;
-  border-radius: 999px;
-  background: transparent;
-  font-size: 12.5px;
-  line-height: 1.45;
-  font-weight: 500;
-  color: var(--wb-text-2);
-  cursor: pointer;
-  transition: background-color 0.14s ease, color 0.14s ease, box-shadow 0.14s ease;
-}
-
-.wb-filter-pill:not(.is-active):hover {
-  color: var(--wb-text);
-}
-
-.wb-filter-pill.is-active,
-.wb-filter-pill.is-active:hover {
-  background: var(--wb-surface);
-  font-weight: 600;
-  color: var(--wb-text);
-  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.09);
-}
-
-/* 二级圆角过滤小胶囊 */
-.ds-sub-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  height: 28px;
-  padding: 0 12px;
-  border-radius: 999px;
-  border: 0;
-  background: var(--wb-pill-bg);
-  color: var(--wb-text-2);
-  font-size: 12px;
-  font-weight: 500;
-  cursor: pointer;
-  transition: background-color 0.14s ease, color 0.14s ease;
-}
-
-.ds-sub-pill:not(.is-active):hover {
-  background: var(--wb-pill-hover);
-  color: var(--wb-text);
-}
-
-.ds-sub-pill.is-active,
-.ds-sub-pill.is-active:hover {
-  background: var(--wb-accent-soft);
-  color: var(--wb-accent);
-  font-weight: 600;
+  border-radius: 6px;
 }
 
 .wb-scroll-stage {
@@ -914,24 +759,28 @@ body,
   min-height: 0;
   overflow-y: auto;
   overflow-x: hidden;
-  background: transparent;
+  background: var(--wb-canvas);
 }
 
 .wb-scroll-stage::-webkit-scrollbar {
-  width: 5px;
-  height: 5px;
+  width: 6px;
+  height: 6px;
 }
 
 .wb-scroll-stage::-webkit-scrollbar-thumb {
-  background: rgba(100, 116, 139, 0.22);
+  background: rgba(0, 0, 0, 0.18);
   border-radius: 99px;
+}
+
+.wb-dark .wb-scroll-stage::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.18);
 }
 
 .wb-stage-inner {
   width: 100%;
-  max-width: 1440px;
+  max-width: 1520px;
   margin: 0 auto;
-  padding: 2px 2px 18px;
+  padding: 16px 24px 28px;
 }
 
 /* 顶栏紧凑指标徽标 */
@@ -939,12 +788,11 @@ body,
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  height: 34px;
-  padding: 0 13px;
-  border-radius: 999px;
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 6px;
   background: var(--wb-pill-bg);
   font-size: 12.5px;
-  font-weight: 500;
   color: var(--wb-text-2);
   white-space: nowrap;
 }
@@ -956,232 +804,228 @@ body,
   background: var(--wb-accent);
 }
 
-.wb-metric-chip strong {
-  color: var(--wb-text);
-  font-weight: 600;
+/* Ant Design Pro 标准查询表单卡与表格工具栏 */
+.wb-query-card .ant-card-body {
+  padding: 16px 20px !important;
 }
 
-/* 工作台内 Ant Design 卡片、表格、分段器、主按钮统一对齐 hospital-apple.css */
-.wb-shell .ant-card {
-  background: var(--wb-surface);
-  border-radius: 16px;
-  border: 1px solid var(--wb-border);
-  box-shadow: var(--wb-shadow);
+.wb-query-grid {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 16px;
 }
 
-.wb-shell .ant-card .ant-card-head {
-  border-bottom: 1px solid var(--wb-divider);
-  padding: 12px 18px;
-  min-height: 48px;
+.wb-query-fields {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 20px;
+  flex: 1;
+  min-width: 0;
 }
 
-.wb-shell .ant-card .ant-card-head-title {
-  font-size: 15px;
-  font-weight: 600;
-  color: var(--wb-text);
-  letter-spacing: -0.01em;
+.wb-query-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
 }
 
-.wb-shell .ant-card.ant-card-small > .ant-card-body {
-  padding: 16px 18px;
-}
-
-.wb-shell .ant-table-wrapper .ant-table {
-  background: transparent;
-}
-
-.wb-shell .ant-table-wrapper .ant-table-thead > tr > th {
-  background: var(--wb-surface);
-  color: var(--wb-text-3);
-  font-size: 12px;
-  font-weight: 500;
-  border-bottom: 1px solid var(--wb-divider);
-}
-
-.wb-shell .ant-table-wrapper .ant-table-thead > tr > th::before {
-  display: none !important;
-}
-
-.wb-shell .ant-table-wrapper .ant-table-tbody > tr > td {
-  border-bottom: 1px solid var(--wb-divider);
+.wb-query-label {
   font-size: 13px;
-}
-
-.wb-shell .ant-table-wrapper .ant-table-tbody > tr:last-child > td {
-  border-bottom: 0;
-}
-
-.wb-shell .ant-table-wrapper .ant-table-tbody > tr:hover > td {
-  background: var(--wb-row-hover) !important;
-}
-
-/* 符合 Ant Design / Ant Design X 规范的分段器（8px 圆角轨道 + 6px 白色激活块） */
-.wb-shell .ant-segmented {
-  background: var(--wb-pill-bg);
-  border-radius: 8px;
-  padding: 2px;
-}
-
-.wb-shell .ant-segmented .ant-segmented-item,
-.wb-shell .ant-segmented .ant-segmented-thumb {
-  border-radius: 6px;
-}
-
-.wb-shell .ant-segmented .ant-segmented-item-selected {
-  background: var(--wb-surface);
-  color: var(--wb-text);
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
-  font-weight: 600;
-}
-
-/* 卡片内标准 Ant Design Tabs 切换标签（下划线主蓝指示条 + 轻灰数量徽标） */
-.wb-card-tabs.ant-tabs > .ant-tabs-nav {
-  margin-bottom: 14px;
-}
-
-.wb-card-tabs.ant-tabs > .ant-tabs-nav::before {
-  border-bottom-color: var(--wb-divider);
-}
-
-.wb-card-tabs.ant-tabs .ant-tabs-tab {
-  padding: 10px 4px;
-  font-size: 14px;
-  font-weight: 500;
   color: var(--wb-text-2);
+  white-space: nowrap;
 }
 
-.wb-card-tabs.ant-tabs .ant-tabs-tab + .ant-tabs-tab {
-  margin-left: 24px;
-}
-
-.wb-card-tabs.ant-tabs .ant-tabs-tab-active .ant-tabs-tab-btn {
-  color: var(--wb-accent) !important;
-  font-weight: 600;
-}
-
-.wb-card-tabs.ant-tabs .ant-tabs-ink-bar {
-  height: 2px;
-  border-radius: 2px;
-  background: var(--wb-accent);
+.wb-table-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-bottom: 16px;
 }
 
 .wb-tab-count {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 20px;
-  height: 19px;
+  min-width: 18px;
+  height: 18px;
   margin-left: 6px;
   padding: 0 6px;
   border-radius: 999px;
   background: var(--wb-pill-bg);
   color: var(--wb-text-2);
   font-size: 11.5px;
-  font-weight: 600;
+  font-weight: 500;
   font-variant-numeric: tabular-nums;
 }
 
-.wb-card-tabs.ant-tabs .ant-tabs-tab-active .wb-tab-count {
+.wb-page-tabs.ant-tabs .ant-tabs-tab-active .wb-tab-count {
   background: var(--wb-accent-soft);
   color: var(--wb-accent);
 }
 
-/* 全站语义 Tag 高对比浅底色板（解决绿色等标签底色偏深、文字不清问题） */
-.wb-shell .ant-tag {
+/* B 端紧凑 4 格指标带（白底细边，用于列表页顶部轻概览） */
+.wb-kpi-strip {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  background: var(--wb-surface);
+  border: 1px solid var(--wb-border);
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.wb-kpi-cell {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 4px;
+  padding: 14px 18px;
+  border: 0;
+  border-right: 1px solid var(--wb-divider);
+  background: transparent;
+  text-align: left;
+  min-width: 0;
+  transition: background-color 0.14s ease;
+}
+
+.wb-kpi-cell:last-child {
+  border-right: 0;
+}
+
+.wb-kpi-cell.is-clickable {
+  cursor: pointer;
+}
+
+.wb-kpi-cell.is-clickable:hover {
+  background: var(--wb-row-hover);
+}
+
+.wb-kpi-cell.is-selected {
+  background: var(--wb-accent-soft);
+}
+
+.wb-kpi-cell-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--wb-text-2);
+}
+
+.wb-kpi-cell-val {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  font-size: 24px;
+  font-weight: 600;
+  line-height: 1.25;
+  color: var(--wb-text);
+  font-variant-numeric: tabular-nums;
+}
+
+.wb-kpi-cell-val.is-blue {
+  color: var(--wb-accent);
+}
+
+.wb-kpi-cell-val.is-danger {
+  color: var(--wb-red);
+}
+
+.wb-kpi-cell-val.is-warning {
+  color: #fa8c16;
+}
+
+.wb-kpi-cell-unit {
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--wb-text-3);
+}
+
+.wb-kpi-cell-sub {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--wb-text-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+@media (max-width: 960px) {
+  .wb-kpi-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .wb-kpi-cell {
+    border-bottom: 1px solid var(--wb-divider);
+  }
+  .wb-kpi-cell:nth-child(2n) {
+    border-right: 0;
+  }
+  .wb-kpi-cell:nth-last-child(-n + 2) {
+    border-bottom: 0;
+  }
+}
+
+.wb-side-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+/* 二级兼容辅助样式（供弹窗或旧局部元素） */
+.wb-filter-pills {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px;
+  padding: 2px;
   border-radius: 6px;
+  background: var(--wb-pill-bg);
+}
+
+.wb-filter-pill {
+  padding: 3px 10px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  font-size: 12.5px;
+  color: var(--wb-text-2);
+  cursor: pointer;
+}
+
+.wb-filter-pill.is-active {
+  background: var(--wb-surface);
+  font-weight: 600;
+  color: var(--wb-text);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+}
+
+.ds-sub-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 6px;
+  border: 1px solid var(--wb-border-strong);
+  background: var(--wb-surface);
+  color: var(--wb-text-2);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.ds-sub-pill.is-active {
+  border-color: var(--wb-accent-border);
+  background: var(--wb-accent-soft);
+  color: var(--wb-accent);
   font-weight: 500;
-  border-color: transparent;
-}
-
-.wb-shell .ant-tag-success,
-.wb-shell .ant-tag-green {
-  background: rgba(5, 150, 105, 0.1) !important;
-  color: #047857 !important;
-  border-color: transparent !important;
-}
-
-.wb-dark.wb-shell .ant-tag-success,
-.wb-dark.wb-shell .ant-tag-green {
-  background: rgba(52, 211, 153, 0.16) !important;
-  color: #34d399 !important;
-}
-
-.wb-shell .ant-tag-error,
-.wb-shell .ant-tag-red {
-  background: rgba(220, 38, 38, 0.09) !important;
-  color: #b91c1c !important;
-  border-color: transparent !important;
-}
-
-.wb-dark.wb-shell .ant-tag-error,
-.wb-dark.wb-shell .ant-tag-red {
-  background: rgba(248, 113, 113, 0.16) !important;
-  color: #fca5a5 !important;
-}
-
-.wb-shell .ant-tag-warning,
-.wb-shell .ant-tag-orange {
-  background: rgba(217, 119, 6, 0.11) !important;
-  color: #b45309 !important;
-  border-color: transparent !important;
-}
-
-.wb-dark.wb-shell .ant-tag-warning,
-.wb-dark.wb-shell .ant-tag-orange {
-  background: rgba(245, 158, 11, 0.16) !important;
-  color: #fbbf24 !important;
-}
-
-.wb-shell .ant-tag-volcano {
-  background: rgba(234, 88, 12, 0.1) !important;
-  color: #c2410c !important;
-  border-color: transparent !important;
-}
-
-.wb-dark.wb-shell .ant-tag-volcano {
-  background: rgba(251, 146, 60, 0.16) !important;
-  color: #fdba74 !important;
-}
-
-.wb-shell .ant-tag-processing,
-.wb-shell .ant-tag-blue {
-  background: rgba(0, 113, 227, 0.09) !important;
-  color: #005bb5 !important;
-  border-color: transparent !important;
-}
-
-.wb-dark.wb-shell .ant-tag-processing,
-.wb-dark.wb-shell .ant-tag-blue {
-  background: rgba(41, 151, 255, 0.16) !important;
-  color: #60a5fa !important;
-}
-
-.wb-shell .ant-tag-purple {
-  background: rgba(124, 58, 237, 0.09) !important;
-  color: #6d28d9 !important;
-  border-color: transparent !important;
-}
-
-.wb-dark.wb-shell .ant-tag-purple {
-  background: rgba(167, 139, 250, 0.16) !important;
-  color: #c4b5fd !important;
-}
-
-.wb-shell .ant-tag-cyan {
-  background: rgba(8, 145, 178, 0.09) !important;
-  color: #0e7490 !important;
-  border-color: transparent !important;
-}
-
-.wb-dark.wb-shell .ant-tag-cyan {
-  background: rgba(34, 211, 238, 0.16) !important;
-  color: #67e8f9 !important;
-}
-
-.wb-shell .ant-tag-default {
-  background: var(--wb-pill-bg) !important;
-  color: var(--wb-text-2) !important;
-  border-color: transparent !important;
 }
 
 /* 表格内防溢出可换行药名链接 & 单行不折行医院名 */
@@ -1229,21 +1073,73 @@ body,
   color: var(--wb-accent);
 }
 
-/* 五大症候群顶部 5 列等宽自适应网格（避免 4+1 孤立折行） */
-.wb-syndrome-grid {
+/* 五大症候群顶部 5 列紧凑监测条（点击打开分院抽屉，宽屏与 1280px 均不截断） */
+.wb-syndrome-strip {
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 12px;
+  background: var(--wb-surface);
+  border: 1px solid var(--wb-border);
+  border-radius: 8px;
+  overflow: hidden;
 }
 
-@media (max-width: 1180px) {
-  .wb-syndrome-grid {
+.wb-syndrome-cell {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 4px;
+  padding: 10px 12px;
+  border: 0;
+  border-right: 1px solid var(--wb-divider);
+  border-top: 2px solid transparent;
+  background: transparent;
+  text-align: left;
+  min-width: 0;
+  cursor: pointer;
+  transition: background-color 0.14s ease;
+}
+
+.wb-syndrome-cell:last-child {
+  border-right: 0;
+}
+
+.wb-syndrome-cell:hover {
+  background: var(--wb-row-hover);
+}
+
+.wb-syndrome-cell.is-selected {
+  background: var(--wb-accent-soft);
+}
+
+.wb-syndrome-cell--red {
+  border-top-color: #dc2626;
+}
+
+.wb-syndrome-cell--amber {
+  border-top-color: #d97706;
+}
+
+.wb-syndrome-cell--green {
+  border-top-color: #059669;
+}
+
+.wb-syndrome-cell--paused {
+  border-top-color: var(--wb-border);
+  opacity: 0.72;
+}
+
+@media (max-width: 1040px) {
+  .wb-syndrome-strip {
     grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .wb-syndrome-cell {
+    border-bottom: 1px solid var(--wb-divider);
   }
 }
 
-@media (max-width: 720px) {
-  .wb-syndrome-grid {
+@media (max-width: 680px) {
+  .wb-syndrome-strip {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
@@ -1252,51 +1148,60 @@ body,
 .wb-indication-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 12px;
+  gap: 10px;
 }
 
 .wb-indication-tile {
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  gap: 8px;
-  padding: 12px 14px;
-  border-radius: 12px;
-  background: var(--wb-surface-sub, #f8fafc);
-  border: 1px solid var(--wb-border, rgba(15, 23, 42, 0.07));
-  transition: border-color 0.16s ease, box-shadow 0.16s ease;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--wb-surface-sub);
+  border: 1px solid var(--wb-border);
+  transition: border-color 0.14s ease;
 }
 
 .wb-indication-tile:hover {
-  border-color: rgba(0, 113, 227, 0.28);
-  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.05);
+  border-color: var(--wb-accent-border);
 }
 
 .wb-indication-tile--red {
-  border-color: rgba(220, 38, 38, 0.22);
-  background: linear-gradient(180deg, rgba(254, 242, 242, 0.65) 0%, #ffffff 100%);
+  border-color: rgba(220, 38, 38, 0.24);
+  background: rgba(254, 242, 242, 0.55);
+}
+
+.wb-dark .wb-indication-tile--red {
+  border-color: rgba(248, 113, 113, 0.28);
+  background: rgba(248, 113, 113, 0.08);
 }
 
 .wb-indication-tile--amber {
-  border-color: rgba(217, 119, 6, 0.22);
-  background: linear-gradient(180deg, rgba(255, 251, 235, 0.72) 0%, #ffffff 100%);
+  border-color: rgba(217, 119, 6, 0.24);
+  background: rgba(255, 251, 235, 0.65);
+}
+
+.wb-dark .wb-indication-tile--amber {
+  border-color: rgba(251, 191, 36, 0.28);
+  background: rgba(251, 191, 36, 0.08);
 }
 
 .wb-indication-drugs {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 5px;
 }
 
 .wb-indication-drug-chip {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 2px 8px;
-  border-radius: 999px;
-  border: 1px solid rgba(0, 113, 227, 0.18);
-  background: rgba(255, 255, 255, 0.9);
-  color: var(--wb-accent, #0071e3);
+  padding: 2px 7px;
+  border-radius: 5px;
+  border: 1px solid rgba(22, 119, 255, 0.24);
+  background: var(--wb-surface);
+  color: var(--wb-accent);
   font-size: 11.5px;
   font-weight: 500;
   cursor: pointer;
@@ -1304,8 +1209,8 @@ body,
 }
 
 .wb-indication-drug-chip:hover {
-  background: rgba(0, 113, 227, 0.08);
-  border-color: rgba(0, 113, 227, 0.36);
+  background: var(--wb-accent-soft);
+  border-color: var(--wb-accent-border);
 }
 
 .wb-indication-diag-bar {
@@ -1313,17 +1218,17 @@ body,
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding-top: 8px;
-  border-top: 1px dashed rgba(15, 23, 42, 0.09);
+  padding-top: 6px;
+  border-top: 1px dashed var(--wb-border);
   font-size: 11.5px;
-  color: var(--wb-text-2, #475569);
+  color: var(--wb-text-2);
   white-space: nowrap;
 }
 
 .wb-wrap-head-card > .ant-card-head {
   height: auto;
-  min-height: 44px;
-  padding-block: 8px;
+  min-height: 40px;
+  padding-block: 7px;
 }
 
 .wb-wrap-head-card > .ant-card-head .ant-card-head-wrapper {
@@ -1333,8 +1238,10 @@ body,
 }
 
 .wb-wrap-head-card > .ant-card-head .ant-card-head-title {
-  flex: 0 0 auto;
+  flex: 0 1 auto;
+  min-width: 0;
   padding: 0;
+  white-space: normal;
 }
 
 .wb-wrap-head-card > .ant-card-head .ant-card-extra {
@@ -1348,15 +1255,15 @@ body,
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 10px;
-  padding: 10px 14px;
-  border-radius: 10px;
-  background: rgba(0, 113, 227, 0.05);
-  border: 1px solid rgba(0, 113, 227, 0.14);
-  font-size: 12.5px;
-  color: var(--wb-text, #0f172a);
+  padding: 8px 12px;
+  border-radius: 6px;
+  background: var(--wb-accent-soft);
+  border: 1px solid rgba(22, 119, 255, 0.2);
+  font-size: 12px;
+  color: var(--wb-text);
 }
 
-@media (max-width: 1024px) {
+@media (max-width: 980px) {
   .wb-indication-grid {
     grid-template-columns: 1fr;
   }
@@ -1424,7 +1331,7 @@ body,
 
 .ant-drawer .ant-tag-blue,
 .ant-drawer .ant-tag-processing {
-  background: rgba(0, 113, 227, 0.09) !important;
+  background: rgba(22, 119, 255, 0.09) !important;
   color: #005bb5 !important;
   border-color: transparent !important;
 }
@@ -1566,8 +1473,8 @@ body,
 }
 
 .wb-card-title-icon.is-blue {
-  background: rgba(0, 113, 227, 0.1);
-  color: #0071e3;
+  background: rgba(22, 119, 255, 0.1);
+  color: #1677ff;
 }
 
 .wb-dark .wb-card-title-icon.is-blue {
@@ -1842,11 +1749,6 @@ body,
   word-break: break-word;
 }
 
-.wb-shell .ant-btn-primary:not(.ant-btn-circle):not(.ant-btn-icon-only) {
-  border-radius: 999px;
-  box-shadow: 0 1px 2px rgba(0, 113, 227, 0.22);
-}
-
 /* ==========================================================================
    对话首页与双层输入托盘：五场景胶囊 + 纯白内嵌 Sender + 底部上下文元数据栏
    ========================================================================== */
@@ -1946,8 +1848,8 @@ body,
   padding: 10px 14px;
   margin-bottom: 14px;
   border-radius: 10px;
-  background: rgba(0, 113, 227, 0.05);
-  border: 1px solid rgba(0, 113, 227, 0.16);
+  background: rgba(22, 119, 255, 0.05);
+  border: 1px solid rgba(22, 119, 255, 0.16);
 }
 
 .wb-dark .wb-rule-preview-box {
@@ -2039,8 +1941,8 @@ body,
   width: 22px;
   height: 22px;
   border-radius: 6px;
-  background: rgba(0, 113, 227, 0.11);
-  color: #0071e3;
+  background: rgba(22, 119, 255, 0.11);
+  color: #1677ff;
   font-size: 12px;
 }
 
@@ -2090,7 +1992,7 @@ body,
 }
 
 .wb-chat-chart-icon {
-  color: #0071e3;
+  color: #1677ff;
   font-size: 13px;
   flex-shrink: 0;
 }
@@ -2749,27 +2651,31 @@ body,
 }
 
 /* ==========================================================================
-   业务模块极简 Apple 卡片样式（16px 纯白浮卡 + 柔和图标底色）
+   业务模块紧凑 B 端 KPI 卡片样式（供运营后台及各工作台复用）
    ========================================================================== */
 .dsh-kpi-card {
   height: 100%;
-  border-radius: 16px !important;
+  border-radius: 8px !important;
   transition: border-color 0.15s ease, box-shadow 0.15s ease, background-color 0.15s ease;
+}
+
+.wb-shell .dsh-kpi-card > .ant-card-body {
+  padding: 10px 14px;
 }
 
 /* 顶部 KPI 数据统计字重层次（数字 700 粗体 + 单位 500 次级灰 + 标题 500） */
 .wb-shell .dsh-kpi-card .ant-statistic-title {
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 500;
   color: var(--wb-text-2);
-  margin-bottom: 6px;
+  margin-bottom: 3px;
 }
 
 .wb-shell .dsh-kpi-card .ant-statistic-content {
-  font-size: 26px;
+  font-size: 21px;
   font-weight: 700;
-  line-height: 1.18;
-  letter-spacing: -0.025em;
+  line-height: 1.2;
+  letter-spacing: -0.02em;
   color: var(--wb-text);
   font-variant-numeric: tabular-nums;
 }
@@ -2779,7 +2685,7 @@ body,
 }
 
 .wb-shell .dsh-kpi-card .ant-statistic-content-suffix {
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 500;
   color: var(--wb-text-3);
   margin-inline-start: 4px;
@@ -2798,8 +2704,8 @@ body,
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  margin-top: 8px;
-  font-size: 12px;
+  margin-top: 5px;
+  font-size: 11.5px;
   color: var(--wb-text-3);
 }
 
@@ -2816,12 +2722,12 @@ body,
 }
 
 .dsh-kpi-icon {
-  width: 34px;
-  height: 34px;
-  border-radius: 10px;
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
   background: var(--wb-pill-bg);
   color: var(--wb-text-2);
-  font-size: 15px;
+  font-size: 13px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -3071,8 +2977,8 @@ body,
   padding: 10px 14px;
   margin-bottom: 10px;
   border-radius: 10px;
-  border: 1px solid rgba(0, 113, 227, 0.16);
-  background: linear-gradient(180deg, rgba(0, 113, 227, 0.045), rgba(0, 113, 227, 0.02));
+  border: 1px solid rgba(22, 119, 255, 0.16);
+  background: linear-gradient(180deg, rgba(22, 119, 255, 0.045), rgba(22, 119, 255, 0.02));
 }
 
 .wb-dark .wb-rule-doc-banner {
@@ -3083,7 +2989,7 @@ body,
 .wb-rule-doc-detail {
   margin-top: 8px;
   padding-top: 8px;
-  border-top: 1px dashed rgba(0, 113, 227, 0.2);
+  border-top: 1px dashed rgba(22, 119, 255, 0.2);
   font-size: 12px;
   line-height: 1.65;
   color: var(--ant-color-text-secondary);
@@ -3138,8 +3044,8 @@ body,
 }
 
 .wb-rule-seq-badge.is-batch1 {
-  background: rgba(0, 113, 227, 0.1);
-  color: #0071e3;
+  background: rgba(22, 119, 255, 0.1);
+  color: #1677ff;
 }
 
 .wb-dark .wb-rule-seq-badge.is-batch1 {

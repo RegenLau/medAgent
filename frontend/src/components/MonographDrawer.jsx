@@ -2,7 +2,6 @@ import React, { useEffect, useMemo, useState } from "react";
 import {
   Alert,
   Badge,
-  Button,
   Card,
   Descriptions,
   Drawer,
@@ -16,7 +15,7 @@ import {
   Typography,
   theme,
 } from "antd";
-import { CloseOutlined, FileTextOutlined, MedicineBoxOutlined, WarningOutlined } from "@ant-design/icons";
+import { FileTextOutlined, MedicineBoxOutlined, WarningOutlined } from "@ant-design/icons";
 import { api } from "../api";
 
 const { Text, Paragraph } = Typography;
@@ -132,21 +131,13 @@ export default function MonographDrawer({ drugId, onClose }) {
     <Drawer
       open={Boolean(drugId)}
       onClose={onClose}
-      closable={false}
+      closable={{ placement: "end", "aria-label": "关闭药品详情" }}
+      keyboard
       size="large"
       zIndex={1060}
-      destroyOnHidden={false}
-      styles={{ header: { padding: "12px 24px" } }}
+      destroyOnHidden
+      styles={{ header: { padding: "12px 20px" } }}
       title={<span style={{ fontSize: 15, fontWeight: 600 }}>药品详情</span>}
-      extra={
-        <Button
-          type="text"
-          size="small"
-          icon={<CloseOutlined />}
-          onClick={onClose}
-          aria-label="关闭药品详情"
-        />
-      }
     >
       {loading && (
         <Flex align="center" justify="center" gap={10} style={{ padding: "56px 0" }}>

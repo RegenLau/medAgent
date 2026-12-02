@@ -4,7 +4,7 @@ import antdZhCN from "antd/locale/zh_CN";
 import xZhCN from "@ant-design/x/locale/zh_CN";
 import { XProvider } from "@ant-design/x";
 import { api, currentDemoTicket, downloadReport, streamAgentChat, setDemoTicket } from "./api";
-import { buildAppTheme } from "./theme";
+import { buildAppTheme, buildEnterpriseTheme } from "./theme";
 import MiniappView from "./components/MiniappView";
 const HospitalView = React.lazy(() => import("./components/HospitalView"));
 const CommissionView = React.lazy(() => import("./components/CommissionView"));
@@ -21,9 +21,8 @@ function routeFromPath() {
   return "commission";
 }
 
-function WorkbenchShell({ isDark, onToggleTheme }) {
+function WorkbenchShell({ route, setRoute, isDark, onToggleTheme }) {
   const { message } = AntdApp.useApp();
-  const [route, setRoute] = useState(routeFromPath);
   const [boot, setBoot] = useState(null);
   const [bootError, setBootError] = useState("");
   const [commissionScope, setCommissionScope] = useState("hubei");
@@ -791,6 +790,7 @@ function WorkbenchShell({ isDark, onToggleTheme }) {
 }
 
 export default function App() {
+  const [route, setRoute] = useState(routeFromPath);
   const [isDark, setIsDark] = useState(() => {
     try {
       return window.localStorage.getItem("dsh-theme") === "dark";
@@ -799,11 +799,15 @@ export default function App() {
     }
   });
 
-  const themeConfig = useMemo(() => buildAppTheme(isDark), [isDark]);
+  const isEnterpriseRoute = route === "commission" || route === "admin";
+  const themeConfig = useMemo(
+    () => (isEnterpriseRoute ? buildEnterpriseTheme(isDark) : buildAppTheme(isDark)),
+    [isDark, isEnterpriseRoute]
+  );
 
   useEffect(() => {
     document.documentElement.style.colorScheme = isDark ? "dark" : "light";
-    document.body.style.backgroundColor = isDark ? "#131418" : "#FFFFFF";
+    document.body.style.backgroundColor = isDark ? "#141414" : "#FFFFFF";
   }, [isDark]);
 
   const toggleTheme = () => {
@@ -822,7 +826,7 @@ export default function App() {
   return (
     <XProvider locale={MERGED_LOCALE} theme={themeConfig}>
       <AntdApp>
-        <WorkbenchShell isDark={isDark} onToggleTheme={toggleTheme} />
+        <WorkbenchShell route={route} setRoute={setRoute} isDark={isDark} onToggleTheme={toggleTheme} />
       </AntdApp>
     </XProvider>
   );

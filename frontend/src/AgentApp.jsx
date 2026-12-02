@@ -4,7 +4,7 @@ import antdZhCN from "antd/locale/zh_CN";
 import xZhCN from "@ant-design/x/locale/zh_CN";
 import { XProvider } from "@ant-design/x";
 import { api, currentDemoTicket, downloadReport, streamAgentChat, setDemoTicket } from "./api";
-import { buildAppTheme } from "./theme";
+import { buildEnterpriseTheme } from "./theme";
 import MonographDrawer from "./components/MonographDrawer";
 
 const CommissionView = React.lazy(() => import("./components/CommissionView"));
@@ -751,7 +751,7 @@ export default function AgentApp() {
     }
   });
 
-  const themeConfig = useMemo(() => buildAppTheme(isDark), [isDark]);
+  const themeConfig = useMemo(() => buildEnterpriseTheme(isDark), [isDark]);
 
   useEffect(() => {
     document.documentElement.style.colorScheme = isDark ? "dark" : "light";

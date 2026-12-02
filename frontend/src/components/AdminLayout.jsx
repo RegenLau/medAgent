@@ -127,6 +127,7 @@ export default function AdminLayout({
   boot,
   pageTitle,
   titleExtra = null,
+  pageTabs = null,
   scrollResetKey = "",
   headerExtra = null,
   headerViewSwitch = null,
@@ -630,44 +631,41 @@ export default function AdminLayout({
           </div>
         ) : (
           <>
-            <header className="wb-topbar">
-              <div className="wb-title-group">
-                {typeof pageTitle === "string" ? (
-                  <h1 className="wb-page-title">{pageTitle}</h1>
-                ) : (
-                  pageTitle
-                )}
-                {titleExtra}
+            <header className={`wb-page-header ${pageTabs ? "has-tabs" : ""}`}>
+              <div className="wb-page-header-main">
+                <div className="wb-title-group">
+                  {typeof pageTitle === "string" ? (
+                    <h1 className="wb-page-title">{pageTitle}</h1>
+                  ) : (
+                    pageTitle
+                  )}
+                  {titleExtra}
+                </div>
+
+                <div className="wb-topbar-actions">
+                  {headerExtra}
+
+                  {showMonthFilter && months.length > 0 ? (
+                    <Select
+                      style={{ width: 124 }}
+                      value={month}
+                      onChange={onChangeMonth}
+                      prefix={<CalendarOutlined />}
+                      options={months.map((m) => ({ value: m, label: m }))}
+                    />
+                  ) : (
+                    <span className="wb-metric-chip tabular-nums">
+                      <span className="wb-metric-dot" />
+                      <span>实时快照 · {boot?.snapshot_date || "2026-11-28"}</span>
+                    </span>
+                  )}
+
+                  {headerViewSwitch}
+                  {headerPrimaryAction}
+                </div>
               </div>
 
-              <div className="wb-topbar-actions">
-                {headerExtra}
-
-                {showMonthFilter && months.length > 0 ? (
-                  <Select
-                    variant="borderless"
-                    className="wb-month-select"
-                    value={month}
-                    onChange={onChangeMonth}
-                    prefix={<CalendarOutlined />}
-                    options={months.map((m) => ({ value: m, label: m }))}
-                  />
-                ) : (
-                  <span className="wb-metric-chip tabular-nums">
-                    <span className="wb-metric-dot" />
-                    <span>实时快照 · {boot?.snapshot_date || "2026-11-28"}</span>
-                  </span>
-                )}
-
-                {headerViewSwitch}
-
-                {headerPrimaryAction && (
-                  <>
-                    <span className="wb-topbar-divider" aria-hidden="true" />
-                    {headerPrimaryAction}
-                  </>
-                )}
-              </div>
+              {pageTabs && <div className="wb-page-header-tabs">{pageTabs}</div>}
             </header>
 
             <div ref={stageRef} className="wb-scroll-stage">

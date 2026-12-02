@@ -1,9 +1,53 @@
 import { theme } from "antd";
 
 /**
- * 湖北省药学工作台统一设计系统（对齐一码管药事台 Apple / macOS 极简双栏浮卡风格）：
- * - 外层画布与侧栏统一冷灰（#F5F6F8 / 深色 #141518），纯白浮卡（#FFFFFF / 深色 #1C1E23）；
- * - 主强调色统一为 Apple Blue（#0071E3 / 深色 #2997FF），卡片大圆角（16px）配细边框与轻投影。
+ * 湖北省药政智能体与运营后台 · 标准 Ant Design 6 B 端设计系统 Token：
+ * - 采用 Ant Design 官方默认主色 #1677ff、标准 6/4/8px 圆角、#f5f5f5 中性画布与 #fafafa 表头；
+ * - 让 Select / Input / Button / Radio / Tabs / Table / Card 完全由原生 Token 驱动，消除手写覆写割裂感。
+ */
+export function buildEnterpriseTheme(isDark = false) {
+  return {
+    algorithm: isDark ? theme.darkAlgorithm : theme.defaultAlgorithm,
+    token: {
+      colorPrimary: "#1677ff",
+      colorBgLayout: isDark ? "#141414" : "#f5f5f5",
+      borderRadius: 6,
+      borderRadiusSM: 4,
+      borderRadiusLG: 8,
+      fontSize: 14,
+      fontFamily:
+        '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif',
+    },
+    components: {
+      Layout: {
+        siderBg: isDark ? "#141414" : "#ffffff",
+        headerBg: isDark ? "#1f1f1f" : "#ffffff",
+        bodyBg: isDark ? "#141414" : "#f5f5f5",
+      },
+      Card: {
+        headerFontSize: 15,
+        headerHeight: 48,
+        paddingLG: 20,
+      },
+      Table: {
+        headerBg: isDark ? "#262626" : "#fafafa",
+        headerColor: isDark ? "rgba(255, 255, 255, 0.88)" : "rgba(0, 0, 0, 0.88)",
+        rowHoverBg: isDark ? "#262626" : "#fafafa",
+        borderColor: isDark ? "#303030" : "#f0f0f0",
+      },
+      Descriptions: {
+        labelBg: isDark ? "#262626" : "#fafafa",
+      },
+      Button: {
+        defaultShadow: "none",
+        primaryShadow: "none",
+      },
+    },
+  };
+}
+
+/**
+ * 缺药登记与医院库管工作台主题（保持原有独立视觉体系，与药政智能体后台互不影响）。
  */
 export function buildAppTheme(isDark = false) {
   return {
