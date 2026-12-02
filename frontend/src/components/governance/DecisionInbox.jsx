@@ -225,7 +225,7 @@ export default function DecisionInbox({
                 >
                   <span style={{ fontFamily: "monospace", color: token.colorTextTertiary }}>{item.request_no}</span>
                   <span>
-                    {item.patient_alias}（{item.age_group}）
+                    {item.age_group ? `${item.patient_alias}（${item.age_group}）` : item.patient_alias}
                   </span>
                   <span>
                     需求 {item.requested_qty}

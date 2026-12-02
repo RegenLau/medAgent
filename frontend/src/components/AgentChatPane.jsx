@@ -39,6 +39,7 @@ import XMarkdown from "@ant-design/x-markdown";
 import { downloadReport, uploadAgentAttachment } from "../api";
 import AgentReportCharts from "./AgentReportCharts";
 import AgentHandoffCard from "./governance/AgentHandoffCard";
+import { buildReportSegments } from "../utils/reportChartLayout";
 
 const MAX_PENDING_ATTACHMENTS = 6;
 
@@ -221,13 +222,20 @@ function alignRevealEnd(content, prev, rawTarget) {
 }
 
 /**
- * 帧驱动平滑流式 Markdown 渲染器：
+ * 帧驱动平滑流式 Markdown + 章节内联图表渲染器：
  * - 基于 requestAnimationFrame 连续速率曲线与 ~32ms 节流提交，每拍推进 2–7 字并配合柔和淡入；
- * - 保持 XMarkdown streaming/animationConfig 引用稳定，命中按标题分节的增量 memo 缓存；
- * - 全部字显出后再等待末尾一片淡入完成，无缝切至静态态并通知外部展示底部引用与操作条；
- * - 自动适配 prefers-reduced-motion，并在历史回看或用户点击「显示全文」时立即落定完整内容。
+ * - 若存在 report_charts，按当前已显现的章节语义边界将图表实时内联插入对应章节正文下方；
+ * - 流式期间已闭合章节仅在首次高置信匹配时锁定插图，尾段保留增量动画以防闪烁；
+ * - 全部字显出后切至完整排布并通知外部展示底部引用与操作条；自动适配 prefers-reduced-motion。
  */
-function StreamingMarkdown({ content = "", running = false, revealDone = false, isDark = false, onRevealDone }) {
+function StreamingMarkdown({
+  content = "",
+  charts = [],
+  running = false,
+  revealDone = false,
+  isDark = false,
+  onRevealDone,
+}) {
   const reducedMotion =
     typeof window !== "undefined" &&
     window.matchMedia &&
@@ -245,6 +253,7 @@ function StreamingMarkdown({ content = "", running = false, revealDone = false, 
   const doneTimerRef = useRef(0);
   const lastFrameAtRef = useRef(0);
   const lastCommitAtRef = useRef(0);
+  const lockedPlacementsRef = useRef(new Map());
 
   contentRef.current = content;
   runningRef.current = running;
@@ -393,8 +402,8 @@ function StreamingMarkdown({ content = "", running = false, revealDone = false, 
     rafRef.current = window.requestAnimationFrame(tick);
   }, [content, running, revealDone, reducedMotion, stopLoop, clearDoneTimer, scheduleRevealDone]);
 
-  const visibleText = revealDone || reducedMotion ? content : content.slice(0, shownLen);
   const isAnimating = !revealDone && !reducedMotion;
+  const visibleText = isAnimating ? content.slice(0, shownLen) : content;
 
   const streamingOption = useMemo(
     () => ({
@@ -408,9 +417,49 @@ function StreamingMarkdown({ content = "", running = false, revealDone = false, 
     [isAnimating]
   );
 
+  const staticOption = useMemo(
+    () => ({
+      hasNextChunk: false,
+      incremental: false,
+      enableAnimation: false,
+      tail: false,
+    }),
+    []
+  );
+
+  const segments = useMemo(
+    () =>
+      buildReportSegments(visibleText, charts, {
+        streaming: isAnimating,
+        lockedPlacements: lockedPlacementsRef.current,
+      }),
+    [visibleText, charts, isAnimating]
+  );
+
+  const mdClassName = `dsh-xmarkdown ${isDark ? "x-markdown-dark" : "x-markdown-light"}`;
+
+  if (segments.length <= 1) {
+    return (
+      <div className={mdClassName}>
+        <XMarkdown content={visibleText} streaming={streamingOption} />
+      </div>
+    );
+  }
+
   return (
-    <div className={`dsh-xmarkdown ${isDark ? "x-markdown-dark" : "x-markdown-light"}`}>
-      <XMarkdown content={visibleText} streaming={streamingOption} />
+    <div className="dsh-report-flow">
+      {segments.map((seg) =>
+        seg.type === "charts" ? (
+          <AgentReportCharts key={seg.key} charts={seg.charts} inline />
+        ) : (
+          <div key={seg.key} className={mdClassName}>
+            <XMarkdown
+              content={seg.content}
+              streaming={seg.isTail && isAnimating ? streamingOption : staticOption}
+            />
+          </div>
+        )
+      )}
     </div>
   );
 }
@@ -1684,6 +1733,7 @@ export default function AgentChatPane({
 
     const res = turn.result;
     const rawContent = (res?.answer || turn.streamText || "").trimStart();
+    const turnCharts = res?.report_charts || turn.streamCharts || [];
     const thinkingText = (turn.thinkingText || res?.thinking_text || "").trim();
     const hasProcess = thoughtItems.length > 0 || Boolean(thinkingText) || turn.running;
     const thinkTitle = turn.running
@@ -1726,13 +1776,14 @@ export default function AgentChatPane({
             </Think>
           )}
 
-          {/* 2. 错误反馈或渐进式淡入 Markdown 正文 */}
+          {/* 2. 错误反馈或渐进式淡入 Markdown 正文（分析图表随对应章节内联展示在正文下方） */}
           {turn.error ? (
             <Alert type="error" showIcon title="分析中断" description={turn.error} />
           ) : rawContent ? (
             <StreamingMarkdown
               key={`${turn.id}-md`}
               content={rawContent}
+              charts={turnCharts}
               running={Boolean(turn.running)}
               revealDone={Boolean(turn.revealDone)}
               isDark={isDark}
@@ -1740,10 +1791,7 @@ export default function AgentChatPane({
             />
           ) : null}
 
-          {/* 3. 正文显现完毕后，柔和淡入可视化图表、药品说明书引用、导出文件卡片与人工交接单 */}
-          {readyForExtras && res?.report_charts?.length > 0 && (
-            <AgentReportCharts charts={res.report_charts} />
-          )}
+          {/* 3. 正文显现完毕后，柔和淡入药品说明书引用、导出文件卡片与人工交接单 */}
 
           {readyForExtras && res?.monograph_citations?.length > 0 && (
             <div className="wb-fade-in">
@@ -1811,7 +1859,7 @@ export default function AgentChatPane({
           <Text strong style={{ fontSize: 13 }}>
             药事智能体
           </Text>
-          {effortUsed && (
+          {effortUsed && effortUsed !== "off" && (
             <Tag style={{ margin: 0, fontSize: 11, lineHeight: "18px" }}>
               思考: {effortUsed}
             </Tag>

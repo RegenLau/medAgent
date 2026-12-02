@@ -29,6 +29,7 @@ import {
   RiseOutlined,
   SearchOutlined,
 } from "@ant-design/icons";
+import { SubPageHeader, useSubPageReset } from "../SubPageContext";
 import { MultiLineTrendChart, SectionTitle } from "./CommissionCharts";
 
 const { Text } = Typography;
@@ -76,6 +77,11 @@ export function DeliveryLedgerPanel({ data, loading, activeTab = "analysis", onS
   const [orderQuery, setOrderQuery] = useState("");
   const [selectedCompany, setSelectedCompany] = useState(null);
   const [selectedAlertOrder, setSelectedAlertOrder] = useState(null);
+
+  useSubPageReset(() => {
+    setSelectedCompany(null);
+    setSelectedAlertOrder(null);
+  });
 
   const kpi = data?.kpi || {};
   const byCompany = data?.by_company || [];
@@ -348,11 +354,14 @@ export function DeliveryLedgerPanel({ data, loading, activeTab = "analysis", onS
     },
   ];
 
-  const drawerOrderColumns = alertColumns.filter((c) => !["company_name", "detail"].includes(c.key));
+  const drawerOrderColumns = alertColumns.filter((c) => c.key !== "company_name");
+  const deliveryTabLabel = activeTab === "detail" ? "企业与督办明细" : "可视化分析";
 
   return (
-    <Space orientation="vertical" size={16} style={{ width: "100%" }}>
-      {activeTab === "analysis" ? (
+    <>
+      <div style={{ display: selectedCompany ? "none" : undefined }}>
+        <Space orientation="vertical" size={16} style={{ width: "100%" }}>
+          {activeTab === "analysis" ? (
         <>
           <div className="wb-kpi-strip">
             <button
@@ -599,71 +608,101 @@ export function DeliveryLedgerPanel({ data, loading, activeTab = "analysis", onS
           </Card>
         </>
       )}
+        </Space>
+      </div>
 
-      <Drawer
-        title={selectedCompany ? `配送企业履约明细 · ${selectedCompany.company_name}` : "配送企业履约明细"}
-        open={Boolean(selectedCompany)}
-        onClose={() => setSelectedCompany(null)}
-        styles={{ wrapper: { width: 820 } }}
-        extra={
-          selectedCompany && (
-            <Button
-              size="small"
-              onClick={() => {
-                setCompanyFilter(selectedCompany.company_name);
-                setSelectedCompany(null);
-                setDetailSubView("alerts");
-                onSwitchTab?.("detail");
-              }}
-            >
-              前往督办明细筛选该企业
-            </Button>
-          )
-        }
-      >
-        {selectedCompany && (
-          <Space orientation="vertical" size={14} style={{ width: "100%" }}>
-            <Flex align="center" gap={8} wrap="wrap">
-              <Tag color={GRADE_COLORS[selectedCompany.grade] || "default"}>
-                考核评级：{selectedCompany.grade}
-              </Tag>
-              <Text type="secondary" style={{ fontSize: 12.5 }}>
-                覆盖区域：{(selectedCompany.cities || []).join("、") || "试点区域"}
-              </Text>
-            </Flex>
-            <div className="wb-drawer-kpis">
-              <div className="wb-drawer-kpi">
-                <div className="wb-drawer-kpi-label">计划单数</div>
-                <div className="wb-drawer-kpi-val">{selectedCompany.order_count} 单</div>
+      {selectedCompany && (
+        <>
+          <SubPageHeader
+            breadcrumbs={[
+              { label: "供应商监测", onClick: () => setSelectedCompany(null) },
+              { label: deliveryTabLabel, onClick: () => setSelectedCompany(null) },
+              { label: `${selectedCompany.company_name} 履约明细` },
+            ]}
+            title={`配送企业履约明细 · ${selectedCompany.company_name}`}
+            tags={
+              <Space size={6}>
+                <Tag color={GRADE_COLORS[selectedCompany.grade] || "default"} style={{ margin: 0 }}>
+                  考核评级：{selectedCompany.grade}
+                </Tag>
+                <Tag style={{ margin: 0 }}>
+                  覆盖：{(selectedCompany.cities || []).join("、") || "试点区域"}
+                </Tag>
+              </Space>
+            }
+            onBack={() => setSelectedCompany(null)}
+            extra={
+              <Button
+                type="primary"
+                onClick={() => {
+                  setCompanyFilter(selectedCompany.company_name);
+                  setSelectedCompany(null);
+                  setDetailSubView("alerts");
+                  onSwitchTab?.("detail");
+                }}
+              >
+                前往督办明细筛选该企业
+              </Button>
+            }
+          />
+
+          <Space orientation="vertical" size={16} style={{ width: "100%" }}>
+            <div className="wb-kpi-strip">
+              <div className="wb-kpi-cell">
+                <div className="wb-kpi-cell-head"><span>计划配送单数</span></div>
+                <div className="wb-kpi-cell-val is-blue">
+                  <span>{selectedCompany.order_count}</span>
+                  <span className="wb-kpi-cell-unit">单</span>
+                </div>
+                <div className="wb-kpi-cell-sub"><span>覆盖区域：{(selectedCompany.cities || []).join("、") || "试点区域"}</span></div>
               </div>
-              <div className="wb-drawer-kpi">
-                <div className="wb-drawer-kpi-label">配送完成率</div>
-                <div className="wb-drawer-kpi-val">{selectedCompany.completion_rate}%</div>
+              <div className="wb-kpi-cell">
+                <div className="wb-kpi-cell-head"><span>配送完成率</span></div>
+                <div className={`wb-kpi-cell-val ${selectedCompany.completion_rate < 90 ? "is-danger" : "is-success"}`}>
+                  <span>{selectedCompany.completion_rate}</span>
+                  <span className="wb-kpi-cell-unit">%</span>
+                </div>
+                <div className="wb-kpi-cell-sub"><span>缺配单 {selectedCompany.shortfall_orders ?? 0} 单</span></div>
               </div>
-              <div className="wb-drawer-kpi">
-                <div className="wb-drawer-kpi-label">按期及时率</div>
-                <div className="wb-drawer-kpi-val">{selectedCompany.on_time_rate}%</div>
+              <div className="wb-kpi-cell">
+                <div className="wb-kpi-cell-head"><span>按期及时率</span></div>
+                <div className="wb-kpi-cell-val">
+                  <span>{selectedCompany.on_time_rate}</span>
+                  <span className="wb-kpi-cell-unit">%</span>
+                </div>
+                <div className="wb-kpi-cell-sub"><span>按医院承诺 SLA 时效考核</span></div>
               </div>
-              <div className="wb-drawer-kpi">
-                <div className="wb-drawer-kpi-label">平均时效</div>
-                <div className="wb-drawer-kpi-val">{selectedCompany.avg_delivery_hours} h</div>
+              <div className="wb-kpi-cell">
+                <div className="wb-kpi-cell-head"><span>平均配送时效</span></div>
+                <div className={`wb-kpi-cell-val ${selectedCompany.avg_delivery_hours >= 45 ? "is-danger" : selectedCompany.avg_delivery_hours >= 35 ? "is-warning" : ""}`}>
+                  <span>{selectedCompany.avg_delivery_hours}</span>
+                  <span className="wb-kpi-cell-unit">h</span>
+                </div>
+                <div className="wb-kpi-cell-sub"><span>考核评级：{selectedCompany.grade}</span></div>
               </div>
             </div>
 
-            <Card size="small" title={`该企业超期与缺配督办单据（${companyAlertOrders.length} 笔）`}>
+            <Card
+              title={`该企业超期与缺配督办单据（${companyAlertOrders.length} 笔）`}
+              extra={<Text type="secondary" style={{ fontSize: 12.5 }}>点击单据行查看单笔详情</Text>}
+            >
               <Table
-                size="small"
+                size="middle"
                 rowKey="id"
                 columns={drawerOrderColumns}
                 dataSource={companyAlertOrders}
-                pagination={{ pageSize: 6, hideOnSinglePage: true }}
-                scroll={{ x: 960 }}
+                pagination={{ pageSize: 10, showSizeChanger: true, showTotal: (t) => `共 ${t} 笔督办单据` }}
+                scroll={{ x: 900 }}
+                rowClassName={() => "ds-table-row-clickable"}
+                onRow={(record) => ({
+                  onClick: () => setSelectedAlertOrder(record),
+                })}
                 locale={{ emptyText: "该企业本期履约正常，无超期或缺配督办单据" }}
               />
             </Card>
           </Space>
-        )}
-      </Drawer>
+        </>
+      )}
 
       <Drawer
         title={selectedAlertOrder ? `超期/缺配单据详情 · ${selectedAlertOrder.order_no}` : "单据详情"}
@@ -707,7 +746,7 @@ export function DeliveryLedgerPanel({ data, loading, activeTab = "analysis", onS
           </Descriptions>
         )}
       </Drawer>
-    </Space>
+    </>
   );
 }
 

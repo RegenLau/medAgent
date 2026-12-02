@@ -651,6 +651,23 @@ def _sync_symptomatic_diag_and_rules(conn) -> None:
                 updates,
             )
 
+    # 清理早期模拟的基层通用演示规则（RULE-HB-01~06）与门急诊模拟违规占位，处方抽查规则统一以《第一批》43种药品表为准
+    conn.execute("DELETE FROM provincial_audit_rules WHERE rule_batch = 'grassroots_demo' OR id LIKE 'RULE-HB-0%'")
+    legacy_bad = conn.execute(
+        "SELECT 1 FROM outp_pres_detail_clean WHERE drug_warn_level != '合理' OR raw_drug_code = '11111111111111111111111' LIMIT 1"
+    ).fetchone()
+    if legacy_bad:
+        conn.execute(
+            """
+            UPDATE outp_pres_detail_clean
+            SET raw_drug_code = COALESCE((SELECT m.medicare_code FROM drug_master m WHERE m.std_drug_id = outp_pres_detail_clean.std_drug_id), raw_drug_code),
+                drug_warn_level = '合理',
+                drug_prob_type = '',
+                phar_status = '系统自动通过'
+            WHERE drug_warn_level != '合理' OR raw_drug_code = '11111111111111111111111'
+            """
+        )
+
     # 仅对未人工修改过的出厂默认症候群规则刷新哨点药品与研判口径
     for item in DEFAULT_SYNDROME_MONITORING_RULES:
         conn.execute(
@@ -688,18 +705,25 @@ def seed_all(*, force_reset: bool = False) -> dict[str, int]:
                         "UPDATE drug_master SET image_url = ? WHERE std_drug_id = ? AND COALESCE(image_url, '') = ''",
                         (img_url, drug_id),
                     )
+            essential_changed = False
             for drug_id, (is_ess, batch_lbl) in ESSENTIAL_DRUG_MAP.items():
-                conn.execute(
-                    "UPDATE drug_master SET is_essential_drug = ?, essential_batch = ? WHERE std_drug_id = ? AND COALESCE(essential_batch, '') = ''",
-                    (is_ess, batch_lbl, drug_id),
-                )
+                cur_row = conn.execute(
+                    "SELECT is_essential_drug, COALESCE(essential_batch, '') FROM drug_master WHERE std_drug_id = ?",
+                    (drug_id,),
+                ).fetchone()
+                if cur_row and (int(cur_row[0] or 0) != int(is_ess) or cur_row[1] != batch_lbl):
+                    conn.execute(
+                        "UPDATE drug_master SET is_essential_drug = ?, essential_batch = ? WHERE std_drug_id = ?",
+                        (is_ess, batch_lbl, drug_id),
+                    )
+                    essential_changed = True
             if missing_drugs:
                 _backfill_new_drugs(conn, missing_drugs, existing_orgs)
             _sync_symptomatic_diag_and_rules(conn)
             if not new_orgs:
                 _seed_delivery_orders(conn, force_reset=False)
                 _seed_usage_yoy_baseline(conn, force_reset=bool(missing_drugs))
-                _seed_catalog_governance(conn, force_reset=bool(missing_drugs))
+                _seed_catalog_governance(conn, force_reset=bool(missing_drugs) or essential_changed)
                 _seed_provincial_audit_rules(conn, force_reset=False)
                 _seed_monitored_audit_samples(conn, force_reset=False)
                 _seed_syndrome_warning(conn, force_reset=bool(missing_drugs))
@@ -1017,11 +1041,6 @@ def seed_all(*, force_reset: bool = False) -> dict[str, int]:
         seq = conn.execute(
             "SELECT COALESCE(MAX(CAST(substr(id, 7) AS INTEGER)), 0) + 1 FROM outp_pres_detail_clean WHERE id LIKE 'PITEM-%'"
         ).fetchone()[0]
-        dirty_code_targets = {
-            ("hf_rm", "YP-1009", "2026-11-12"),
-            ("tc_js", "YP-1018", "2026-11-16"),
-            ("hf_rm", "YP-1008", "2026-11-20"),
-        }
 
         _EXTRA_SYNDROME_DRUG_IDS = frozenset({"YP-1020", "YP-1021", "YP-1022"})
 
@@ -1057,43 +1076,16 @@ def seed_all(*, force_reset: bool = False) -> dict[str, int]:
                         m = master_by_id[drug_id]
                         n_pres = 1 if expected_lines <= 2 else 2
                         per_qty = max(1, round(expected_lines / n_pres))
-                        for k in range(n_pres):
+                        for _k in range(n_pres):
                             pres_no = f"RX{cur.strftime('%Y%m%d')}{org_id[:2].upper()}{seq:05d}"
                             pid_hash = _hash_patient(f"42000019900101{seq:04d}")
                             eff_diag, eff_diag_code = _resolve_prescription_diag(org, drug_id, diag, diag_code, seq)
-                            raw_code = (
-                                "11111111111111111111111"
-                                if (org_id, drug_id, d_str) in dirty_code_targets and k == 0
-                                else m["medicare_code"]
-                            )
+                            raw_code = m["medicare_code"]
                             warn_lvl = "合理"
                             prob_type = ""
                             phar_st = "系统自动通过"
-                            if drug_id == "YP-1009" and cur.day in (4, 11, 18, 24) and k == 0:
-                                warn_lvl = "不推荐"
-                                prob_type = "重复用药（与对乙酰氨基酚混悬液同含对乙酰氨基酚）"
-                                phar_st = "药师干预后医生修改"
-                            elif drug_id == "YP-1016" and cur.day in (6, 17, 25) and k == 0:
-                                warn_lvl = "禁用"
-                                prob_type = "药物相互作用（合用华法林出血风险）"
-                                phar_st = "系统拦截-医生作废重写"
-                            elif drug_id == "YP-1005" and cur.day in (9, 21) and month == 11 and k == 0:
-                                warn_lvl = "慎用"
-                                prob_type = "超适应症（支原体肺炎单用头孢克肟无效）"
-                                phar_st = "药师干预后医生修改"
-                            elif drug_id == "YP-1012" and cur.day in (14, 26) and k == 0:
-                                warn_lvl = "慎用"
-                                prob_type = "用法用量异常（缓释片嘱掰开半片服用）"
-                                phar_st = "药师干预后医生修改"
 
                             day_total_pres += 1
-                            if warn_lvl != "合理":
-                                day_bad_pres += 1
-                                if warn_lvl == "禁用":
-                                    day_stop_pres += 1
-                                else:
-                                    day_fix_pres += 1
-                                    day_fix_ok += 1
 
                             pres_rows.append(
                                 (
@@ -1550,138 +1542,11 @@ def _seed_catalog_governance(conn, *, force_reset: bool = False) -> None:
 
 
 def _seed_provincial_audit_rules(conn, *, force_reset: bool = False) -> None:
-    """初始化湖北省卫健委自定义处方审核规则库（基层通用 6 条 + 第一批重点监控 43 种药品 257 条）。"""
+    """初始化湖北省卫健委自定义处方审核规则库（以《湖北省医疗机构自定义审方规则库（第一批）》43 种药品 257 条细则为准）。"""
     if force_reset:
         conn.execute("DELETE FROM provincial_audit_rules")
-    now = "2026-11-28 09:00"
-    grassroots_rules = [
-        (
-            "RULE-HB-01",
-            "HB-R01",
-            "同成分解热镇痛药重复用药红线",
-            "重复用药",
-            "重度",
-            "拦截",
-            "湖北省卫健委基层通用审方规则",
-            "grassroots_demo",
-            0,
-            "小儿氨酚黄那敏颗粒",
-            "氨酚黄那敏",
-            "",
-            "儿童",
-            "含对乙酰氨基酚复方感冒药（如小儿氨酚黄那敏颗粒）不得与对乙酰氨基酚单方退热剂联用，防肝损伤超量。",
-            "基层审方中心须由「软提示」升级为「拦截」，并强制弹窗提示核对复方成分。",
-            "说明书；湖北省基层儿科合理用药核查要点",
-        ),
-        (
-            "RULE-HB-02",
-            "HB-R02",
-            "华法林合用高危出血药物禁用规则",
-            "药物相互作用",
-            "禁用",
-            "拦截",
-            "湖北省卫健委基层通用审方规则",
-            "grassroots_demo",
-            0,
-            "苯溴马隆片",
-            "苯溴马隆",
-            "",
-            "",
-            "苯溴马隆与华法林合用显著增强抗凝作用与出血风险，须列为绝对拦截红线。",
-            "审方系统须同步触发禁用级拦截，要求医师改选替代降尿酸方案或加密 INR 监测。",
-            "说明书；华法林抗凝安全用药共识",
-        ),
-        (
-            "RULE-HB-03",
-            "HB-R03",
-            "缓控释制剂禁止掰开/嚼碎处方红线",
-            "剂型禁忌",
-            "重度",
-            "拦截",
-            "湖北省卫健委基层通用审方规则",
-            "grassroots_demo",
-            0,
-            "盐酸二甲双胍缓释片",
-            "缓释片",
-            "",
-            "",
-            "二甲双胍缓释片、硝苯地平控释片等缓控释剂型严禁开具「半片/掰开/研碎」用法，防血药浓度骤升。",
-            "基层审方中心须增补用法字段正则校验，避免半片用法漏拦；老年滴定改用 0.25g 普通片。",
-            "说明书；缓控释制剂临床合理用药规范",
-        ),
-        (
-            "RULE-HB-04",
-            "HB-R04",
-            "支原体肺炎单用头孢菌素超适应症限制",
-            "超适应症",
-            "警示",
-            "警示",
-            "湖北省卫健委基层通用审方规则",
-            "grassroots_demo",
-            0,
-            "头孢克肟颗粒",
-            "头孢克肟",
-            "支原体",
-            "",
-            "肺炎支原体无细胞壁，单用 β-内酰胺类（如头孢克肟）无效，须结合说明书校验病原适应症。",
-            "联动门诊诊断与抗菌药规则库，提示评估大环内酯类（如阿奇霉素）并防止无效抗菌暴露。",
-            "说明书；儿童肺炎支原体肺炎诊疗指南",
-        ),
-        (
-            "RULE-HB-05",
-            "HB-R05",
-            "基层儿童大环内酯类超疗程/高频用药监测",
-            "抗菌药监管",
-            "警示",
-            "警示",
-            "湖北省卫健委基层通用审方规则",
-            "grassroots_demo",
-            0,
-            "阿奇霉素干混悬剂",
-            "阿奇霉素",
-            "",
-            "儿童",
-            "秋冬季儿科支原体高发期重点抽查乡镇卫生院阿奇霉素处方单次发药量（>2盒）及联用规范性。",
-            "建议县域中心药房定期抽评乡镇儿科抗菌药处方，防范不规范超量备药与耐药风险。",
-            "说明书；抗菌药物临床应用指导原则",
-        ),
-        (
-            "RULE-HB-06",
-            "HB-R06",
-            "老年预混胰岛素冷链储运与低血糖宣教核查",
-            "特殊人群与冷链",
-            "警示",
-            "警示",
-            "湖北省卫健委基层通用审方规则",
-            "grassroots_demo",
-            0,
-            "精蛋白生物合成人胰岛素注射液(预混30R)",
-            "胰岛素",
-            "",
-            "老年",
-            "老年患者开具 2-8℃ 冷链预混胰岛素须校验单次发药量与冷链取药、低血糖防范宣教留痕。",
-            "药师发药时须向老年患者及家属核对冰袋储运条件与指尖血糖监测要求。",
-            "说明书；老年糖尿病诊疗指南",
-        ),
-    ]
-    for item in grassroots_rules:
-        conn.execute(
-            """
-            INSERT INTO provincial_audit_rules(
-                id, rule_code, rule_name, category, severity, popup_type, rule_source,
-                rule_batch, drug_seq, drug_generic_name,
-                target_drug_keyword, target_diag_keyword, target_age_group,
-                condition_desc, action_advice, reference_basis,
-                enabled, is_builtin, updated_at, updated_by
-            ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,1,1,?,'省卫健委药政处')
-            ON CONFLICT(id) DO UPDATE SET
-                popup_type = CASE WHEN COALESCE(provincial_audit_rules.rule_batch, 'custom') = 'custom' THEN excluded.popup_type ELSE provincial_audit_rules.popup_type END,
-                rule_batch = CASE WHEN COALESCE(provincial_audit_rules.rule_batch, 'custom') = 'custom' THEN excluded.rule_batch ELSE provincial_audit_rules.rule_batch END,
-                drug_generic_name = CASE WHEN COALESCE(provincial_audit_rules.drug_generic_name, '') = '' THEN excluded.drug_generic_name ELSE provincial_audit_rules.drug_generic_name END,
-                reference_basis = CASE WHEN COALESCE(provincial_audit_rules.reference_basis, '') IN ('', '说明书') THEN excluded.reference_basis ELSE provincial_audit_rules.reference_basis END
-            """,
-            (*item, now),
-        )
+    else:
+        conn.execute("DELETE FROM provincial_audit_rules WHERE rule_batch = 'grassroots_demo' OR id LIKE 'RULE-HB-0%'")
 
     batch1_now = "2026-11-27 09:00"
     for rec in iter_batch1_rule_records():

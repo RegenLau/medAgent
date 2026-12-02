@@ -30,7 +30,7 @@ class PatientShortageCreate(BaseModel):
     std_org_id: str
     std_drug_id: str
     patient_alias: str = Field(default="李**", max_length=20)
-    age_group: Literal["儿童", "成人", "老年"]
+    age_group: Literal["", "儿童", "成人", "老年"] = ""
     source_channel: Literal["拍药盒OCR", "扫69码", "搜索选药", "处方码识别", "拍处方解析"] = "拍药盒OCR"
     requested_qty: int = Field(default=1, ge=1, le=20)
     expected_date: str = "2026-11-30"
@@ -693,10 +693,11 @@ def _patient_receipt(row: dict) -> dict:
         "requested_unit",
         "source_channel",
         "created_at",
+        "submitted_at",
         "status",
         "resolution_note",
     )
-    return {key: row[key] for key in fields}
+    return {key: row.get(key, "") for key in fields}
 
 
 @shortage_router.get("/api/miniapp/shortages")

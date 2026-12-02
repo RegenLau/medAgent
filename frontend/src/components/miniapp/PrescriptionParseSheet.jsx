@@ -15,7 +15,7 @@ function formatDrugTitle(drug) {
 
 /**
  * 外院纸质处方拍照解析弹窗：
- * - mode="shortage"：患者勾选处方上本院缺货的 1–3 个品规，一键带入缺药登记单；
+ * - mode="shortage"：患者勾选处方上本院缺货的 1–5 个品规，一键带入缺药登记单；
  * - mode="consult"：展示本次处方药品清单（对齐 Figma 扫处方页 5221:14043），可进入 AI 药师用药咨询或一键转缺药登记。
  */
 export default function PrescriptionParseSheet({
@@ -23,7 +23,7 @@ export default function PrescriptionParseSheet({
   mode = "shortage",
   initialSample = "tongji_peds",
   initialFilename = "",
-  maxSelect = 3,
+  maxSelect = 5,
   existingDrugIds = new Set(),
   onClose,
   onRetake,
@@ -79,7 +79,6 @@ export default function PrescriptionParseSheet({
     }
     onConfirmShortage?.({
       items: chosen,
-      ageGroup: parsed.age_group,
       hospitalName: parsed.hospital_name,
       rxNo: parsed.rx_no,
       sourceChannel: parsed.source_channel || "拍处方解析",

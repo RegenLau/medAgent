@@ -15,7 +15,6 @@ import {
   Popconfirm,
   Radio,
   Row,
-  Segmented,
   Select,
   Space,
   Statistic,
@@ -56,7 +55,9 @@ import {
   UnorderedListOutlined,
 } from "@ant-design/icons";
 import { api } from "../../api";
+import { SubPageHeader, useSubPageReset } from "../SubPageContext";
 import { MultiLineTrendChart, SectionTitle, StackedCompositionBar, TargetBar, TargetLegend } from "./CommissionCharts";
+import PrescriptionSheetPage from "./PrescriptionSheetPage";
 
 const { Text } = Typography;
 
@@ -162,201 +163,6 @@ function previewSyndromeAlert(yoyPct, momPct, ruleVals) {
 }
 
 /**
- * 全链路共用的完整处方详情抽屉（支持问题处方与合理处方，展示就诊、药品编码、双轨审方与说明书核心条款）
- */
-function PrescriptionDetailDrawer({ record, onClose, onOpenMonograph }) {
-  const { token } = theme.useToken();
-  const isFlagged = Boolean(record?.is_flagged ?? (record?.severity && record.severity !== "合理"));
-  const matchedRules = record?.matched_rules || [];
-
-  return (
-    <Drawer
-      title={record ? `处方详情 · ${record.pres_no}` : "处方详情"}
-      open={Boolean(record)}
-      onClose={onClose}
-      styles={{ wrapper: { width: 680 } }}
-      extra={
-        record?.std_drug_id && (
-          <Button size="small" type="primary" onClick={() => onOpenMonograph?.(record.std_drug_id)}>
-            查看完整药品说明书
-          </Button>
-        )
-      }
-    >
-      {record && (
-        <Space orientation="vertical" size={14} style={{ width: "100%" }}>
-          <Flex align="center" justify="space-between" wrap="wrap" gap={8}>
-            <Flex gap={6} wrap="wrap" align="center">
-              <Tag color={SEVERITY_COLORS[record.severity] || (isFlagged ? "warning" : "success")} style={{ marginInlineEnd: 0 }}>
-                {isFlagged ? `风险等级：${record.severity}` : "双轨核查通过 · 合理"}
-              </Tag>
-              {record.track_monograph && (
-                <Tag color="blue" style={{ marginInlineEnd: 0 }}>
-                  说明书核查命中
-                </Tag>
-              )}
-              {(record.matched_rule_codes || []).map((c) => (
-                <Tag key={c} color="purple" style={{ marginInlineEnd: 0 }}>
-                  省规 {c}
-                </Tag>
-              ))}
-              {record.is_fake_code && (
-                <Tag color="error" style={{ marginInlineEnd: 0 }}>
-                  假医保码占位
-                </Tag>
-              )}
-            </Flex>
-            <Text type="secondary" style={{ fontSize: 12 }}>
-              {[record.visit_type, record.dept_name].filter(Boolean).join(" · ") || "门急诊处方"}
-            </Text>
-          </Flex>
-
-          <Descriptions size="small" column={2} bordered title="一、就诊与处方基本信息">
-            <Descriptions.Item label="处方号">
-              <Text strong className="wb-code-nowrap">{record.pres_no}</Text>
-            </Descriptions.Item>
-            <Descriptions.Item label="开方日期">{record.pres_date}</Descriptions.Item>
-            <Descriptions.Item label="医疗机构" span={2}>
-              <Flex align="center" gap={6} wrap="wrap">
-                <Text strong>{record.hospital}</Text>
-                {record.hosp_level && <Tag style={{ marginInlineEnd: 0, fontSize: 11 }}>{record.hosp_level}</Tag>}
-              </Flex>
-            </Descriptions.Item>
-            <Descriptions.Item label="就诊类型与科室">
-              {[record.visit_type, record.dept_name].filter(Boolean).join(" · ") || "—"}
-            </Descriptions.Item>
-            <Descriptions.Item label="脱敏患者信息">
-              {[record.gender, record.age_group, record.patient_hash ? `#${String(record.patient_hash).slice(0, 8)}` : ""].filter(Boolean).join(" · ")}
-            </Descriptions.Item>
-            <Descriptions.Item label="临床诊断" span={2}>
-              {record.diag_name}
-              {record.diag_code ? <Text type="secondary" style={{ marginLeft: 8, fontSize: 12 }}>ICD: {record.diag_code}</Text> : null}
-            </Descriptions.Item>
-            <Descriptions.Item label="发药数量">
-              <Text strong className="tabular-nums">{record.disp_qty}{record.disp_unit}</Text>
-            </Descriptions.Item>
-            <Descriptions.Item label="基层审方处置">{record.phar_status || "—"}</Descriptions.Item>
-          </Descriptions>
-
-          <Descriptions size="small" column={2} bordered title="二、药品与国家标准码核对">
-            <Descriptions.Item label="标准通用名" span={2}>
-              <Flex align="center" gap={8} wrap="wrap">
-                <button
-                  type="button"
-                  className="wb-drug-link"
-                  style={{ fontSize: 13.5 }}
-                  onClick={() => onOpenMonograph?.(record.std_drug_id)}
-                >
-                  {record.common_name}
-                </button>
-                {record.trade_name && <Text type="secondary" style={{ fontSize: 12 }}>（{record.trade_name}）</Text>}
-                {record.storage_mode === "cold_chain" && (
-                  <Tag color="error" style={{ marginInlineEnd: 0, fontSize: 11 }}>2-8℃冷链</Tag>
-                )}
-              </Flex>
-            </Descriptions.Item>
-            <Descriptions.Item label="规格与剂型">
-              {[record.spec, record.dose_form, record.release_type].filter(Boolean).join(" · ")}
-            </Descriptions.Item>
-            <Descriptions.Item label="药理分类">{record.category_l1 || "—"}</Descriptions.Item>
-            <Descriptions.Item label="批准文号">{record.license_info || "—"}</Descriptions.Item>
-            <Descriptions.Item label="储运条件">{record.storage_note || "常温密封"}</Descriptions.Item>
-            <Descriptions.Item label="原始上报医保码" span={2}>
-              <Text
-                className="tabular-nums"
-                style={{ color: record.is_fake_code ? token.colorError : token.colorText, wordBreak: "break-all" }}
-              >
-                {record.raw_drug_code || "—"}
-              </Text>
-              {record.is_fake_code && (
-                <Tag color="error" style={{ marginLeft: 8 }}>23位全1异常占位码</Tag>
-              )}
-            </Descriptions.Item>
-            <Descriptions.Item label="国家标准医保码" span={2}>
-              <Text className="tabular-nums" style={{ color: token.colorSuccess, wordBreak: "break-all" }}>
-                {record.std_medicare_code || "—"}
-              </Text>
-            </Descriptions.Item>
-          </Descriptions>
-
-          <Descriptions size="small" column={1} bordered title="三、双轨审方核查结论">
-            {isFlagged ? (
-              <>
-                <Descriptions.Item label="检出问题描述">
-                  <Text strong style={{ color: token.colorError }}>{record.problem_summary}</Text>
-                </Descriptions.Item>
-                <Descriptions.Item label="基层审方缺陷">
-                  <div>{record.grassroots_gap || "—"}</div>
-                  {record.gap_reason && (
-                    <div style={{ fontSize: 12, color: token.colorTextSecondary, marginTop: 4 }}>{record.gap_reason}</div>
-                  )}
-                </Descriptions.Item>
-                <Descriptions.Item label="说明书核查依据">{record.monograph_basis || "—"}</Descriptions.Item>
-              </>
-            ) : (
-              <Descriptions.Item label="核查结果">
-                <Text style={{ color: token.colorSuccess }}>
-                  药品说明书与当前生效的省级自定义审核规则双轨核查均通过，未发现配伍禁忌、超适应症、重复用药或假医保码占位。
-                </Text>
-              </Descriptions.Item>
-            )}
-          </Descriptions>
-
-          {matchedRules.length > 0 && (
-            <Card size="small" title={`命中的省级自定义审核规则（${matchedRules.length} 条）`}>
-              <Space orientation="vertical" size={8} style={{ width: "100%" }}>
-                {matchedRules.map((rule) => (
-                  <div key={rule.rule_code} className="wb-compare-tile">
-                    <Flex justify="space-between" align="center" gap={8} wrap="wrap">
-                      <Space size={6}>
-                        <Text strong className="wb-code-nowrap">{rule.rule_code}</Text>
-                        <Text strong>{rule.rule_name}</Text>
-                      </Space>
-                      <Space size={4}>
-                        {rule.popup_type && (
-                          <Tag color={POPUP_TYPE_COLORS[rule.popup_type] || "default"} style={{ marginInlineEnd: 0 }}>
-                            {rule.popup_type}
-                          </Tag>
-                        )}
-                        <Tag color={SEVERITY_COLORS[rule.severity] || "default"} style={{ marginInlineEnd: 0 }}>
-                          {rule.category || rule.severity}
-                        </Tag>
-                      </Space>
-                    </Flex>
-                    <div style={{ fontSize: 12, color: token.colorTextSecondary, marginTop: 4 }}>
-                      提示内容：{rule.condition_desc}
-                    </div>
-                    {rule.reference_basis && (
-                      <div style={{ fontSize: 11.5, color: token.colorTextTertiary, marginTop: 2 }}>
-                        参考依据：{rule.reference_basis}
-                      </div>
-                    )}
-                    {rule.action_advice && (
-                      <div style={{ fontSize: 12, color: token.colorPrimary, marginTop: 2 }}>
-                        处置要求：{rule.action_advice}
-                      </div>
-                    )}
-                  </div>
-                ))}
-              </Space>
-            </Card>
-          )}
-
-          {(record.indication || record.dosage || record.contraindication || record.interaction) && (
-            <Descriptions size="small" column={1} bordered title="四、关联药品说明书核心条款节选">
-              {record.indication && <Descriptions.Item label="适应症">{record.indication}</Descriptions.Item>}
-              {record.dosage && <Descriptions.Item label="用法用量">{record.dosage}</Descriptions.Item>}
-              {record.contraindication && <Descriptions.Item label="禁忌">{record.contraindication}</Descriptions.Item>}
-              {record.interaction && <Descriptions.Item label="药物相互作用">{record.interaction}</Descriptions.Item>}
-            </Descriptions>
-          )}
-        </Space>
-      )}
-    </Drawer>
-  );
-}
-
-/**
  * 卫健委数据台账 · 1.1 目录治理（标准 Ant Design Pro 查询列表页：指标带 + 查询表单卡 + 全宽表格卡）
  */
 export function CatalogGovernancePanel({ data, loading, onOpenMonograph }) {
@@ -370,6 +176,11 @@ export function CatalogGovernancePanel({ data, loading, onOpenMonograph }) {
   const [orgDrawerFilter, setOrgDrawerFilter] = useState("all");
   const [orgDrawerQuery, setOrgDrawerQuery] = useState("");
   const [selectedRecord, setSelectedRecord] = useState(null);
+
+  useSubPageReset(() => {
+    setSelectedOrg(null);
+    setSelectedRecord(null);
+  });
 
   const sm = data?.summary || {};
   const byOrg = data?.by_org || [];
@@ -632,8 +443,10 @@ export function CatalogGovernancePanel({ data, loading, onOpenMonograph }) {
     });
 
   return (
-    <Space orientation="vertical" size={16} style={{ width: "100%" }}>
-      <div className="wb-kpi-strip">
+    <>
+      <div style={{ display: selectedOrg ? "none" : undefined }}>
+        <Space orientation="vertical" size={16} style={{ width: "100%" }}>
+          <div className="wb-kpi-strip">
         <button
           type="button"
           className={`wb-kpi-cell is-clickable ${viewScope === "records" && statusFilter === "all" ? "is-selected" : ""}`}
@@ -791,8 +604,8 @@ export function CatalogGovernancePanel({ data, loading, onOpenMonograph }) {
           />
           <Text type="secondary" className="tabular-nums" style={{ fontSize: 13 }}>
             {viewScope === "by_org"
-              ? `共 ${byOrg.length} 家医疗机构 · 点击行查看该院目录清洗明细`
-              : `当前筛出 ${filteredItems.length} 条 · 点击行查看完整对照详情`}
+              ? `共 ${byOrg.length} 家医疗机构 · 依据：AI 数智人药师说明书库与国家医保/基药标准码表 · 点击行进入该院明细页`
+              : `当前筛出 ${filteredItems.length} 条 · 依据：AI 数智人药师说明书库与国家医保/基药标准码表`}
           </Text>
         </div>
 
@@ -833,73 +646,114 @@ export function CatalogGovernancePanel({ data, loading, onOpenMonograph }) {
           />
         )}
       </Card>
+        </Space>
+      </div>
 
-      <Drawer
-        title={selectedOrg ? `医院目录治理明细 · ${selectedOrg.hospital}` : "医院目录治理明细"}
-        open={Boolean(selectedOrg)}
-        onClose={() => setSelectedOrg(null)}
-        styles={{ wrapper: { width: 920 } }}
-      >
-        {selectedOrg && (
-          <Space orientation="vertical" size={14} style={{ width: "100%" }}>
-            <div className="wb-drawer-kpis">
-              <div className="wb-drawer-kpi">
-                <div className="wb-drawer-kpi-label">纳入目录</div>
-                <div className="wb-drawer-kpi-val">{selectedOrg.total} 条</div>
-                <div className="wb-drawer-kpi-sub">{selectedOrg.hosp_level} · {selectedOrg.ygt_name}</div>
-              </div>
-              <div className="wb-drawer-kpi">
-                <div className="wb-drawer-kpi-label">检出异常</div>
-                <div className="wb-drawer-kpi-val" style={{ color: token.colorWarning }}>{selectedOrg.issues} 条</div>
-              </div>
-              <div className="wb-drawer-kpi">
-                <div className="wb-drawer-kpi-label">待人工复核</div>
-                <div className="wb-drawer-kpi-val" style={{ color: selectedOrg.pending_review > 0 ? token.colorError : token.colorSuccess }}>
-                  {selectedOrg.pending_review} 条
+      {selectedOrg && (
+        <>
+          <SubPageHeader
+            breadcrumbs={[
+              { label: "目录与处方抽查", onClick: () => setSelectedOrg(null) },
+              { label: "目录治理", onClick: () => setSelectedOrg(null) },
+              { label: `${selectedOrg.hospital} 目录治理明细` },
+            ]}
+            title={`医院目录治理明细 · ${selectedOrg.hospital}`}
+            tags={
+              <Space size={6}>
+                <Tag style={{ margin: 0 }}>{selectedOrg.hosp_level}</Tag>
+                <Tag color={selectedOrg.pending_review > 0 ? "warning" : "success"} style={{ margin: 0 }}>
+                  清洗标注率 {selectedOrg.clean_rate_pct}%
+                </Tag>
+              </Space>
+            }
+            onBack={() => setSelectedOrg(null)}
+          />
+
+          <Space orientation="vertical" size={16} style={{ width: "100%" }}>
+            <div className="wb-kpi-strip">
+              <div className="wb-kpi-cell">
+                <div className="wb-kpi-cell-head"><span>纳入治理目录</span></div>
+                <div className="wb-kpi-cell-val is-blue">
+                  <span>{selectedOrg.total}</span>
+                  <span className="wb-kpi-cell-unit">条</span>
                 </div>
+                <div className="wb-kpi-cell-sub"><span>{selectedOrg.hosp_level} · {selectedOrg.ygt_name}</span></div>
               </div>
-              <div className="wb-drawer-kpi">
-                <div className="wb-drawer-kpi-label">清洗标注率</div>
-                <div className="wb-drawer-kpi-val">{selectedOrg.clean_rate_pct}%</div>
+              <div className="wb-kpi-cell">
+                <div className="wb-kpi-cell-head"><span>检出异常脏数据</span></div>
+                <div className="wb-kpi-cell-val is-warning">
+                  <span>{selectedOrg.issues}</span>
+                  <span className="wb-kpi-cell-unit">条</span>
+                </div>
+                <div className="wb-kpi-cell-sub"><span>假医保码 / 商品名 / 规格 / 重复建档</span></div>
+              </div>
+              <div className="wb-kpi-cell">
+                <div className="wb-kpi-cell-head"><span>待人工复核</span></div>
+                <div className={`wb-kpi-cell-val ${selectedOrg.pending_review > 0 ? "is-danger" : "is-success"}`}>
+                  <span>{selectedOrg.pending_review}</span>
+                  <span className="wb-kpi-cell-unit">条</span>
+                </div>
+                <div className="wb-kpi-cell-sub"><span>需院方药剂科核销旧码或确认货位</span></div>
+              </div>
+              <div className="wb-kpi-cell">
+                <div className="wb-kpi-cell-head"><span>目录清洗标注率</span></div>
+                <div className="wb-kpi-cell-val">
+                  <span>{selectedOrg.clean_rate_pct}</span>
+                  <span className="wb-kpi-cell-unit">%</span>
+                </div>
+                <div className="wb-kpi-cell-sub"><span>已对齐 AI 数智人药师标准说明书库</span></div>
               </div>
             </div>
 
-            <Flex justify="space-between" align="center" wrap="wrap" gap={8}>
-              <Segmented
-                value={orgDrawerFilter}
-                onChange={setOrgDrawerFilter}
-                options={[
-                  { value: "all", label: `全部目录 (${selectedOrg.total})` },
-                  { value: "issues_only", label: `异常脏数据 (${selectedOrg.issues})` },
-                  { value: "待人工复核", label: `待人工复核 (${selectedOrg.pending_review})` },
-                ]}
-              />
-              <Input
-                size="small"
-                allowClear
-                prefix={<SearchOutlined style={{ color: token.colorTextQuaternary }} />}
-                placeholder="搜本院药名 / 规格 / 医保码"
-                style={{ width: 220 }}
-                value={orgDrawerQuery}
-                onChange={(e) => setOrgDrawerQuery(e.target.value)}
-              />
-            </Flex>
+            <Card>
+              <div className="wb-table-toolbar">
+                <Radio.Group
+                  optionType="button"
+                  buttonStyle="outline"
+                  value={orgDrawerFilter}
+                  onChange={(e) => setOrgDrawerFilter(e.target.value)}
+                  options={[
+                    { value: "all", label: `全部目录 (${selectedOrg.total})` },
+                    { value: "issues_only", label: `异常脏数据 (${selectedOrg.issues})` },
+                    { value: "待人工复核", label: `待人工复核 (${selectedOrg.pending_review})` },
+                  ]}
+                />
+                <Space size={8}>
+                  <Input
+                    allowClear
+                    prefix={<SearchOutlined style={{ color: token.colorTextQuaternary }} />}
+                    placeholder="搜本院药名 / 规格 / 医保码"
+                    style={{ width: 240 }}
+                    value={orgDrawerQuery}
+                    onChange={(e) => setOrgDrawerQuery(e.target.value)}
+                  />
+                  <Button
+                    onClick={() => {
+                      setOrgDrawerFilter("all");
+                      setOrgDrawerQuery("");
+                    }}
+                  >
+                    重置
+                  </Button>
+                </Space>
+              </div>
 
-            <Table
-              size="small"
-              rowKey="id"
-              columns={drawerRecordColumns}
-              dataSource={orgDrawerItems}
-              pagination={{ pageSize: 10, hideOnSinglePage: true, showTotal: (t) => `共 ${t} 条目录` }}
-              scroll={{ x: 780 }}
-              rowClassName={() => "ds-table-row-clickable"}
-              onRow={(record) => ({
-                onClick: () => setSelectedRecord(record),
-              })}
-            />
+              <Table
+                size="middle"
+                rowKey="id"
+                columns={drawerRecordColumns}
+                dataSource={orgDrawerItems}
+                pagination={{ pageSize: 10, showSizeChanger: true, showTotal: (t) => `共 ${t} 条目录` }}
+                scroll={{ x: 860 }}
+                rowClassName={() => "ds-table-row-clickable"}
+                onRow={(record) => ({
+                  onClick: () => setSelectedRecord(record),
+                })}
+              />
+            </Card>
           </Space>
-        )}
-      </Drawer>
+        </>
+      )}
 
       <Drawer
         title={selectedRecord ? `清洗标注对照详情 · ${selectedRecord.std_common_name}` : "清洗标注详情"}
@@ -943,7 +797,7 @@ export function CatalogGovernancePanel({ data, loading, onOpenMonograph }) {
           </Descriptions>
         )}
       </Drawer>
-    </Space>
+    </>
   );
 }
 
@@ -962,6 +816,11 @@ export function PrescriptionAuditPanel({ data, scope = "hubei", month = "", load
   const [allPresPage, setAllPresPage] = useState(1);
   const [allPresData, setAllPresData] = useState({ items: [], total: 0 });
   const [allPresLoading, setAllPresLoading] = useState(false);
+
+  useSubPageReset(() => {
+    setSelectedPres(null);
+    setSelectedGap(null);
+  });
 
   const sm = data?.summary || {};
   const gaps = data?.grassroots_rule_gaps || [];
@@ -1040,7 +899,7 @@ export function PrescriptionAuditPanel({ data, scope = "hubei", month = "", load
   }, [flagged, selectedGap]);
 
   if (!data && !loading) {
-    return <Empty description="暂无本期处方双轨抽查数据" />;
+    return <Empty description="暂无本期处方抽查数据" />;
   }
 
   const gapColumns = [
@@ -1148,7 +1007,7 @@ export function PrescriptionAuditPanel({ data, scope = "hubei", month = "", load
       ),
     },
     {
-      title: "双轨核查结果",
+      title: "核查结果",
       key: "tracks",
       width: 150,
       render: (_, r) => {
@@ -1156,7 +1015,7 @@ export function PrescriptionAuditPanel({ data, scope = "hubei", month = "", load
         if (!flaggedRow) {
           return (
             <Tag color="success" style={{ marginInlineEnd: 0, fontSize: 11 }}>
-              双轨合理
+              核查合理
             </Tag>
           );
         }
@@ -1170,11 +1029,19 @@ export function PrescriptionAuditPanel({ data, scope = "hubei", month = "", load
                 说明书
               </Tag>
             )}
-            {(r.matched_rule_codes || []).map((code) => (
-              <Tag key={code} color="purple" style={{ marginInlineEnd: 0, fontSize: 11 }}>
-                {code}
-              </Tag>
-            ))}
+            {(r.matched_rules && r.matched_rules.length > 0
+              ? r.matched_rules.map((mr) => (
+                  <Tooltip key={mr.rule_code} title={`${mr.rule_code} · ${mr.rule_name}`}>
+                    <Tag color="purple" style={{ marginInlineEnd: 0, fontSize: 11 }}>
+                      {mr.rule_code}
+                    </Tag>
+                  </Tooltip>
+                ))
+              : (r.matched_rule_codes || []).map((code) => (
+                  <Tag key={code} color="purple" style={{ marginInlineEnd: 0, fontSize: 11 }}>
+                    {code}
+                  </Tag>
+                )))}
           </Flex>
         );
       },
@@ -1205,10 +1072,13 @@ export function PrescriptionAuditPanel({ data, scope = "hubei", month = "", load
   ];
 
   const isAllPresTab = trackFilter === "all_pres";
+  const hasAuditSubPage = Boolean(selectedPres || selectedGap);
 
   return (
-    <Space orientation="vertical" size={16} style={{ width: "100%" }}>
-      <div className="wb-kpi-strip">
+    <>
+      <div style={{ display: hasAuditSubPage ? "none" : undefined }}>
+        <Space orientation="vertical" size={16} style={{ width: "100%" }}>
+          <div className="wb-kpi-strip">
         <button
           type="button"
           className={`wb-kpi-cell is-clickable ${auditView === "prescriptions" && trackFilter === "all_pres" ? "is-selected" : ""}`}
@@ -1235,13 +1105,17 @@ export function PrescriptionAuditPanel({ data, scope = "hubei", month = "", load
             setTrackFilter("monograph");
           }}
         >
-          <div className="wb-kpi-cell-head"><span>说明书检出问题</span></div>
+          <div className="wb-kpi-cell-head"><span>重点监控与说明书检出</span></div>
           <div className="wb-kpi-cell-val is-danger">
             <span>{sm.monograph_issue_count ?? 0}</span>
             <span className="wb-kpi-cell-unit">例</span>
           </div>
           <div className="wb-kpi-cell-sub">
-            <span>另检出假医保码占位 {sm.fake_code_count ?? 0} 例</span>
+            <span>
+              {(sm.fake_code_count ?? 0) > 0
+                ? `另检出假医保码占位 ${sm.fake_code_count} 例`
+                : `依据第一批 ${sm.batch1_drug_count ?? 43} 种药品规则与说明书`}
+            </span>
           </div>
         </button>
 
@@ -1256,7 +1130,7 @@ export function PrescriptionAuditPanel({ data, scope = "hubei", month = "", load
             <span className="wb-kpi-cell-unit">项</span>
           </div>
           <div className="wb-kpi-cell-sub">
-            <span>漏拦/软提示/码表缺失 {sm.grassroots_gap_cases ?? 0} 例</span>
+            <span>涉及超疗程/禁忌/溶媒/相互作用 {sm.grassroots_gap_cases ?? 0} 例</span>
           </div>
         </button>
 
@@ -1348,8 +1222,8 @@ export function PrescriptionAuditPanel({ data, scope = "hubei", month = "", load
           />
           <Text type="secondary" style={{ fontSize: 13 }}>
             {auditView === "gaps"
-              ? "点击行查看该院涉事处方与缺陷依据"
-              : "点击任意处方行查看完整处方详情与双轨核查依据"}
+              ? "核查依据：药品说明书 + 省自定义规则 · 点击行进入该院审方缺陷明细页"
+              : "核查依据：药品说明书 + 省自定义规则 · 点击任意处方行查看处方单与核查意见"}
           </Text>
         </div>
 
@@ -1408,39 +1282,90 @@ export function PrescriptionAuditPanel({ data, scope = "hubei", month = "", load
           />
         )}
       </Card>
+        </Space>
+      </div>
 
-      <Drawer
-        title={selectedGap ? `医院审方缺陷明细 · ${selectedGap.hospital}` : "医院审方缺陷明细"}
-        open={Boolean(selectedGap)}
-        onClose={() => setSelectedGap(null)}
-        styles={{ wrapper: { width: 840 } }}
-      >
-        {selectedGap && (
-          <Space orientation="vertical" size={14} style={{ width: "100%" }}>
-            <Descriptions size="small" column={2} bordered>
-              <Descriptions.Item label="医疗机构">{selectedGap.hospital}</Descriptions.Item>
-              <Descriptions.Item label="医院级别">{selectedGap.hosp_level}</Descriptions.Item>
-              <Descriptions.Item label="审方规则问题">
-                <Tag color={selectedGap.gap_type?.includes("已生效") ? "success" : "error"}>
+      {selectedPres ? (
+        <PrescriptionSheetPage
+          record={selectedPres}
+          breadcrumbs={
+            selectedGap
+              ? [
+                  {
+                    label: "目录与处方抽查",
+                    onClick: () => {
+                      setSelectedPres(null);
+                      setSelectedGap(null);
+                    },
+                  },
+                  {
+                    label: "处方抽查",
+                    onClick: () => {
+                      setSelectedPres(null);
+                      setSelectedGap(null);
+                    },
+                  },
+                  {
+                    label: `${selectedGap.hospital} 审方缺陷`,
+                    onClick: () => setSelectedPres(null),
+                  },
+                  { label: `处方 ${selectedPres.pres_no}` },
+                ]
+              : [
+                  { label: "目录与处方抽查", onClick: () => setSelectedPres(null) },
+                  { label: "处方抽查", onClick: () => setSelectedPres(null) },
+                  { label: `处方 ${selectedPres.pres_no}` },
+                ]
+          }
+          onBack={() => setSelectedPres(null)}
+          onOpenMonograph={onOpenMonograph}
+        />
+      ) : selectedGap ? (
+        <>
+          <SubPageHeader
+            breadcrumbs={[
+              { label: "目录与处方抽查", onClick: () => setSelectedGap(null) },
+              { label: "处方抽查", onClick: () => setSelectedGap(null) },
+              { label: `${selectedGap.hospital} 审方缺陷` },
+            ]}
+            title={`医院审方缺陷明细 · ${selectedGap.hospital}`}
+            tags={
+              <Space size={6}>
+                <Tag style={{ margin: 0 }}>{selectedGap.hosp_level}</Tag>
+                <Tag color={selectedGap.gap_type?.includes("已生效") ? "success" : "error"} style={{ margin: 0 }}>
                   {selectedGap.gap_type}
                 </Tag>
-              </Descriptions.Item>
-              <Descriptions.Item label="检出例次"><Text strong>{selectedGap.count} 例</Text></Descriptions.Item>
-              <Descriptions.Item label="代表品规" span={2}>{selectedGap.sample_drug}</Descriptions.Item>
-              <Descriptions.Item label="根因与说明书依据" span={2}>{selectedGap.detail}</Descriptions.Item>
-            </Descriptions>
+              </Space>
+            }
+            onBack={() => setSelectedGap(null)}
+          />
+
+          <Space orientation="vertical" size={16} style={{ width: "100%" }}>
+            <Card size="small" title="审方规则缺陷概况">
+              <Descriptions size="small" column={2} bordered>
+                <Descriptions.Item label="医疗机构">{selectedGap.hospital}</Descriptions.Item>
+                <Descriptions.Item label="医院级别">{selectedGap.hosp_level}</Descriptions.Item>
+                <Descriptions.Item label="审方规则问题">
+                  <Tag color={selectedGap.gap_type?.includes("已生效") ? "success" : "error"}>
+                    {selectedGap.gap_type}
+                  </Tag>
+                </Descriptions.Item>
+                <Descriptions.Item label="检出例次"><Text strong>{selectedGap.count} 例</Text></Descriptions.Item>
+                <Descriptions.Item label="代表品规" span={2}>{selectedGap.sample_drug}</Descriptions.Item>
+                <Descriptions.Item label="根因与说明书依据" span={2}>{selectedGap.detail}</Descriptions.Item>
+              </Descriptions>
+            </Card>
 
             <Card
-              size="small"
               title={`该院抽查检出的问题处方（${gapMatchedPres.length} 例）`}
-              extra={<Text type="secondary" style={{ fontSize: 12 }}>点击任意处方查看完整详情</Text>}
+              extra={<Text type="secondary" style={{ fontSize: 12.5 }}>点击任意处方行查看处方单与核查意见</Text>}
             >
               <Table
-                size="small"
+                size="middle"
                 rowKey="id"
                 columns={presColumns}
                 dataSource={gapMatchedPres}
-                pagination={{ pageSize: 8, hideOnSinglePage: true }}
+                pagination={{ pageSize: 10, showSizeChanger: true, showTotal: (t) => `共 ${t} 条问题处方` }}
                 scroll={{ x: 960 }}
                 rowClassName={() => "ds-table-row-clickable"}
                 onRow={(record) => ({
@@ -1449,15 +1374,9 @@ export function PrescriptionAuditPanel({ data, scope = "hubei", month = "", load
               />
             </Card>
           </Space>
-        )}
-      </Drawer>
-
-      <PrescriptionDetailDrawer
-        record={selectedPres}
-        onClose={() => setSelectedPres(null)}
-        onOpenMonograph={onOpenMonograph}
-      />
-    </Space>
+        </>
+      ) : null}
+    </>
   );
 }
 
@@ -1489,6 +1408,11 @@ export function AuditRulesPanel({
   const [selectedRuleId, setSelectedRuleId] = useState("");
   const [selectedPres, setSelectedPres] = useState(null);
   const [form] = Form.useForm();
+
+  useSubPageReset(() => {
+    setSelectedPres(null);
+    setSelectedRuleId("");
+  });
 
   const sm = data?.summary || {};
   const docMeta = data?.rule_doc_meta || null;
@@ -1558,7 +1482,6 @@ export function AuditRulesPanel({
     return source.filter((r) => {
       if (batchFilter === "hits_only" && !((r.hit_count || 0) > 0 || !r.enabled || !r.is_builtin)) return false;
       if (batchFilter === "batch1_monitored" && r.rule_batch !== "batch1_monitored") return false;
-      if (batchFilter === "grassroots_demo" && r.rule_batch !== "grassroots_demo") return false;
       if (batchFilter === "custom" && r.is_builtin) return false;
       if (ruleCatFilter && r.category !== ruleCatFilter) return false;
       if (rulePopupFilter && (r.popup_type || "警示") !== rulePopupFilter) return false;
@@ -1808,34 +1731,36 @@ export function AuditRulesPanel({
       render: (v) => <div className="wb-rule-prompt-cell">{v}</div>,
     },
     {
-      title: "参考依据",
-      dataIndex: "reference_basis",
-      key: "reference_basis",
-      width: 176,
-      render: (v) => <div className="wb-rule-ref-cell">{v || "说明书"}</div>,
-    },
-    {
-      title: "状态 / 命中",
-      key: "status_hit",
-      width: 84,
+      title: "本期命中",
+      dataIndex: "hit_count",
+      key: "hit_count",
+      width: 88,
       align: "right",
       className: "wb-th-nowrap",
       render: (_, r) => (
-        <Flex vertical align="flex-end" gap={2}>
-          <Tag color={r.enabled ? "success" : "default"} style={{ marginInlineEnd: 0, fontSize: 11 }}>
-            {r.enabled ? "运行中" : "已暂停"}
-          </Tag>
-          <Text
-            strong={r.enabled && r.hit_count > 0}
-            className="tabular-nums"
-            style={{
-              fontSize: 11.5,
-              color: !r.enabled ? token.colorTextQuaternary : r.hit_count > 0 ? token.colorError : token.colorTextTertiary,
-            }}
-          >
-            {r.enabled ? `${r.hit_count} 例` : "—"}
-          </Text>
-        </Flex>
+        <Text
+          strong={r.enabled && r.hit_count > 0}
+          className="tabular-nums"
+          style={{
+            fontSize: 13,
+            color: !r.enabled ? token.colorTextQuaternary : r.hit_count > 0 ? token.colorError : token.colorTextTertiary,
+          }}
+        >
+          {r.enabled ? `${r.hit_count} 例` : "—"}
+        </Text>
+      ),
+    },
+    {
+      title: "状态",
+      dataIndex: "enabled",
+      key: "enabled",
+      width: 84,
+      align: "center",
+      className: "wb-th-nowrap",
+      render: (_, r) => (
+        <Tag color={r.enabled ? "success" : "default"} style={{ marginInlineEnd: 0 }}>
+          {r.enabled ? "运行中" : "已暂停"}
+        </Tag>
       ),
     },
     {
@@ -1935,10 +1860,13 @@ export function AuditRulesPanel({
   ];
 
   const useGroupedView = libDisplayMode === "grouped" && batchFilter !== "hits_only";
+  const hasRulesSubPage = Boolean(selectedPres || selectedRule);
 
   return (
-    <Space orientation="vertical" size={16} style={{ width: "100%" }}>
-      <div className="wb-kpi-strip">
+    <>
+      <div style={{ display: hasRulesSubPage ? "none" : undefined }}>
+        <Space orientation="vertical" size={16} style={{ width: "100%" }}>
+          <div className="wb-kpi-strip">
         <button
           type="button"
           className={`wb-kpi-cell is-clickable ${batchFilter === "all" ? "is-selected" : ""}`}
@@ -1950,7 +1878,7 @@ export function AuditRulesPanel({
             <span className="wb-kpi-cell-unit">条</span>
           </div>
           <div className="wb-kpi-cell-sub">
-            <span>第一批 {sm.batch1_drug_count ?? batchCounts.batch1Drugs} 种（{sm.batch1_rule_count ?? batchCounts.batch1} 条）· 基层 {sm.grassroots_rule_count ?? batchCounts.grassroots} 条</span>
+            <span>第一批 {sm.batch1_drug_count ?? batchCounts.batch1Drugs} 种（{sm.batch1_rule_count ?? batchCounts.batch1} 条）· 自定义 {sm.custom_rule_count ?? batchCounts.custom} 条</span>
           </div>
         </button>
 
@@ -2008,7 +1936,6 @@ export function AuditRulesPanel({
                 options={[
                   { value: "batch1_monitored", label: `第一批重点监控 (${batchCounts.batch1Drugs}种·${batchCounts.batch1})` },
                   { value: "hits_only", label: `本期命中排行 (${rankCounts.allHits})` },
-                  { value: "grassroots_demo", label: `基层通用规则 (${batchCounts.grassroots})` },
                   { value: "custom", label: `自定义新增 (${batchCounts.custom})` },
                   { value: "all", label: `全部规则 (${batchCounts.all})` },
                 ]}
@@ -2217,7 +2144,7 @@ export function AuditRulesPanel({
               showSizeChanger: true,
               showTotal: (t) => `共 ${t} 条审方规则`,
             }}
-            scroll={{ x: 920 }}
+            scroll={{ x: 860 }}
             rowClassName={() => "ds-table-row-clickable"}
             onRow={(record) => ({
               onClick: () => setSelectedRuleId(record.id),
@@ -2225,115 +2152,153 @@ export function AuditRulesPanel({
           />
         )}
       </Card>
+        </Space>
+      </div>
 
-      <Drawer
-        title={selectedRule ? `省级规则详情 · ${selectedRule.rule_code}` : "省级规则详情"}
-        open={Boolean(selectedRule)}
-        onClose={() => setSelectedRuleId("")}
-        styles={{ wrapper: { width: 820 } }}
-        extra={
-          selectedRule && canManageRules && (
-            <Space size={6}>
-              <Button
-                size="small"
-                icon={<EditOutlined />}
-                onClick={() => handleOpenEditModal(selectedRule)}
-              >
-                编辑规则
-              </Button>
-              <Button
-                size="small"
-                loading={mutatingRuleId === selectedRule.id}
-                icon={selectedRule.enabled ? <PauseCircleOutlined /> : <PlayCircleOutlined />}
-                onClick={() => onToggleRule?.(selectedRule.id, !selectedRule.enabled)}
-              >
-                {selectedRule.enabled ? "暂停规则" : "启动规则"}
-              </Button>
-              {selectedRule.is_builtin ? (
-                <Tooltip title="省预置规则不可删除，支持编辑或暂停">
-                  <Button size="small" disabled icon={<DeleteOutlined />}>
-                    删除
-                  </Button>
-                </Tooltip>
-              ) : (
-                <Popconfirm
-                  title={`删除自定义规则「${selectedRule.rule_code}」？`}
-                  description="删除后不可恢复，并将立即重算处方抽查。"
-                  okText="确认删除"
-                  okButtonProps={{ danger: true }}
-                  cancelText="取消"
-                  onConfirm={() => handleConfirmDelete(selectedRule)}
-                >
-                  <Button size="small" danger icon={<DeleteOutlined />}>
-                    删除
-                  </Button>
-                </Popconfirm>
-              )}
-            </Space>
-          )
-        }
-      >
-        {selectedRule && (
-          <Space orientation="vertical" size={14} style={{ width: "100%" }}>
-            <Descriptions size="small" column={2} bordered>
-              <Descriptions.Item label="规则名称" span={2}>
-                <Space size={6} wrap>
-                  <Text strong>{selectedRule.rule_name}</Text>
-                  <Tag
-                    color={!selectedRule.is_builtin ? "purple" : selectedRule.rule_batch === "batch1_monitored" ? "blue" : "default"}
-                   
-                    style={{ marginInlineEnd: 0 }}
-                  >
-                    {!selectedRule.is_builtin ? "自定义" : selectedRule.rule_batch === "batch1_monitored" ? `第一批·#${String(selectedRule.drug_seq).padStart(2, "0")}` : "省预置·基层"}
-                  </Tag>
-                  <Tag color={selectedRule.enabled ? "success" : "default"} style={{ marginInlineEnd: 0 }}>
-                    {selectedRule.enabled ? "运行中" : "已暂停"}
-                  </Tag>
-                </Space>
-              </Descriptions.Item>
-              <Descriptions.Item label="药品通用名称">{selectedRule.drug_generic_name || selectedRule.target_drug_keyword || "—"}</Descriptions.Item>
-              <Descriptions.Item label="弹框类型">
-                <Tag color={POPUP_TYPE_COLORS[selectedRule.popup_type] || "warning"}>
+      {selectedPres ? (
+        <PrescriptionSheetPage
+          record={selectedPres}
+          breadcrumbs={[
+            {
+              label: "目录与处方抽查",
+              onClick: () => {
+                setSelectedPres(null);
+                setSelectedRuleId("");
+              },
+            },
+            {
+              label: "省审方规则库",
+              onClick: () => {
+                setSelectedPres(null);
+                setSelectedRuleId("");
+              },
+            },
+            ...(selectedRule
+              ? [{ label: `规则 ${selectedRule.rule_code}`, onClick: () => setSelectedPres(null) }]
+              : []),
+            { label: `处方 ${selectedPres.pres_no}` },
+          ]}
+          onBack={() => setSelectedPres(null)}
+          onOpenMonograph={onOpenMonograph}
+        />
+      ) : selectedRule ? (
+        <>
+          <SubPageHeader
+            breadcrumbs={[
+              { label: "目录与处方抽查", onClick: () => setSelectedRuleId("") },
+              { label: "省审方规则库", onClick: () => setSelectedRuleId("") },
+              { label: `规则 ${selectedRule.rule_code}` },
+            ]}
+            title={`省级审方规则详情 · ${selectedRule.rule_code}`}
+            tags={
+              <Space size={6} wrap>
+                <Tag color={POPUP_TYPE_COLORS[selectedRule.popup_type] || "warning"} style={{ margin: 0 }}>
                   {selectedRule.popup_type || "警示"}
                 </Tag>
-              </Descriptions.Item>
-              <Descriptions.Item label="规则类型">{selectedRule.category}</Descriptions.Item>
-              <Descriptions.Item label="本期实时命中">
-                <Text strong style={{ color: selectedRule.enabled && selectedRule.hit_count > 0 ? token.colorError : token.colorTextTertiary }}>
-                  {selectedRule.enabled ? `${selectedRule.hit_count} 例` : "已暂停"}
-                </Text>
-              </Descriptions.Item>
-              <Descriptions.Item label="提示内容" span={2}>
-                <div style={{ whiteSpace: "pre-wrap", lineHeight: 1.65 }}>{selectedRule.condition_desc}</div>
-              </Descriptions.Item>
-              <Descriptions.Item label="参考依据" span={2}>
-                <div style={{ whiteSpace: "pre-wrap", lineHeight: 1.6 }}>{selectedRule.reference_basis || "说明书"}</div>
-              </Descriptions.Item>
-              <Descriptions.Item label="处置要求" span={2}>
-                {selectedRule.action_advice || "设为警示：须由医师与药师沟通达成一致后方可通过。"}
-              </Descriptions.Item>
-              <Descriptions.Item label="匹配关键词">
-                <Flex gap={4} wrap="wrap">
-                  {selectedRule.target_drug_keyword && <Tag color="blue">药:{selectedRule.target_drug_keyword}</Tag>}
-                  {selectedRule.target_diag_keyword && <Tag color="cyan">诊:{selectedRule.target_diag_keyword}</Tag>}
-                  {selectedRule.target_age_group && <Tag color="orange">{selectedRule.target_age_group}</Tag>}
-                </Flex>
-              </Descriptions.Item>
-              <Descriptions.Item label="规则来源">{selectedRule.rule_source || "湖北省卫健委自定义规则库"}</Descriptions.Item>
-            </Descriptions>
+                <Tag color={selectedRule.enabled ? "success" : "default"} style={{ margin: 0 }}>
+                  {selectedRule.enabled ? "运行中" : "已暂停"}
+                </Tag>
+                <Tag
+                  color={!selectedRule.is_builtin ? "purple" : selectedRule.rule_batch === "batch1_monitored" ? "blue" : "default"}
+                  style={{ margin: 0 }}
+                >
+                  {!selectedRule.is_builtin ? "自定义" : selectedRule.rule_batch === "batch1_monitored" ? `第一批·#${String(selectedRule.drug_seq).padStart(2, "0")}` : "省预置·基层"}
+                </Tag>
+              </Space>
+            }
+            onBack={() => setSelectedRuleId("")}
+            extra={
+              canManageRules && (
+                <Space size={8}>
+                  <Button
+                    icon={<EditOutlined />}
+                    onClick={() => handleOpenEditModal(selectedRule)}
+                  >
+                    编辑规则
+                  </Button>
+                  <Button
+                    loading={mutatingRuleId === selectedRule.id}
+                    icon={selectedRule.enabled ? <PauseCircleOutlined /> : <PlayCircleOutlined />}
+                    onClick={() => onToggleRule?.(selectedRule.id, !selectedRule.enabled)}
+                  >
+                    {selectedRule.enabled ? "暂停规则" : "启动规则"}
+                  </Button>
+                  {selectedRule.is_builtin ? (
+                    <Tooltip title="省预置规则不可删除，支持编辑或暂停">
+                      <Button disabled icon={<DeleteOutlined />}>
+                        删除
+                      </Button>
+                    </Tooltip>
+                  ) : (
+                    <Popconfirm
+                      title={`删除自定义规则「${selectedRule.rule_code}」？`}
+                      description="删除后不可恢复，并将立即重算处方抽查。"
+                      okText="确认删除"
+                      okButtonProps={{ danger: true }}
+                      cancelText="取消"
+                      onConfirm={() => handleConfirmDelete(selectedRule)}
+                    >
+                      <Button danger icon={<DeleteOutlined />}>
+                        删除
+                      </Button>
+                    </Popconfirm>
+                  )}
+                </Space>
+              )
+            }
+          />
+
+          <Space orientation="vertical" size={16} style={{ width: "100%" }}>
+            <Card size="small" title="规则条款与参考依据">
+              <Descriptions size="small" column={2} bordered>
+                <Descriptions.Item label="规则名称" span={2}>
+                  <Text strong>{selectedRule.rule_name}</Text>
+                </Descriptions.Item>
+                <Descriptions.Item label="药品通用名称">
+                  {selectedRule.drug_generic_name || selectedRule.target_drug_keyword || "—"}
+                </Descriptions.Item>
+                <Descriptions.Item label="弹框类型">
+                  <Tag color={POPUP_TYPE_COLORS[selectedRule.popup_type] || "warning"}>
+                    {selectedRule.popup_type || "警示"}
+                  </Tag>
+                </Descriptions.Item>
+                <Descriptions.Item label="规则类型">{selectedRule.category}</Descriptions.Item>
+                <Descriptions.Item label="本期实时命中">
+                  <Text strong style={{ color: selectedRule.enabled && selectedRule.hit_count > 0 ? token.colorError : token.colorTextTertiary }}>
+                    {selectedRule.enabled ? `${selectedRule.hit_count} 例` : "已暂停"}
+                  </Text>
+                </Descriptions.Item>
+                <Descriptions.Item label="提示内容" span={2}>
+                  <div style={{ whiteSpace: "pre-wrap", lineHeight: 1.65 }}>{selectedRule.condition_desc}</div>
+                </Descriptions.Item>
+                <Descriptions.Item label="参考依据" span={2}>
+                  <div style={{ whiteSpace: "pre-wrap", lineHeight: 1.6 }}>{selectedRule.reference_basis || "说明书"}</div>
+                </Descriptions.Item>
+                <Descriptions.Item label="处置要求" span={2}>
+                  {selectedRule.action_advice || "设为警示：须由医师与药师沟通达成一致后方可通过。"}
+                </Descriptions.Item>
+                <Descriptions.Item label="匹配关键词">
+                  <Flex gap={4} wrap="wrap">
+                    {selectedRule.target_drug_keyword && <Tag color="blue">药:{selectedRule.target_drug_keyword}</Tag>}
+                    {selectedRule.target_diag_keyword && <Tag color="cyan">诊:{selectedRule.target_diag_keyword}</Tag>}
+                    {selectedRule.target_age_group && <Tag color="orange">{selectedRule.target_age_group}</Tag>}
+                  </Flex>
+                </Descriptions.Item>
+                <Descriptions.Item label="规则来源">{selectedRule.rule_source || "湖北省卫健委自定义规则库"}</Descriptions.Item>
+              </Descriptions>
+            </Card>
 
             <Card
-              size="small"
               title={`该规则命中的处方样本（${ruleMatchedPres.length} 例）`}
-              extra={<Text type="secondary" style={{ fontSize: 12 }}>点击处方行查看完整处方详情</Text>}
+              extra={<Text type="secondary" style={{ fontSize: 12.5 }}>点击处方行查看处方单与核查意见</Text>}
             >
               <Table
-                size="small"
+                size="middle"
                 rowKey="id"
                 columns={miniPresColumns}
                 dataSource={ruleMatchedPres}
-                pagination={{ pageSize: 8, hideOnSinglePage: true }}
-                scroll={{ x: 720 }}
+                pagination={{ pageSize: 10, showSizeChanger: true, showTotal: (t) => `共 ${t} 条命中处方` }}
+                scroll={{ x: 800 }}
                 rowClassName={() => "ds-table-row-clickable"}
                 onRow={(record) => ({
                   onClick: () => setSelectedPres(record),
@@ -2342,14 +2307,8 @@ export function AuditRulesPanel({
               />
             </Card>
           </Space>
-        )}
-      </Drawer>
-
-      <PrescriptionDetailDrawer
-        record={selectedPres}
-        onClose={() => setSelectedPres(null)}
-        onOpenMonograph={onOpenMonograph}
-      />
+        </>
+      ) : null}
 
       <Modal
         title={editingRule ? `编辑省级审核规则 · ${editingRule.rule_code}` : "新增湖北省自定义审核规则"}
@@ -2447,7 +2406,7 @@ export function AuditRulesPanel({
           </Form.Item>
         </Form>
       </Modal>
-    </Space>
+    </>
   );
 }
 
@@ -2489,6 +2448,10 @@ export function SyndromeWarningPanel({
   const [editingRuleCode, setEditingRuleCode] = useState("");
   const [savingRule, setSavingRule] = useState(false);
   const [ruleForm] = Form.useForm();
+
+  useSubPageReset(() => {
+    setSelectedSyndromeCode("");
+  });
 
   const sm = data?.summary || {};
   const syndromes = data?.syndromes || [];
@@ -3062,9 +3025,14 @@ export function SyndromeWarningPanel({
     },
   ];
 
+  const syndromeTabLabel =
+    activeTab === "detail" ? "预警与驱动明细" : activeTab === "rules" ? "监测规则配置" : "可视化分析";
+
   return (
-    <Space orientation="vertical" size={16} style={{ width: "100%" }}>
-      {activeTab === "analysis" && (
+    <>
+      <div style={{ display: selectedSyndrome ? "none" : undefined }}>
+        <Space orientation="vertical" size={16} style={{ width: "100%" }}>
+          {activeTab === "analysis" && (
         <>
           <div className="wb-syndrome-strip">
             {syndromes.map((s) => {
@@ -3472,175 +3440,177 @@ export function SyndromeWarningPanel({
           </Card>
         </>
       )}
+        </Space>
+      </div>
 
-      <Drawer
-        title={selectedSyndrome ? `${selectedSyndrome.syndrome_name} · 监测预警明细` : "症候群监测明细"}
-        open={Boolean(selectedSyndrome)}
-        onClose={() => setSelectedSyndromeCode("")}
-        styles={{ wrapper: { width: 760 } }}
-        extra={
-          selectedSyndrome && (
-            <Space size={8}>
-              {canManageRules && selectedSyndrome.rule && (
-                <Button
-                  size="small"
-                  icon={<SettingOutlined />}
-                  onClick={() => handleOpenRuleModal(selectedSyndrome.rule)}
-                >
-                  调整预警阈值
-                </Button>
-              )}
-              {onAskReport && (
-                <Button
-                  size="small"
-                  type="primary"
-                  icon={<RadarChartOutlined />}
-                  onClick={() => {
-                    const target = selectedSyndrome;
-                    setSelectedSyndromeCode("");
-                    onAskReport(target);
-                  }}
-                >
-                  智能体专项研判
-                </Button>
-              )}
-            </Space>
-          )
-        }
-      >
-        {selectedSyndrome && (
-          <Space orientation="vertical" size={14} style={{ width: "100%" }}>
-            <Flex align="center" gap={8} wrap="wrap">
-              <Tag color={SYNDROME_COLORS[selectedSyndrome.alert_level] || "default"}>
-                {selectedSyndrome.alert_label}
-              </Tag>
-              <Text type="secondary" style={{ fontSize: 12.5 }}>
-                监测范围：{data?.scope_name} · 统计月份：{data?.month}
-              </Text>
-              {selectedSyndrome.rule && (
-                <Text type="secondary" className="tabular-nums" style={{ fontSize: 12 }}>
-                  · 当前阈值：红 ≥{selectedSyndrome.rule.red_yoy_pct}%/{selectedSyndrome.rule.red_mom_pct}%，橙 ≥{selectedSyndrome.rule.amber_yoy_pct}%/{selectedSyndrome.rule.amber_mom_pct}%
-                </Text>
-              )}
-            </Flex>
+      {selectedSyndrome && (
+        <>
+          <SubPageHeader
+            breadcrumbs={[
+              { label: "五大症候群预警", onClick: () => setSelectedSyndromeCode("") },
+              { label: syndromeTabLabel, onClick: () => setSelectedSyndromeCode("") },
+              { label: `${selectedSyndrome.syndrome_name} 监测预警明细` },
+            ]}
+            title={`${selectedSyndrome.syndrome_name} · 监测预警明细`}
+            tags={
+              <Space size={6} wrap>
+                <Tag color={SYNDROME_COLORS[selectedSyndrome.alert_level] || "default"} style={{ margin: 0 }}>
+                  {selectedSyndrome.alert_label}
+                </Tag>
+                {selectedSyndrome.rule && (
+                  <Tag style={{ margin: 0 }} className="tabular-nums">
+                    阈值：红 ≥{selectedSyndrome.rule.red_yoy_pct}%/{selectedSyndrome.rule.red_mom_pct}% · 橙 ≥{selectedSyndrome.rule.amber_yoy_pct}%/{selectedSyndrome.rule.amber_mom_pct}%
+                  </Tag>
+                )}
+              </Space>
+            }
+            onBack={() => setSelectedSyndromeCode("")}
+            extra={
+              <Space size={8}>
+                {canManageRules && selectedSyndrome.rule && (
+                  <Button
+                    icon={<SettingOutlined />}
+                    onClick={() => handleOpenRuleModal(selectedSyndrome.rule)}
+                  >
+                    调整预警阈值
+                  </Button>
+                )}
+                {onAskReport && (
+                  <Button
+                    type="primary"
+                    icon={<RadarChartOutlined />}
+                    onClick={() => {
+                      const target = selectedSyndrome;
+                      setSelectedSyndromeCode("");
+                      onAskReport(target);
+                    }}
+                  >
+                    智能体专项研判
+                  </Button>
+                )}
+              </Space>
+            }
+          />
 
-            <div className="wb-drawer-kpis">
-              <div className="wb-drawer-kpi">
-                <div className="wb-drawer-kpi-label">当月哨点量</div>
-                <div className="wb-drawer-kpi-val">{selectedSyndrome.current_qty}</div>
-              </div>
-              <div className="wb-drawer-kpi">
-                <div className="wb-drawer-kpi-label">同比增速</div>
-                <div
-                  className="wb-drawer-kpi-val"
-                  style={{
-                    color:
-                      selectedSyndrome.alert_level === "red"
-                        ? token.colorError
-                        : selectedSyndrome.alert_level === "amber"
-                          ? token.colorWarning
-                          : token.colorText,
-                  }}
-                >
-                  {fmtSignedPct(selectedSyndrome.yoy_pct)}
+          <Space orientation="vertical" size={16} style={{ width: "100%" }}>
+            {/* 顶部紧凑指标条 */}
+            <div className="wb-kpi-strip">
+              <div className="wb-kpi-cell">
+                <div className="wb-kpi-cell-head"><span>当月哨点用药总量</span></div>
+                <div className="wb-kpi-cell-val is-blue">
+                  <span>{selectedSyndrome.current_qty}</span>
+                  <span className="wb-kpi-cell-unit">盒/瓶</span>
                 </div>
+                <div className="wb-kpi-cell-sub"><span>{data?.scope_name} · {data?.month}</span></div>
               </div>
-              <div className="wb-drawer-kpi">
-                <div className="wb-drawer-kpi-label">环比增速</div>
-                <div className="wb-drawer-kpi-val">{fmtSignedPct(selectedSyndrome.mom_pct)}</div>
+              <div className="wb-kpi-cell">
+                <div className="wb-kpi-cell-head"><span>同比增速</span></div>
+                <div
+                  className={`wb-kpi-cell-val ${
+                    selectedSyndrome.alert_level === "red"
+                      ? "is-danger"
+                      : selectedSyndrome.alert_level === "amber"
+                        ? "is-warning"
+                        : ""
+                  }`}
+                >
+                  <span>{fmtSignedPct(selectedSyndrome.yoy_pct)}</span>
+                </div>
+                <div className="wb-kpi-cell-sub"><span>较去年同期哨点对症用药变化</span></div>
               </div>
-              <div className="wb-drawer-kpi">
-                <div className="wb-drawer-kpi-label">{data?.next_month || "下月"}预测</div>
-                <div className="wb-drawer-kpi-val">{selectedSyndrome.next_month_forecast_qty}</div>
+              <div className="wb-kpi-cell">
+                <div className="wb-kpi-cell-head"><span>环比增速</span></div>
+                <div className="wb-kpi-cell-val">
+                  <span>{fmtSignedPct(selectedSyndrome.mom_pct)}</span>
+                </div>
+                <div className="wb-kpi-cell-sub"><span>较上月哨点用药变化</span></div>
+              </div>
+              <div className="wb-kpi-cell">
+                <div className="wb-kpi-cell-head"><span>{data?.next_month || "下月"}需求预测</span></div>
+                <div className="wb-kpi-cell-val">
+                  <span>{selectedSyndrome.next_month_forecast_qty}</span>
+                  <span className="wb-kpi-cell-unit">盒/瓶</span>
+                </div>
+                <div className="wb-kpi-cell-sub"><span>供医共体提前备药参考</span></div>
               </div>
             </div>
 
-            <Descriptions size="small" column={1} bordered>
-              <Descriptions.Item label="监测哨点药品">
-                <Flex gap={6} wrap="wrap">
-                  {(selectedSyndrome.sentinel_drugs || []).map((drugName) => (
-                    <Tag key={drugName} color="blue" style={{ marginInlineEnd: 0 }}>
-                      {drugName}
-                    </Tag>
-                  ))}
-                </Flex>
-              </Descriptions.Item>
-              <Descriptions.Item label="流行信号研判">{selectedSyndrome.clinical_signal}</Descriptions.Item>
-              {selectedSyndrome.diagnosis_insight?.note && (
-                <Descriptions.Item label="基层诊断核验">{selectedSyndrome.diagnosis_insight.note}</Descriptions.Item>
-              )}
-              {selectedSyndrome.response_advice && (
-                <Descriptions.Item label="预警处置建议">{selectedSyndrome.response_advice}</Descriptions.Item>
-              )}
-            </Descriptions>
-
-            {(selectedSyndrome.monthly_series || []).length > 0 && (
-              <Card size="small" title="近三月该症候群哨点用药趋势">
-                <MultiLineTrendChart
-                  height={165}
-                  data={[
-                    ...(selectedSyndrome.monthly_series || []).map((pt) => ({ label: pt.month, qty: pt.qty })),
-                    ...(data?.next_month ? [{ label: data.next_month, qty: selectedSyndrome.next_month_forecast_qty, _forecast: true }] : []),
-                  ]}
-                  series={[
-                    {
-                      key: "qty",
-                      label: selectedSyndrome.syndrome_name,
-                      color: selectedSyndrome.alert_level === "red" ? "#dc2626" : selectedSyndrome.alert_level === "amber" ? "#fa8c16" : "#1677ff",
-                      area: true,
-                    },
-                  ]}
-                />
-              </Card>
-            )}
-
-            <Card size="small" title={`辖区各医疗机构分院哨点用药明细（${(selectedSyndrome.by_hospital || []).length} 家）`}>
+            {/* 第一主体（核心置顶）：重点哨点与驱动药品异动明细 */}
+            <Card
+              title={`重点监测哨点与驱动药品用药明细（${matchedDrivers.length} 个异动品规）`}
+              extra={<Text type="secondary" style={{ fontSize: 12.5 }}>对症用药为主 · 点击蓝色药名查完整说明书</Text>}
+            >
+              <Flex align="center" gap={6} wrap="wrap" style={{ marginBottom: 12 }}>
+                <Text type="secondary" style={{ fontSize: 12.5 }}>监测哨点药品：</Text>
+                {(selectedSyndrome.sentinel_drugs || []).map((drugName) => (
+                  <Tag key={drugName} color="blue" style={{ marginInlineEnd: 0 }}>
+                    {drugName}
+                  </Tag>
+                ))}
+              </Flex>
               <Table
-                size="small"
-                rowKey="std_org_id"
-                columns={synHospitalColumns}
-                dataSource={selectedSyndrome.by_hospital || []}
+                size="middle"
+                rowKey="std_drug_id"
+                columns={driverTableColumns}
+                dataSource={matchedDrivers}
                 pagination={false}
-                scroll={{ x: 580 }}
+                scroll={{ x: 760 }}
+                locale={{ emptyText: "本期该症候群下暂无显著同比飙升品规，哨点用药整体平稳" }}
               />
             </Card>
 
-            {matchedDrivers.length > 0 && (
-              <Card size="small" title="关联适应症驱动品规（点药名查说明书）">
-                <div className="wb-viz-list">
-                  {matchedDrivers.map((d) => (
-                    <div key={d.std_drug_id} className="wb-viz-row">
-                      <div className="wb-viz-row-head" style={{ marginBottom: 4 }}>
-                        <span className="wb-viz-row-title">
-                          <button type="button" className="wb-drug-link" onClick={() => onOpenMonograph?.(d.std_drug_id)}>
-                            {d.common_name}
-                          </button>
-                          <Text type="secondary" style={{ fontSize: 11.5 }}>{d.spec}</Text>
-                          {d.indication_group_label && (
-                            <Tag
-                              color={INDICATION_TAG_COLORS[d.indication_group_code] || "default"}
-                             
-                              style={{ marginInlineEnd: 0, fontSize: 11 }}
-                            >
-                              {d.indication_group_label}
-                            </Tag>
-                          )}
-                        </span>
-                        <span className="wb-viz-row-meta tabular-nums">
-                          <span>当月 {d.current_qty}{d.pkg_unit}</span>
-                          <Text strong style={{ color: (d.yoy_pct ?? 0) >= 35 ? token.colorError : token.colorWarning }}>
-                            同比 {fmtSignedPct(d.yoy_pct)}
-                          </Text>
-                        </span>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </Card>
-            )}
+            {/* 第二主体：趋势图 + 分院明细左右并排 */}
+            <Row gutter={[16, 16]}>
+              {(selectedSyndrome.monthly_series || []).length > 0 && (
+                <Col xs={24} lg={10}>
+                  <Card title="近三月该症候群哨点用药趋势" style={{ height: "100%" }}>
+                    <MultiLineTrendChart
+                      height={220}
+                      data={[
+                        ...(selectedSyndrome.monthly_series || []).map((pt) => ({ label: pt.month, qty: pt.qty })),
+                        ...(data?.next_month ? [{ label: data.next_month, qty: selectedSyndrome.next_month_forecast_qty, _forecast: true }] : []),
+                      ]}
+                      series={[
+                        {
+                          key: "qty",
+                          label: selectedSyndrome.syndrome_name,
+                          color: selectedSyndrome.alert_level === "red" ? "#dc2626" : selectedSyndrome.alert_level === "amber" ? "#fa8c16" : "#1677ff",
+                          area: true,
+                        },
+                      ]}
+                    />
+                  </Card>
+                </Col>
+              )}
+              <Col xs={24} lg={(selectedSyndrome.monthly_series || []).length > 0 ? 14 : 24}>
+                <Card title={`辖区各医疗机构分院哨点用药明细（${(selectedSyndrome.by_hospital || []).length} 家）`} style={{ height: "100%" }}>
+                  <Table
+                    size="middle"
+                    rowKey="std_org_id"
+                    columns={synHospitalColumns}
+                    dataSource={selectedSyndrome.by_hospital || []}
+                    pagination={false}
+                    scroll={{ x: 560 }}
+                  />
+                </Card>
+              </Col>
+            </Row>
+
+            {/* 第三主体（底部辅助）：流行信号研判、基层诊断核验与预警处置建议 */}
+            <Card size="small" title="流行信号研判、基层诊断核验与处置建议">
+              <Descriptions size="small" column={1} bordered>
+                <Descriptions.Item label="流行信号研判">{selectedSyndrome.clinical_signal}</Descriptions.Item>
+                {selectedSyndrome.diagnosis_insight?.note && (
+                  <Descriptions.Item label="基层诊断交叉核验（辅助）">{selectedSyndrome.diagnosis_insight.note}</Descriptions.Item>
+                )}
+                {selectedSyndrome.response_advice && (
+                  <Descriptions.Item label="预警处置建议">{selectedSyndrome.response_advice}</Descriptions.Item>
+                )}
+              </Descriptions>
+            </Card>
           </Space>
-        )}
-      </Drawer>
+        </>
+      )}
 
       <Modal
         title={editingRule ? `调整监测规则 · ${editingRule.syndrome_name}` : "调整症候群监测规则"}
@@ -3772,7 +3742,7 @@ export function SyndromeWarningPanel({
           </>
         )}
       </Modal>
-    </Space>
+    </>
   );
 }
 
@@ -3786,6 +3756,11 @@ export function EssentialDrugPanel({ data, loading, activeTab = "analysis", onSw
   const [selectedCategory, setSelectedCategory] = useState(null);
   const [detailSubView, setDetailSubView] = useState("hospitals");
   const [nonEssQuery, setNonEssQuery] = useState("");
+
+  useSubPageReset(() => {
+    setSelectedHospital(null);
+    setSelectedCategory(null);
+  });
   const sm = data?.summary || {};
   const byHospital = data?.by_hospital || [];
   const byCategory = data?.by_category || [];
@@ -4023,9 +3998,13 @@ export function EssentialDrugPanel({ data, loading, activeTab = "analysis", onSw
     },
   ];
 
+  const essentialTabLabel = activeTab === "detail" ? "达标考核明细" : "可视化分析";
+
   return (
-    <Space orientation="vertical" size={16} style={{ width: "100%" }}>
-      {activeTab === "analysis" ? (
+    <>
+      <div style={{ display: selectedHospital ? "none" : undefined }}>
+        <Space orientation="vertical" size={16} style={{ width: "100%" }}>
+          {activeTab === "analysis" ? (
         <>
           <div className="wb-kpi-strip">
             <button
@@ -4288,70 +4267,97 @@ export function EssentialDrugPanel({ data, loading, activeTab = "analysis", onSw
           </Card>
         </>
       )}
+        </Space>
+      </div>
 
-      <Drawer
-        title={selectedHospital ? `医院基药配备与使用明细 · ${selectedHospital.hospital}` : "医院基药明细"}
-        open={Boolean(selectedHospital)}
-        onClose={() => setSelectedHospital(null)}
-        styles={{ wrapper: { width: 780 } }}
-      >
-        {selectedHospital && (
-          <Space orientation="vertical" size={14} style={{ width: "100%" }}>
-            <Flex align="center" gap={8} wrap="wrap">
-              <Tag color={selectedHospital.compliance_status === "达标" ? "success" : "warning"}>
-                考核{selectedHospital.compliance_status}
-              </Tag>
-              <Text type="secondary" style={{ fontSize: 12.5 }}>
-                {selectedHospital.hosp_level} · {selectedHospital.ygt_name}
-              </Text>
-            </Flex>
-            <div className="wb-drawer-kpis">
-              <div className="wb-drawer-kpi">
-                <div className="wb-drawer-kpi-label">目录配备率</div>
-                <div className="wb-drawer-kpi-val">{selectedHospital.equipping_rate_pct}%</div>
-                <div className="wb-drawer-kpi-sub">目标 ≥{selectedHospital.target_equipping_pct}%</div>
-              </div>
-              <div className="wb-drawer-kpi">
-                <div className="wb-drawer-kpi-label">基药数量占比</div>
-                <div className="wb-drawer-kpi-val" style={{ color: selectedHospital.qty_share_pct >= selectedHospital.target_usage_pct ? token.colorSuccess : token.colorError }}>
-                  {selectedHospital.qty_share_pct}%
+      {selectedHospital && (
+        <>
+          <SubPageHeader
+            breadcrumbs={[
+              { label: "基本药物分析", onClick: () => setSelectedHospital(null) },
+              { label: essentialTabLabel, onClick: () => setSelectedHospital(null) },
+              { label: `${selectedHospital.hospital} 基药明细` },
+            ]}
+            title={`医院基药配备与使用明细 · ${selectedHospital.hospital}`}
+            tags={
+              <Space size={6}>
+                <Tag style={{ margin: 0 }}>{selectedHospital.hosp_level}</Tag>
+                <Tag color={selectedHospital.compliance_status === "达标" ? "success" : "warning"} style={{ margin: 0 }}>
+                  考核{selectedHospital.compliance_status}
+                </Tag>
+              </Space>
+            }
+            onBack={() => setSelectedHospital(null)}
+          />
+
+          <Space orientation="vertical" size={16} style={{ width: "100%" }}>
+            <div className="wb-kpi-strip">
+              <div className="wb-kpi-cell">
+                <div className="wb-kpi-cell-head"><span>基药目录配备率</span></div>
+                <div className="wb-kpi-cell-val is-blue">
+                  <span>{selectedHospital.equipping_rate_pct}</span>
+                  <span className="wb-kpi-cell-unit">%</span>
                 </div>
-                <div className="wb-drawer-kpi-sub">目标 ≥{selectedHospital.target_usage_pct}%</div>
+                <div className="wb-kpi-cell-sub">
+                  <span>考核目标 ≥{selectedHospital.target_equipping_pct}% · {selectedHospital.ygt_name}</span>
+                </div>
               </div>
-              <div className="wb-drawer-kpi">
-                <div className="wb-drawer-kpi-label">基药处方占比</div>
-                <div className="wb-drawer-kpi-val">{selectedHospital.pres_share_pct}%</div>
+              <div className="wb-kpi-cell">
+                <div className="wb-kpi-cell-head"><span>基药数量占比</span></div>
+                <div className={`wb-kpi-cell-val ${selectedHospital.qty_share_pct >= selectedHospital.target_usage_pct ? "is-success" : "is-danger"}`}>
+                  <span>{selectedHospital.qty_share_pct}</span>
+                  <span className="wb-kpi-cell-unit">%</span>
+                </div>
+                <div className="wb-kpi-cell-sub"><span>考核目标 ≥{selectedHospital.target_usage_pct}%</span></div>
               </div>
-              <div className="wb-drawer-kpi">
-                <div className="wb-drawer-kpi-label">基药金额占比</div>
-                <div className="wb-drawer-kpi-val">{selectedHospital.amount_share_pct}%</div>
+              <div className="wb-kpi-cell">
+                <div className="wb-kpi-cell-head"><span>基药处方占比</span></div>
+                <div className="wb-kpi-cell-val">
+                  <span>{selectedHospital.pres_share_pct}</span>
+                  <span className="wb-kpi-cell-unit">%</span>
+                </div>
+                <div className="wb-kpi-cell-sub"><span>当月含基药门急诊处方占比</span></div>
+              </div>
+              <div className="wb-kpi-cell">
+                <div className="wb-kpi-cell-head"><span>基药金额占比</span></div>
+                <div className="wb-kpi-cell-val">
+                  <span>{selectedHospital.amount_share_pct}</span>
+                  <span className="wb-kpi-cell-unit">%</span>
+                </div>
+                <div className="wb-kpi-cell-sub"><span>按《国家基本药物目录（2018年版）》口径</span></div>
               </div>
             </div>
 
-            <Flex justify="space-between" align="center" wrap="wrap" gap={8}>
-              <Segmented
-                value={hospDrugFilter}
-                onChange={setHospDrugFilter}
-                options={[
-                  { value: "all", label: `全部品规 (${(selectedHospital.drugs || []).length})` },
-                  { value: "essential", label: `国家基药 (${(selectedHospital.drugs || []).filter((d) => d.is_essential_drug).length})` },
-                  { value: "non_essential", label: `非基药 (${(selectedHospital.drugs || []).filter((d) => !d.is_essential_drug).length})` },
-                ]}
-              />
-              <Text type="secondary" style={{ fontSize: 12 }}>点击蓝色药名可查看完整药品说明书</Text>
-            </Flex>
+            <Card>
+              <div className="wb-table-toolbar">
+                <Radio.Group
+                  optionType="button"
+                  buttonStyle="outline"
+                  value={hospDrugFilter}
+                  onChange={(e) => setHospDrugFilter(e.target.value)}
+                  options={[
+                    { value: "all", label: `全部品规 (${(selectedHospital.drugs || []).length})` },
+                    { value: "essential", label: `国家基药 (${(selectedHospital.drugs || []).filter((d) => d.is_essential_drug).length})` },
+                    { value: "non_essential", label: `非基药 (${(selectedHospital.drugs || []).filter((d) => !d.is_essential_drug).length})` },
+                  ]}
+                />
+                <Text type="secondary" style={{ fontSize: 13 }}>
+                  点击蓝色药名可查看完整药品说明书
+                </Text>
+              </div>
 
-            <Table
-              size="small"
-              rowKey="std_drug_id"
-              columns={hospDrugColumns}
-              dataSource={hospDrawerDrugs}
-              pagination={{ pageSize: 8, hideOnSinglePage: true }}
-              scroll={{ x: 640 }}
-            />
+              <Table
+                size="middle"
+                rowKey="std_drug_id"
+                columns={hospDrugColumns}
+                dataSource={hospDrawerDrugs}
+                pagination={{ pageSize: 10, showSizeChanger: true, showTotal: (t) => `共 ${t} 个品规` }}
+                scroll={{ x: 760 }}
+              />
+            </Card>
           </Space>
-        )}
-      </Drawer>
+        </>
+      )}
 
       <Drawer
         title={selectedCategory ? `药理大类基药分析 · ${selectedCategory.category_l1}` : "药理大类基药分析"}
@@ -4380,6 +4386,6 @@ export function EssentialDrugPanel({ data, loading, activeTab = "analysis", onSw
           </Space>
         )}
       </Drawer>
-    </Space>
+    </>
   );
 }

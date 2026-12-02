@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from pathlib import Path
 from typing import Any
 
@@ -266,9 +267,11 @@ _TOOL_TO_THEME = {
     "query_prescription_audit_sample": "audit",
     "query_provincial_audit_rules": "audit",
     "query_usage_anomaly": "usage",
-    "query_supply_shortage": "inventory",
+    "query_supply_shortage": "shortage",
+    "query_inventory_forecast": "inventory",
+    "query_prescription_demand": "demand",
     "check_surplus_matching": "inventory",
-    "get_locked_monthly_facts": "inventory",
+    "get_locked_monthly_facts": "monthly",
 }
 
 _SKILL_TO_THEME = {
@@ -279,8 +282,220 @@ _SKILL_TO_THEME = {
     "prescription-audit-check": "audit",
     "usage-anomaly-report": "usage",
     "restock-dispatch": "inventory",
-    "monthly-redhead-report": "inventory",
+    "monthly-redhead-report": "monthly",
 }
+
+CONCLUSION_HEADING_KEYWORDS: tuple[str, ...] = (
+    "建议",
+    "处置",
+    "整改",
+    "措施",
+    "跟进",
+    "对策",
+    "下一步",
+    "下阶段",
+    "附注",
+    "数据来源",
+    "合规",
+    "声明",
+    "免责",
+)
+
+OVERVIEW_HEADING_KEYWORDS: tuple[str, ...] = (
+    "总体",
+    "总览",
+    "概况",
+    "核心结论",
+    "摘要",
+    "概述",
+)
+
+CHART_ANCHOR_REGISTRY: dict[str, dict[str, Any]] = {
+    "syndrome_yoy_bar": {
+        "heading_keywords": ["分级预警总表", "症候群监测", "预警总表", "监测与分级", "五大症候群监测", "症候群同比"],
+        "body_keywords": ["发热呼吸道", "腹泻", "发热伴出疹", "脑炎脑膜炎", "当期哨点药量", "预警等级"],
+        "avoid_keywords": ["重点适应症", "区域分化"],
+        "allow_overview": False,
+        "preferred_order": 1,
+    },
+    "syndrome_indication_bar": {
+        "heading_keywords": ["重点适应症", "适应症用药", "基层诊断", "诊断辅助核验", "诊断偏离", "退烧", "抗病毒", "止泻"],
+        "body_keywords": ["退烧药", "抗病毒药", "止泻药", "笼统", "磷酸奥司他韦", "蒙脱石散", "牵头院"],
+        "avoid_keywords": ["区域分化"],
+        "allow_overview": False,
+        "preferred_order": 2,
+    },
+    "syndrome_trend_line": {
+        "heading_keywords": ["近三月走势", "走势预测", "区域分化", "趋势预测", "下月预测", "近三个月", "走势", "趋势"],
+        "body_keywords": ["2026-09", "2026-10", "2026-11", "下月", "预测", "峰期"],
+        "avoid_keywords": ["重点适应症"],
+        "allow_overview": False,
+        "preferred_order": 3,
+    },
+    "essential_hosp_compare": {
+        "heading_keywords": ["分医疗机构", "达标考核", "各医疗机构", "各级别", "各级医院", "医疗机构基本药物"],
+        "body_keywords": ["配备率", "考核结论", "三级", "二级", "基层", "达标"],
+        "avoid_keywords": ["非基本药物", "非基药"],
+        "allow_overview": False,
+        "preferred_order": 1,
+    },
+    "essential_trend_line": {
+        "heading_keywords": ["近三月走势", "近三个月", "药理大类", "使用结构", "纵向变化", "走势", "趋势"],
+        "body_keywords": ["2026-09", "2026-10", "2026-11", "基药数量占比", "基药金额占比"],
+        "avoid_keywords": ["非基本药物", "非基药"],
+        "allow_overview": False,
+        "preferred_order": 2,
+    },
+    "essential_top_non_ess": {
+        "heading_keywords": ["非基本药物", "非基药", "高额/高频", "高频使用", "使用清单", "替代建议"],
+        "body_keywords": ["非基药", "使用金额", "小儿豉翘", "孟鲁司特", "连花清瘟"],
+        "avoid_keywords": ["达标考核"],
+        "allow_overview": False,
+        "preferred_order": 3,
+    },
+    "delivery_company_compare": {
+        "heading_keywords": ["配送企业", "横向排名", "考核评级", "企业排名", "重点督办供应商", "供应商监测"],
+        "body_keywords": ["配送完成率", "按期及时率", "平均时效", "重点督办", "考核评级"],
+        "avoid_keywords": ["区域横向对比", "近三月"],
+        "allow_overview": False,
+        "preferred_order": 1,
+    },
+    "delivery_region_compare": {
+        "heading_keywords": ["区域横向对比", "区域对比", "各区域", "按市州", "市州对比", "区县对比"],
+        "body_keywords": ["恩施州", "咸宁市", "缺配单数", "区域/机构", "市州"],
+        "avoid_keywords": ["近三月纵向走势", "配送企业横向排名"],
+        "allow_overview": False,
+        "preferred_order": 2,
+    },
+    "delivery_trend_line": {
+        "heading_keywords": ["近三月纵向走势", "近三月纵向变化", "纵向走势", "近三月", "纵向变化", "走势", "趋势"],
+        "body_keywords": ["2026-09", "2026-10", "2026-11", "计划总量", "实际配送量"],
+        "avoid_keywords": ["区域横向对比", "配送企业横向排名"],
+        "allow_overview": False,
+        "preferred_order": 3,
+    },
+    "catalog_org_progress": {
+        "heading_keywords": ["分机构", "目录治理达标", "各医疗机构", "达标情况", "清洗标注率", "治理进展"],
+        "body_keywords": ["清洗率", "目录总数", "已清洗标注", "医院", "卫生院"],
+        "avoid_keywords": ["典型脏数据", "脏数据"],
+        "allow_overview": False,
+        "preferred_order": 1,
+    },
+    "catalog_issue_dist": {
+        "heading_keywords": ["典型脏数据", "脏数据", "异常类型", "问题类型", "清洗对照", "异常目录"],
+        "body_keywords": ["假医保码", "规格", "商品名混填", "重复建档", "缺失警示"],
+        "avoid_keywords": ["分机构"],
+        "allow_overview": False,
+        "preferred_order": 2,
+    },
+    "audit_dual_stack": {
+        "heading_keywords": ["双轨处方抽查总览", "抽查总览", "双轨抽查总览", "典型问题处方", "双轨抽查样本"],
+        "body_keywords": ["说明书核查", "省级规则", "禁用", "重度", "警示", "命中轨道"],
+        "avoid_keywords": ["自定义审核规则库"],
+        "allow_overview": True,
+        "preferred_order": 1,
+    },
+    "audit_rule_hits": {
+        "heading_keywords": ["自定义审核规则库", "规则库命中", "命中统计", "省级规则", "规则命中", "高风险处方"],
+        "body_keywords": ["规则编号", "拦截等级", "本期命中", "HB1-", "命中例数"],
+        "avoid_keywords": ["抽查总览"],
+        "allow_overview": False,
+        "preferred_order": 2,
+    },
+    "usage_cat_yoy": {
+        "heading_keywords": ["药理分类", "药理大类", "同环比异动监测表", "异动监测表", "分类汇总"],
+        "body_keywords": ["说明书药理大类", "同比", "环比", "异动等级", "呼吸系统"],
+        "avoid_keywords": ["重点飙升品规", "区域分化"],
+        "allow_overview": False,
+        "preferred_order": 1,
+    },
+    "usage_surge_drugs": {
+        "heading_keywords": ["重点飙升品规", "飙升品规", "单品异动", "临床解读", "核心异动"],
+        "body_keywords": ["药品及规格", "可撑天数", "儿童占比", "说明书核心适应症"],
+        "avoid_keywords": ["药理分类", "区域分化"],
+        "allow_overview": False,
+        "preferred_order": 2,
+    },
+    "usage_trend_line": {
+        "heading_keywords": ["区域分化", "下月用量预测", "用量预测", "趋势预测", "近三个月", "近三月", "趋势", "走势"],
+        "body_keywords": ["2026-09", "2026-10", "2026-11", "下月", "预测"],
+        "avoid_keywords": ["重点飙升品规"],
+        "allow_overview": False,
+        "preferred_order": 3,
+    },
+    "inventory_pres_trend": {
+        "heading_keywords": ["总体情况", "总体概况", "门急诊", "处方消耗", "近三月", "用药趋势", "需求变化", "趋势", "走势"],
+        "body_keywords": ["门急诊", "儿童用药", "发药量", "2026-09", "2026-10", "2026-11"],
+        "avoid_keywords": ["断货高危", "冷链", "跨院"],
+        "allow_overview": True,
+        "preferred_order": 1,
+    },
+    "demand_category_bar": {
+        "heading_keywords": ["治疗领域", "药理大类", "处方消耗分布", "消耗分布", "类别分布", "供需分析"],
+        "body_keywords": ["抗感染", "呼吸系统", "肌肉骨骼", "治疗领域", "处方量"],
+        "avoid_keywords": ["断货高危", "余缺撮合"],
+        "allow_overview": False,
+        "preferred_order": 2,
+    },
+    "demand_age_stack": {
+        "heading_keywords": ["重点人群", "人群分布", "人群结构", "儿童", "老年", "供需分析"],
+        "body_keywords": ["儿童", "成人", "老年", "占比", "去标识化"],
+        "avoid_keywords": ["断货高危", "余缺撮合"],
+        "allow_overview": False,
+        "preferred_order": 3,
+    },
+    "inventory_restock_bar": {
+        "heading_keywords": ["断货高危", "高危品规", "14天", "14 天", "断货预警", "建议备药", "备药测算", "库存预警清单", "库存告急"],
+        "body_keywords": ["预计可撑", "建议备药量", "零库存", "安全阈值", "补货"],
+        "avoid_keywords": ["冷链", "总体情况"],
+        "allow_overview": False,
+        "preferred_order": 4,
+    },
+    "shortage_trend_line": {
+        "heading_keywords": ["缺药趋势", "近三月", "登记来源", "总体", "概况", "趋势", "闭环"],
+        "body_keywords": ["2026-09", "2026-10", "2026-11", "缺药登记", "满足率"],
+        "avoid_keywords": ["高频缺药"],
+        "allow_overview": True,
+        "preferred_order": 1,
+    },
+    "shortage_items_bar": {
+        "heading_keywords": ["高频缺药", "缺药品规", "品规明细", "品规分布", "缺药清单", "待处理"],
+        "body_keywords": ["布洛芬", "孟鲁司特", "登记", "未满足", "已满足"],
+        "avoid_keywords": ["趋势"],
+        "allow_overview": False,
+        "preferred_order": 2,
+    },
+}
+
+
+def hydrate_report_charts_anchors(specs: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
+    """确保每张图表规格均携带标准正文锚点元数据（兼容历史已持久化图表）。"""
+    out: list[dict[str, Any]] = []
+    for idx, spec in enumerate(specs or [], start=1):
+        if not isinstance(spec, dict):
+            continue
+        item = dict(spec)
+        cid = str(item.get("id") or "")
+        reg = CHART_ANCHOR_REGISTRY.get(cid)
+        if not isinstance(item.get("anchor"), dict) or not item["anchor"].get("heading_keywords"):
+            if reg:
+                item["anchor"] = {
+                    "heading_keywords": list(reg["heading_keywords"]),
+                    "body_keywords": list(reg["body_keywords"]),
+                    "avoid_keywords": list(reg["avoid_keywords"]),
+                    "allow_overview": bool(reg["allow_overview"]),
+                    "preferred_order": int(reg["preferred_order"]),
+                }
+            else:
+                item["anchor"] = {
+                    "heading_keywords": [str(item.get("title") or "")[:8]] if item.get("title") else [],
+                    "body_keywords": [],
+                    "avoid_keywords": [],
+                    "allow_overview": False,
+                    "preferred_order": idx,
+                }
+        out.append(item)
+    return out
 
 _THEME_PALETTE = {
     "red": "#dc2626",
@@ -354,11 +569,17 @@ def _detect_report_themes(
                 _add("delivery")
             if any(k in q for k in ("目录", "清洗", "脏数据", "假医保码")):
                 _add("catalog")
-            if any(k in q for k in ("处方", "审方", "双轨", "规则")):
+            if any(k in q for k in ("处方消耗", "人群占比", "儿童、老年", "门急诊处方", "治疗领域")):
+                _add("demand")
+            if any(k in q for k in ("处方", "审方", "双轨", "规则")) and "demand" not in themes:
                 _add("audit")
             if any(k in q for k in ("用量异动", "药理分类", "同比", "环比")):
                 _add("usage")
-            if any(k in q for k in ("库存", "备药", "缺药", "断货", "调剂", "余缺", "冷链", "月报")):
+            if any(k in q for k in ("月报", "月度分析报告", "月度报告")):
+                _add("monthly")
+            if any(k in q for k in ("缺药登记", "高频缺药", "待处理缺药", "缺药来源")):
+                _add("shortage")
+            if any(k in q for k in ("库存", "备药", "缺药", "断货", "调剂", "余缺", "冷链")) and "monthly" not in themes:
                 _add("inventory")
 
     return themes
@@ -591,6 +812,7 @@ def _charts_for_delivery(scope: str, month: str) -> list[dict[str, Any]]:
 
     data = analytics.get_delivery_performance(scope, month=month)
     by_company = data.get("by_company") or []
+    by_region = data.get("by_region") or []
     trend = data.get("monthly_trend") or []
     charts_out: list[dict[str, Any]] = []
 
@@ -618,6 +840,34 @@ def _charts_for_delivery(scope: str, month: str) -> list[dict[str, Any]]:
                         "target_b": 90.0,
                     }
                     for c in by_company
+                ],
+            }
+        )
+
+    if len(by_region) >= 2:
+        charts_out.append(
+            {
+                "id": "delivery_region_compare",
+                "type": "grouped_bar",
+                "title": f"各{data.get('region_level') or '区域'}配送完成率与按期及时率对比",
+                "subtitle": "95% 优秀线 / 90% 及时线",
+                "unit": "%",
+                "max": 100,
+                "series": [
+                    {"key": "a", "label": "配送完成率", "color": "#0071e3"},
+                    {"key": "b", "label": "按期及时率", "color": "#059669"},
+                ],
+                "items": [
+                    {
+                        "label": r["region_name"],
+                        "short_label": _short_hosp_name(r["region_name"]),
+                        "sub": f"计划 {r.get('order_count', 0)} 单 · 均耗 {r.get('avg_delivery_hours', 0)}h · 缺配 {r.get('shortfall_orders', 0)} 单",
+                        "a": float(r.get("completion_rate") or 0),
+                        "b": float(r.get("on_time_rate") or 0),
+                        "target_a": 95.0,
+                        "target_b": 90.0,
+                    }
+                    for r in by_region
                 ],
             }
         )
@@ -851,7 +1101,194 @@ def _charts_for_usage(scope: str, month: str) -> list[dict[str, Any]]:
                 ],
             }
         )
+
+    trend = data.get("monthly_trend") or []
+    if trend:
+        top_cats = list((trend[-1].get("by_top_category") or {}).keys())[:4]
+        palette = ["#dc2626", "#0071e3", "#d97706", "#059669"]
+        if top_cats:
+            series = [
+                {"key": f"c{idx}", "label": cat_name, "color": palette[idx % len(palette)], "area": idx == 0}
+                for idx, cat_name in enumerate(top_cats)
+            ]
+            t_rows = []
+            for row in trend:
+                cat_map = row.get("by_top_category") or {}
+                item: dict[str, Any] = {"label": row["month"]}
+                for idx, cat_name in enumerate(top_cats):
+                    item[f"c{idx}"] = int(round(float(cat_map.get(cat_name) or 0)))
+                t_rows.append(item)
+            charts_out.append(
+                {
+                    "id": "usage_trend_line",
+                    "type": "line",
+                    "title": "近三月重点药理大类消耗走势",
+                    "subtitle": "门急诊处方发药量（包装单位）",
+                    "unit": "",
+                    "y_min": 0,
+                    "y_max": None,
+                    "series": series,
+                    "data": t_rows,
+                }
+            )
     return charts_out
+
+
+def _charts_for_demand(scope: str, month: str, facts: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+    from . import analytics
+
+    f = facts or analytics.build_monthly_facts(scope, month)
+    cats = (f.get("pres_by_category") or [])[:6]
+    ages = f.get("pres_by_age") or []
+    pres_trend = f.get("monthly_pres_trend") or []
+    charts_out: list[dict[str, Any]] = []
+
+    if cats:
+        max_qty = max(10.0, *(float(c.get("disp_qty") or 0) for c in cats))
+        charts_out.append(
+            {
+                "id": "demand_category_bar",
+                "type": "bar",
+                "title": "按药品治疗领域处方消耗分布",
+                "subtitle": f"{month} 单归属药理大类发药包装量",
+                "unit": "",
+                "max": round(max_qty * 1.1, 1),
+                "items": [
+                    {
+                        "label": c["category_l1"],
+                        "value": int(round(float(c.get("disp_qty") or 0))),
+                        "display": f"{int(round(float(c.get('disp_qty') or 0)))}",
+                        "sub": f"处方 {c.get('pres_count', 0)} 张",
+                        "tone": "red" if idx == 0 else "blue",
+                        "color": "#dc2626" if idx == 0 else "#0071e3",
+                    }
+                    for idx, c in enumerate(cats)
+                ],
+            }
+        )
+
+    if ages:
+        age_palette = {"儿童": "#dc2626", "老年": "#d97706", "成人": "#0071e3"}
+        charts_out.append(
+            {
+                "id": "demand_age_stack",
+                "type": "stack",
+                "title": "门急诊重点人群用药结构（去标识化）",
+                "subtitle": f"{month} 按儿童 / 成人 / 老年发药包装构成",
+                "groups": [
+                    {
+                        "label": "按人群发药构成",
+                        "segments": [
+                            {
+                                "key": a["age_group"],
+                                "label": a["age_group"],
+                                "value": int(round(float(a.get("disp_qty") or 0))),
+                                "unit": "",
+                                "color": age_palette.get(a["age_group"], "#64748b"),
+                            }
+                            for a in ages
+                        ],
+                    }
+                ],
+            }
+        )
+
+    if pres_trend:
+        charts_out.append(
+            {
+                "id": "inventory_pres_trend",
+                "type": "line",
+                "title": "近三月门急诊发药量与儿童用药走势",
+                "subtitle": "处方发药净消耗（包装单位）",
+                "unit": "",
+                "y_min": 0,
+                "y_max": None,
+                "series": [
+                    {"key": "total_disp_qty", "label": "门急诊总发药量", "color": "#0071e3", "area": True},
+                    {"key": "pediatric_disp_qty", "label": "儿童用药发药量", "color": "#dc2626"},
+                ],
+                "data": [
+                    {
+                        "label": p["month"],
+                        "total_disp_qty": int(p.get("total_disp_qty") or 0),
+                        "pediatric_disp_qty": int(p.get("pediatric_disp_qty") or 0),
+                    }
+                    for p in pres_trend
+                ],
+            }
+        )
+    return charts_out
+
+
+def _charts_for_shortage(scope: str, month: str, facts: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+    from . import analytics
+
+    f = facts or analytics.build_monthly_facts(scope, month)
+    items = (f.get("shortage_items") or [])[:6]
+    s_trend = f.get("monthly_shortage_trend") or []
+    charts_out: list[dict[str, Any]] = []
+
+    if s_trend:
+        charts_out.append(
+            {
+                "id": "shortage_trend_line",
+                "type": "line",
+                "title": "近三月患者缺药登记与满足走势",
+                "subtitle": "患者缺药闭环登记笔数与已满足笔数",
+                "unit": "笔",
+                "y_min": 0,
+                "y_max": None,
+                "series": [
+                    {"key": "registered", "label": "新增缺药登记", "color": "#dc2626", "area": True},
+                    {"key": "resolved", "label": "已满足闭环", "color": "#059669"},
+                ],
+                "data": [
+                    {
+                        "label": row["month"],
+                        "registered": int(row.get("registered") or 0),
+                        "resolved": int(row.get("resolved") or 0),
+                    }
+                    for row in s_trend
+                ],
+            }
+        )
+
+    if items:
+        max_reg = max(1, *(int(it.get("registered") or 0) for it in items))
+        charts_out.append(
+            {
+                "id": "shortage_items_bar",
+                "type": "bar",
+                "title": "本期高频患者缺药品规排行",
+                "subtitle": f"{month} 按患者登记笔数排序",
+                "unit": "笔",
+                "max": max_reg,
+                "items": [
+                    {
+                        "label": f"{it['common_name']}（{it.get('spec', '')}）",
+                        "short_label": it["common_name"],
+                        "value": int(it.get("registered") or 0),
+                        "display": f"{int(it.get('registered') or 0)} 笔",
+                        "sub": f"待处理 {it.get('pending', 0)} 笔 · 已满足 {it.get('resolved', 0)} 笔",
+                        "tone": "red" if int(it.get("pending") or 0) > 0 else "green",
+                        "color": "#dc2626" if int(it.get("pending") or 0) > 0 else "#059669",
+                    }
+                    for it in items
+                ],
+            }
+        )
+    return charts_out
+
+
+def _charts_for_monthly(scope: str, month: str, facts: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+    from . import analytics
+
+    f = facts or analytics.build_monthly_facts(scope, month)
+    inv_charts = _charts_for_inventory(scope, month, facts=f)
+    demand_charts = _charts_for_demand(scope, month, facts=f)
+    by_id = {c["id"]: c for c in [*inv_charts, *demand_charts]}
+    ordered_ids = ("inventory_pres_trend", "demand_category_bar", "demand_age_stack", "inventory_restock_bar")
+    return [by_id[cid] for cid in ordered_ids if cid in by_id]
 
 
 def _charts_for_inventory(scope: str, month: str, facts: dict[str, Any] | None = None) -> list[dict[str, Any]]:
@@ -937,17 +1374,20 @@ def build_report_charts(
         "audit": lambda: _charts_for_audit(scope, month),
         "usage": lambda: _charts_for_usage(scope, month),
         "inventory": lambda: _charts_for_inventory(scope, month, facts=facts),
+        "demand": lambda: _charts_for_demand(scope, month, facts=facts),
+        "shortage": lambda: _charts_for_shortage(scope, month, facts=facts),
+        "monthly": lambda: _charts_for_monthly(scope, month, facts=facts),
     }
 
     if len(themes) == 1:
         try:
-            return builders[themes[0]]()
+            return hydrate_report_charts_anchors(builders[themes[0]]())
         except Exception:
             return []
 
     combined: list[dict[str, Any]] = []
     seen_ids: set[str] = set()
-    for theme_id in themes[:3]:
+    for theme_id in themes[:4]:
         try:
             sub = builders[theme_id]()
         except Exception:
@@ -957,9 +1397,355 @@ def build_report_charts(
             if first["id"] not in seen_ids:
                 seen_ids.add(first["id"])
                 combined.append(first)
-    if len(combined) == 3:
-        combined[2]["wide"] = True
-    return combined
+    return hydrate_report_charts_anchors(combined)
+
+
+_ATX_HEADING_RE = re.compile(r"^(#{1,6})\s+(.+?)\s*#*$")
+_HR_LINE_RE = re.compile(r"^[-*_]{3,}\s*$")
+_CN_SECTION_LINE_RE = re.compile(r"^(?:\*\*)?([一二三四五六七八九十]+、[^。！？:\n]{1,36})(?:\*\*)?")
+_FOOTER_CUE_RE = re.compile(r"(数据来源|合规提示|统计口径|附注|免责说明)")
+
+
+def _strip_heading_markup(text: str) -> str:
+    s = re.sub(r"\*\*(.*?)\*\*", r"\1", str(text or ""))
+    s = re.sub(r"`([^`]+)`", r"\1", s)
+    return s.strip()
+
+
+def _clean_body_len(body: str) -> int:
+    stripped = re.sub(r"[|\s:>\-*`#]", "", str(body or ""))
+    return len(stripped)
+
+
+def parse_markdown_sections(md_text: str) -> list[dict[str, Any]]:
+    """将报告 Markdown 按标题与尾注切分为结构化章节列表（保留精确字符偏移，供前端流式与 Word 同源排图）。"""
+    text = str(md_text or "")
+    if not text:
+        return []
+
+    lines: list[tuple[int, int, str]] = []
+    pos = 0
+    total = len(text)
+    while pos < total:
+        nl = text.find("\n", pos)
+        line_end = total if nl == -1 else nl + 1
+        raw_line = text[pos : (total if nl == -1 else nl)].rstrip("\r")
+        lines.append((pos, line_end, raw_line))
+        pos = line_end
+
+    boundaries: list[dict[str, Any]] = []
+    in_fence = False
+    fence_char = ""
+    has_sub_atx = False
+
+    for idx, (l_start, l_end, raw_line) in enumerate(lines):
+        trimmed = raw_line.strip()
+        if trimmed.startswith("```") or trimmed.startswith("~~~"):
+            ch = trimmed[0]
+            if not in_fence:
+                in_fence = True
+                fence_char = ch
+            elif ch == fence_char:
+                in_fence = False
+                fence_char = ""
+            continue
+        if in_fence:
+            continue
+
+        m = _ATX_HEADING_RE.match(trimmed)
+        if m:
+            lvl = len(m.group(1))
+            if lvl >= 2:
+                has_sub_atx = True
+            boundaries.append(
+                {
+                    "line_idx": idx,
+                    "start_offset": l_start,
+                    "heading_end_offset": l_end,
+                    "level": lvl,
+                    "heading": _strip_heading_markup(m.group(2)),
+                    "is_footer": False,
+                }
+            )
+            continue
+
+        if _HR_LINE_RE.match(trimmed):
+            rest = text[l_end:]
+            has_later_atx = bool(re.search(r"(?m)^#{1,6}\s+\S", rest))
+            if not has_later_atx and _FOOTER_CUE_RE.search(rest):
+                boundaries.append(
+                    {
+                        "line_idx": idx,
+                        "start_offset": l_start,
+                        "heading_end_offset": l_end,
+                        "level": 0,
+                        "heading": "",
+                        "is_footer": True,
+                    }
+                )
+
+    if not has_sub_atx:
+        cn_bounds: list[dict[str, Any]] = []
+        in_fence = False
+        fence_char = ""
+        for idx, (l_start, l_end, raw_line) in enumerate(lines):
+            trimmed = raw_line.strip()
+            if trimmed.startswith("```") or trimmed.startswith("~~~"):
+                ch = trimmed[0]
+                if not in_fence:
+                    in_fence = True
+                    fence_char = ch
+                elif ch == fence_char:
+                    in_fence = False
+                    fence_char = ""
+                continue
+            if in_fence:
+                continue
+            mc = _CN_SECTION_LINE_RE.match(trimmed)
+            if mc:
+                cn_bounds.append(
+                    {
+                        "line_idx": idx,
+                        "start_offset": l_start,
+                        "heading_end_offset": l_start,
+                        "level": 2,
+                        "heading": _strip_heading_markup(mc.group(1)),
+                        "is_footer": False,
+                    }
+                )
+        if cn_bounds:
+            existing_starts = {b["start_offset"] for b in boundaries}
+            for cb in cn_bounds:
+                if cb["start_offset"] not in existing_starts:
+                    boundaries.append(cb)
+            boundaries.sort(key=lambda b: b["start_offset"])
+
+    if not boundaries:
+        return [
+            {
+                "index": 0,
+                "start_offset": 0,
+                "end_offset": total,
+                "level": 0,
+                "heading": "",
+                "parent_heading": "",
+                "body": text,
+                "raw": text,
+                "has_content": _clean_body_len(text) >= 4,
+                "is_title_only": False,
+                "is_footer": False,
+                "is_container": False,
+                "is_conclusion": False,
+                "is_overview": False,
+                "is_closed": False,
+            }
+        ]
+
+    raw_sections: list[dict[str, Any]] = []
+    if boundaries[0]["start_offset"] > 0:
+        pre_raw = text[: boundaries[0]["start_offset"]]
+        if pre_raw.strip():
+            raw_sections.append(
+                {
+                    "start_offset": 0,
+                    "end_offset": boundaries[0]["start_offset"],
+                    "level": 0,
+                    "heading": "",
+                    "body": pre_raw,
+                    "raw": pre_raw,
+                    "is_footer": False,
+                }
+            )
+
+    for b_idx, b in enumerate(boundaries):
+        end_off = boundaries[b_idx + 1]["start_offset"] if b_idx + 1 < len(boundaries) else total
+        raw_slice = text[b["start_offset"] : end_off]
+        body_slice = text[b["heading_end_offset"] : end_off]
+        raw_sections.append(
+            {
+                "start_offset": b["start_offset"],
+                "end_offset": end_off,
+                "level": b["level"],
+                "heading": b["heading"],
+                "body": body_slice,
+                "raw": raw_slice,
+                "is_footer": b["is_footer"],
+            }
+        )
+
+    has_level2_plus = any(s["level"] >= 2 for s in raw_sections)
+    sections: list[dict[str, Any]] = []
+    heading_stack: list[tuple[int, str]] = []
+
+    for idx, sec in enumerate(raw_sections):
+        lvl = sec["level"]
+        heading = sec["heading"]
+        body = sec["body"]
+        body_len = _clean_body_len(body)
+        has_table = bool(re.search(r"(?m)^\s*\|.+\|\s*$", body))
+
+        parent_heading = ""
+        if lvl > 0:
+            while heading_stack and heading_stack[-1][0] >= lvl:
+                heading_stack.pop()
+            if heading_stack:
+                parent_heading = heading_stack[-1][1]
+            heading_stack.append((lvl, heading))
+
+        is_footer = bool(sec["is_footer"]) or (
+            bool(heading) and any(k in heading for k in ("附注", "数据来源", "合规提示"))
+        )
+        is_title_only = False
+        if idx == 0 and has_level2_plus and not has_table:
+            if lvl == 1 and body_len < 260:
+                is_title_only = True
+            elif lvl == 0 and body_len < 160:
+                is_title_only = True
+
+        next_lvl = raw_sections[idx + 1]["level"] if idx + 1 < len(raw_sections) else 0
+        is_container = bool(lvl > 0 and next_lvl > lvl and not has_table and body_len < 40)
+        is_conclusion = bool(heading) and any(k in heading for k in CONCLUSION_HEADING_KEYWORDS)
+        is_overview = bool(heading) and any(k in heading for k in OVERVIEW_HEADING_KEYWORDS)
+
+        sections.append(
+            {
+                "index": idx,
+                "start_offset": sec["start_offset"],
+                "end_offset": sec["end_offset"],
+                "level": lvl,
+                "heading": heading,
+                "parent_heading": parent_heading,
+                "body": body,
+                "raw": sec["raw"],
+                "has_content": body_len >= 4 or (lvl == 2 and len(heading) >= 4 and len(raw_sections) == 1),
+                "is_title_only": is_title_only,
+                "is_footer": is_footer,
+                "is_container": is_container,
+                "is_conclusion": is_conclusion,
+                "is_overview": is_overview,
+                "is_closed": idx + 1 < len(raw_sections),
+            }
+        )
+    return sections
+
+
+def score_chart_for_section(chart: dict[str, Any], section: dict[str, Any]) -> dict[str, int]:
+    """计算单张图表与某章节的语义匹配分（供 Python Word 排版与前端流式内联插图共用）。"""
+    anchor = chart.get("anchor") or {}
+    heading = str(section.get("heading") or "")
+    parent_heading = str(section.get("parent_heading") or "")
+    body = str(section.get("body") or "")
+
+    heading_score = 0
+    heading_kws = anchor.get("heading_keywords") or []
+    for kw in heading_kws:
+        if kw and kw in heading:
+            heading_score += 18 + (8 if len(kw) >= 4 else 0)
+
+    if heading_score == 0 and parent_heading:
+        for kw in heading_kws:
+            if kw and kw in parent_heading:
+                heading_score += 6
+
+    if not heading_kws and heading:
+        title = str(chart.get("title") or "")
+        for token in re.findall(r"[\u4e00-\u9fff]{2,4}", title):
+            if token in heading:
+                heading_score += 8
+
+    raw_body = 0
+    for kw in anchor.get("body_keywords") or []:
+        if kw and kw in body:
+            raw_body += 3
+    body_score = min(12, raw_body)
+
+    penalty = 0
+    if section.get("is_conclusion"):
+        penalty += 40
+    for akw in anchor.get("avoid_keywords") or []:
+        if akw and akw in heading:
+            penalty += 25
+    if section.get("is_overview") and not anchor.get("allow_overview"):
+        penalty += 14
+
+    return {
+        "total": heading_score + body_score - penalty,
+        "heading_score": heading_score,
+        "body_score": body_score,
+        "penalty": penalty,
+    }
+
+
+def plan_chart_placements(md_text: str, chart_specs: list[dict[str, Any]] | None) -> dict[str, Any]:
+    """确定性规划每张图表应紧贴在报告哪一章节下方，返回按章节归属及从上到下顺排的图号。"""
+    hydrated = hydrate_report_charts_anchors(chart_specs)
+    sections = parse_markdown_sections(md_text)
+    if not hydrated or not sections:
+        return {"sections": sections, "placements": {}, "ordered_charts": []}
+
+    eligible = [
+        s
+        for s in sections
+        if not s["is_title_only"] and not s["is_container"] and not s["is_footer"] and s["has_content"]
+    ]
+    if not eligible:
+        eligible = [s for s in sections if not s["is_footer"]] or sections
+
+    non_conclusion = [s for s in eligible if not s["is_conclusion"]]
+    fallback_section = non_conclusion[-1] if non_conclusion else eligible[-1]
+
+    indexed_charts = list(enumerate(hydrated))
+    indexed_charts.sort(
+        key=lambda pair: (
+            int((pair[1].get("anchor") or {}).get("preferred_order", 99)),
+            pair[0],
+        )
+    )
+
+    placements: dict[int, list[dict[str, Any]]] = {}
+    assigned_sec_counts: dict[int, int] = {}
+
+    for _orig_idx, chart in indexed_charts:
+        best_sec_idx: int | None = None
+        best_rank: tuple[int, int, int] | None = None
+
+        for sec in eligible:
+            sc = score_chart_for_section(chart, sec)
+            total = sc["total"]
+            heading_sc = sc["heading_score"]
+            # 非高置信匹配时轻微避开已有图表的章节，避免无谓堆叠
+            crowd_adj = 0 if heading_sc >= 18 else -4 * assigned_sec_counts.get(sec["index"], 0)
+            eff_score = total + crowd_adj
+            if eff_score <= 0:
+                continue
+            rank = (eff_score, heading_sc, -sec["index"])
+            if best_rank is None or rank > best_rank:
+                best_rank = rank
+                best_sec_idx = sec["index"]
+
+        target_idx = best_sec_idx if best_sec_idx is not None else fallback_section["index"]
+        placements.setdefault(target_idx, []).append(chart)
+        assigned_sec_counts[target_idx] = assigned_sec_counts.get(target_idx, 0) + 1
+
+    ordered_charts: list[dict[str, Any]] = []
+    fig_no = 1
+    for sec in sections:
+        sec_charts = placements.get(sec["index"])
+        if not sec_charts:
+            continue
+        annotated: list[dict[str, Any]] = []
+        for ch in sec_charts:
+            item = {**ch, "figure_index": fig_no}
+            annotated.append(item)
+            ordered_charts.append(item)
+            fig_no += 1
+        placements[sec["index"]] = annotated
+
+    return {
+        "sections": sections,
+        "placements": placements,
+        "ordered_charts": ordered_charts,
+    }
 
 
 def render_report_chart_spec(spec: dict[str, Any], out_path: Path) -> Path:

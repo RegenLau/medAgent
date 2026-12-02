@@ -733,10 +733,42 @@ async def agent_chat_stream(body: AgentChatRequest, actor_ctx: dict[str, Any] = 
     ev_q: queue.Queue[dict[str, Any] | None] = queue.Queue()
     collected_tool_events: list[dict[str, Any]] = []
     chat_runner = _resolve_chat_runner()
+    last_chart_sig: tuple[str, ...] = ()
+    token_preview_checked = False
+
+    def _emit_preview_charts(*, skill_override: str = "", skills_override: list[str] | None = None) -> None:
+        nonlocal last_chart_sig
+        try:
+            tools_so_far = [str(t.get("tool") or "") for t in collected_tool_events if t.get("tool")]
+            eff_skills = skills_override if skills_override is not None else requested_skills
+            eff_skill = skill_override or (eff_skills[0] if eff_skills else body.skill_hint)
+            preview = charts.build_report_charts(
+                target_scope,
+                body.month,
+                skill=eff_skill,
+                skills=eff_skills,
+                tools_used=tools_so_far,
+                question=clean_question,
+            )
+            sig = tuple(str(c.get("id") or "") for c in preview)
+            if sig and sig != last_chart_sig:
+                last_chart_sig = sig
+                ev_q.put({"type": "charts", "charts": preview})
+        except Exception:
+            pass
 
     def emit_and_record(ev: dict[str, Any]) -> None:
-        if ev.get("type") == "tool_result":
+        nonlocal token_preview_checked
+        ev_type = ev.get("type")
+        if ev_type == "tool_result":
             collected_tool_events.append(ev)
+            ev_q.put(ev)
+            _emit_preview_charts()
+            return
+        if ev_type == "token" and not token_preview_checked:
+            token_preview_checked = True
+            if not last_chart_sig:
+                _emit_preview_charts()
         ev_q.put(ev)
 
     def worker():

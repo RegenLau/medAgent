@@ -28,8 +28,7 @@ import "./miniapp.css";
 
 const { Text, Title } = Typography;
 
-const MAX_DRUGS = 3;
-const AGE_GROUPS = ["儿童", "成人", "老年"];
+const MAX_DRUGS = 5;
 const CONTACT_CACHE_KEY = "dsh-miniapp-contact-map";
 const PHONE_SHELL_WIDTH = 414;
 const PHONE_SHELL_HEIGHT = 868;
@@ -108,7 +107,6 @@ const DEMO_PATHS = [
     action: "barcode_shortage",
     orgId: "hf_rm",
     mode: "barcode",
-    ageGroup: "老年",
     title: "扫 69 码登记「诺和灵 30R 胰岛素」→ 容美镇中心卫生院",
     desc: "提交后医院药师端待办 +1，展示医院端冷链储运核查与牵头院余量调剂。",
   },
@@ -133,15 +131,19 @@ function statusPillClass(status) {
   return "ma-status-pill is-pending";
 }
 
-// 同一轮表单提交会按序写入 1–3 条缺药单，按时间倒序将 15 秒内的连续提交归为同一批次展示
+function receiptDisplayTime(req) {
+  return String(req?.submitted_at || req?.created_at || "");
+}
+
+// 同一轮表单提交会按序写入 1–5 条缺药单，按真实提交时间倒序将 15 秒内的连续提交归为同一批次展示
 function groupReceiptsByBatch(items) {
   if (!Array.isArray(items) || items.length === 0) return [];
   const sorted = [...items].sort((a, b) =>
-    String(b.created_at || "").localeCompare(String(a.created_at || ""))
+    receiptDisplayTime(b).localeCompare(receiptDisplayTime(a))
   );
   const batches = [];
   for (const req of sorted) {
-    const raw = String(req.created_at || "");
+    const raw = receiptDisplayTime(req);
     const ts = Date.parse(raw.replace(" ", "T"));
     const minuteKey = raw.slice(0, 16);
     const last = batches[batches.length - 1];
@@ -255,8 +257,6 @@ export default function MiniappView({
   const [patientAlias, setPatientAlias] = useState("");
   const [contactPhone, setContactPhone] = useState("");
   const [contactByReqNo, setContactByReqNo] = useState(readContactCache);
-  const [ageGroup, setAgeGroup] = useState(null);
-  const userPickedAgeRef = useRef(false);
   const [expectedDate, setExpectedDate] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const submittingRef = useRef(false);
@@ -545,7 +545,7 @@ export default function MiniappView({
     }
   };
 
-  const handleConfirmPrescriptionShortage = ({ items, ageGroup: rxAge, sourceChannel }) => {
+  const handleConfirmPrescriptionShortage = ({ items, sourceChannel }) => {
     if (!items?.length) return;
     setSelectedDrugs((prev) => {
       const existing = new Set(prev.map((x) => x.drug.std_drug_id));
@@ -565,9 +565,6 @@ export default function MiniappView({
       }
       return next;
     });
-    if (!userPickedAgeRef.current && rxAge) {
-      setAgeGroup(rxAge);
-    }
     setRxSheetOpen(false);
     setDrugSheetOpen(false);
     setPhoneView("register");
@@ -623,10 +620,6 @@ export default function MiniappView({
     }
 
     if (demo.action === "barcode_shortage") {
-      if (demo.ageGroup) {
-        userPickedAgeRef.current = true;
-        setAgeGroup(demo.ageGroup);
-      }
       openCamera({
         mode: demo.mode || "barcode",
         purpose: "shortage",
@@ -654,7 +647,6 @@ export default function MiniappView({
     selectedOrg &&
       patientAlias.trim() &&
       isValidContact(contactPhone) &&
-      ageGroup &&
       expectedDate &&
       selectedDrugs.length > 0 &&
       receiptReady
@@ -678,10 +670,6 @@ export default function MiniappView({
     }
     if (!isValidContact(contactPhone)) {
       showInnerToast("请填写正确的联系号码（如 11 位手机号）");
-      return;
-    }
-    if (!ageGroup) {
-      showInnerToast("请选择用药人群");
       return;
     }
     if (!expectedDate) {
@@ -709,7 +697,6 @@ export default function MiniappView({
           std_org_id: selectedOrg,
           std_drug_id: entry.drug.std_drug_id,
           patient_alias: patientAlias.trim(),
-          age_group: ageGroup,
           source_channel: entry.sourceChannel,
           requested_qty: Number(entry.qty || 1),
           expected_date: expectedDate,
@@ -1055,29 +1042,6 @@ export default function MiniappView({
                               </div>
 
                               <div className="ma-form-row">
-                                <span className="ma-field-label">
-                                  用药人群<span className="ma-required">*</span>
-                                </span>
-                                <div className="ma-age-group" role="radiogroup" aria-label="用药人群">
-                                  {AGE_GROUPS.map((group) => (
-                                    <button
-                                      key={group}
-                                      type="button"
-                                      role="radio"
-                                      aria-checked={ageGroup === group}
-                                      className={`ma-age-chip ${ageGroup === group ? "is-active" : ""}`}
-                                      onClick={() => {
-                                        userPickedAgeRef.current = true;
-                                        setAgeGroup(group);
-                                      }}
-                                    >
-                                      {group}
-                                    </button>
-                                  ))}
-                                </div>
-                              </div>
-
-                              <div className="ma-form-row">
                                 <label htmlFor="ma-expected-date" className="ma-field-label">
                                   期望领药<span className="ma-required">*</span>
                                 </label>
@@ -1118,7 +1082,7 @@ export default function MiniappView({
                               <div className="ma-demand-header">
                                 <span className="ma-demand-title">
                                   缺药需求<span className="ma-required">*</span>
-                                  <span className="ma-demand-limit">（最多三个）</span>
+                                  <span className="ma-demand-limit">（最多 {MAX_DRUGS} 个）</span>
                                 </span>
                               </div>
 
@@ -1751,8 +1715,7 @@ export default function MiniappView({
                       setRxSheetOpen(false);
                       openAiDrugConsult(drug, "ai_home");
                     }}
-                    onRegisterSingleDrug={(entry, rxMeta) => {
-                      if (!userPickedAgeRef.current && rxMeta?.age_group) setAgeGroup(rxMeta.age_group);
+                    onRegisterSingleDrug={(entry) => {
                       handleJumpToShortageWithDrug(entry.drug, {
                         sourceChannel: "拍处方解析",
                         qty: entry.qty,

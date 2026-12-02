@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Dropdown,
   Flex,
@@ -21,6 +21,7 @@ import {
   SearchOutlined,
 } from "@ant-design/icons";
 import { Conversations } from "@ant-design/x";
+import { SubPageContext } from "./SubPageContext";
 
 function BrandMark() {
   return (
@@ -129,6 +130,7 @@ export default function AdminLayout({
   titleExtra = null,
   pageTabs = null,
   scrollResetKey = "",
+  navResetSeq = 0,
   headerExtra = null,
   headerViewSwitch = null,
   headerPrimaryAction = null,
@@ -139,15 +141,38 @@ export default function AdminLayout({
   children,
 }) {
   const [collapsed, setCollapsed] = useState(false);
+  const [headerSlotEl, setHeaderSlotEl] = useState(null);
+  const [subPageCount, setSubPageCount] = useState(0);
   const stageRef = useRef(null);
   const { token } = theme.useToken();
 
-  useEffect(() => {
+  const registerSubPage = useCallback(() => {
+    setSubPageCount((c) => c + 1);
+    return () => setSubPageCount((c) => Math.max(0, c - 1));
+  }, []);
+
+  const scrollStageTop = useCallback(() => {
     if (stageRef.current) {
       stageRef.current.scrollTop = 0;
     }
     window.scrollTo(0, 0);
-  }, [activeNav, activeScopeKey, portal, activeThreadId, scrollResetKey]);
+  }, []);
+
+  const subPageCtxValue = useMemo(
+    () => ({
+      headerSlotEl,
+      registerSubPage,
+      navResetSeq,
+      scrollStageTop,
+    }),
+    [headerSlotEl, registerSubPage, navResetSeq, scrollStageTop]
+  );
+
+  const hasSubPage = subPageCount > 0;
+
+  useEffect(() => {
+    scrollStageTop();
+  }, [activeNav, activeScopeKey, portal, activeThreadId, scrollResetKey, scrollStageTop]);
 
   const orgSwitchMenu = useMemo(() => {
     const adminScopes =
@@ -630,48 +655,51 @@ export default function AdminLayout({
             {children}
           </div>
         ) : (
-          <>
-            <header className={`wb-page-header ${pageTabs ? "has-tabs" : ""}`}>
-              <div className="wb-page-header-main">
-                <div className="wb-title-group">
-                  {typeof pageTitle === "string" ? (
-                    <h1 className="wb-page-title">{pageTitle}</h1>
-                  ) : (
-                    pageTitle
-                  )}
-                  {titleExtra}
+          <SubPageContext.Provider value={subPageCtxValue}>
+            <div ref={setHeaderSlotEl} className="wb-subpage-header-slot" />
+            {!hasSubPage && (
+              <header className={`wb-page-header ${pageTabs ? "has-tabs" : ""}`}>
+                <div className="wb-page-header-main">
+                  <div className="wb-title-group">
+                    {typeof pageTitle === "string" ? (
+                      <h1 className="wb-page-title">{pageTitle}</h1>
+                    ) : (
+                      pageTitle
+                    )}
+                    {titleExtra}
+                  </div>
+
+                  <div className="wb-topbar-actions">
+                    {headerExtra}
+
+                    {showMonthFilter && months.length > 0 ? (
+                      <Select
+                        style={{ width: 124 }}
+                        value={month}
+                        onChange={onChangeMonth}
+                        prefix={<CalendarOutlined />}
+                        options={months.map((m) => ({ value: m, label: m }))}
+                      />
+                    ) : (
+                      <span className="wb-metric-chip tabular-nums">
+                        <span className="wb-metric-dot" />
+                        <span>实时快照 · {boot?.snapshot_date || "2026-11-28"}</span>
+                      </span>
+                    )}
+
+                    {headerViewSwitch}
+                    {headerPrimaryAction}
+                  </div>
                 </div>
 
-                <div className="wb-topbar-actions">
-                  {headerExtra}
-
-                  {showMonthFilter && months.length > 0 ? (
-                    <Select
-                      style={{ width: 124 }}
-                      value={month}
-                      onChange={onChangeMonth}
-                      prefix={<CalendarOutlined />}
-                      options={months.map((m) => ({ value: m, label: m }))}
-                    />
-                  ) : (
-                    <span className="wb-metric-chip tabular-nums">
-                      <span className="wb-metric-dot" />
-                      <span>实时快照 · {boot?.snapshot_date || "2026-11-28"}</span>
-                    </span>
-                  )}
-
-                  {headerViewSwitch}
-                  {headerPrimaryAction}
-                </div>
-              </div>
-
-              {pageTabs && <div className="wb-page-header-tabs">{pageTabs}</div>}
-            </header>
+                {pageTabs && <div className="wb-page-header-tabs">{pageTabs}</div>}
+              </header>
+            )}
 
             <div ref={stageRef} className="wb-scroll-stage">
               <div className="wb-stage-inner">{children}</div>
             </div>
-          </>
+          </SubPageContext.Provider>
         )}
       </main>
     </div>

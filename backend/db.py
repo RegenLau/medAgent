@@ -143,6 +143,7 @@ CREATE TABLE IF NOT EXISTS patient_shortage_requests (
     requested_unit TEXT NOT NULL,
     expected_date TEXT NOT NULL,
     created_at TEXT NOT NULL,
+    submitted_at TEXT NOT NULL DEFAULT '',
     verify_type TEXT NOT NULL DEFAULT '待核实', -- 待核实 / 临时断货 / 院内未配备 / 规格不符
     status TEXT NOT NULL DEFAULT '待核实',      -- 待核实 / 处理中 / 已满足 / 未解决
     resolution_note TEXT DEFAULT '',
@@ -581,6 +582,10 @@ def init_schema() -> None:
             conn.execute("ALTER TABLE drug_master ADD COLUMN is_essential_drug INTEGER NOT NULL DEFAULT 0")
         if "essential_batch" not in cols:
             conn.execute("ALTER TABLE drug_master ADD COLUMN essential_batch TEXT DEFAULT ''")
+
+        req_cols = {r[1] for r in conn.execute("PRAGMA table_info(patient_shortage_requests)").fetchall()}
+        if "submitted_at" not in req_cols:
+            conn.execute("ALTER TABLE patient_shortage_requests ADD COLUMN submitted_at TEXT NOT NULL DEFAULT ''")
 
         rule_cols = {r[1] for r in conn.execute("PRAGMA table_info(provincial_audit_rules)").fetchall()}
         if "popup_type" not in rule_cols:

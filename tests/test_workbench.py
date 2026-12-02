@@ -2527,7 +2527,7 @@ class PharmacyWorkbenchTests(unittest.TestCase):
             self.assertGreater(aud_before["summary"]["monograph_issue_count"], 0)
             self.assertGreater(aud_before["summary"]["grassroots_gap_types"], 0)
             baseline_enabled_rules = aud_before["summary"]["enabled_rules_count"]
-            self.assertGreaterEqual(baseline_enabled_rules, 263)
+            self.assertGreaterEqual(baseline_enabled_rules, 257)
             hits_before = aud_before["summary"]["provincial_rule_hits"]
 
             # 仅省级管理员可增改省级规则，市级越权应 403
@@ -2580,12 +2580,21 @@ class PharmacyWorkbenchTests(unittest.TestCase):
             self.assertGreater(len(syn["top_driver_drugs"]), 0)
             self.assertEqual([t["month"] for t in syn["monthly_trend"]], ["2026-09", "2026-10", "2026-11"])
 
-            # 5. 2.3.3 基本药物配备使用分析
+            # 5. 2.3.3 基本药物配备使用分析（按 2018 版国家基药目录通用名及收录剂型校准）
             ess = prov_client.get("/api/essential-drugs?scope=hubei&month=2026-11").json()
             self.assertGreater(ess["summary"]["equipping_rate_pct"], 50.0)
             self.assertGreater(ess["summary"]["qty_share_pct"], 0.0)
             self.assertEqual(len(ess["by_hospital"]), 6)
             self.assertGreater(len(ess["non_essential_top_drugs"]), 0)
+            non_ess_ids = {d["std_drug_id"] for d in ess["non_essential_top_drugs"]}
+            self.assertTrue(non_ess_ids.issubset({"YP-1003", "YP-1004", "YP-1005", "YP-1008", "YP-1009", "YP-1015"}))
+            first_hosp_drugs = {d["std_drug_id"]: d["is_essential_drug"] for d in ess["by_hospital"][0]["drugs"]}
+            for eid in ("YP-1007", "YP-1012", "YP-1016"):
+                if eid in first_hosp_drugs:
+                    self.assertTrue(first_hosp_drugs[eid], f"{eid} 应属于 2018 版国家基药")
+            for neid in ("YP-1003", "YP-1004", "YP-1005", "YP-1008", "YP-1009", "YP-1015"):
+                if neid in first_hosp_drugs:
+                    self.assertFalse(first_hosp_drugs[neid], f"{neid} 不属于 2018 版国家基药")
 
             # 6. 核对 4 个新固定模板 Skill 同步与 4 个新 MCP 只读工具直调
             boot = prov_client.get("/api/bootstrap").json()
@@ -2722,9 +2731,10 @@ class PharmacyWorkbenchTests(unittest.TestCase):
             self.assertEqual(len(counts_by_org), 6)
             self.assertTrue(all(v == 22 for v in counts_by_org.values()))
 
-            # 2. 处方抽查解除 25 条截断 + 分页接口覆盖全量 3124 条及完整详情字段
+            # 2. 处方抽查：去除早期模拟规则后，默认全部检出均来自第一批重点监控样本（11 例），且分页接口覆盖全量处方及完整详情字段
             aud = prov_client.get("/api/prescription-audit?scope=hubei&month=2026-11").json()
-            self.assertGreater(len(aud["flagged_prescriptions"]), 25)
+            self.assertEqual(len(aud["flagged_prescriptions"]), 11)
+            self.assertTrue(all(it["std_drug_id"].startswith("YP-20") for it in aud["flagged_prescriptions"]))
             sample_pres = aud["flagged_prescriptions"][0]
             for field in (
                 "std_org_id",
@@ -2772,6 +2782,9 @@ class PharmacyWorkbenchTests(unittest.TestCase):
             )
             self.assertEqual(created.status_code, 201)
             new_rule_id = created.json()["item"]["id"]
+
+            aud_with_custom = prov_client.get("/api/prescription-audit?scope=hubei&month=2026-11").json()
+            self.assertGreater(len(aud_with_custom["flagged_prescriptions"]), 25)
 
             edited = prov_client.patch(
                 f"/api/audit-rules/{new_rule_id}",
@@ -2916,10 +2929,11 @@ class PharmacyWorkbenchTests(unittest.TestCase):
         with TestClient(agent_app.app) as client:
             self.assertEqual(client.post("/api/session", json={"scope": "hubei"}).status_code, 200)
 
-            # 1. 全量规则接口：43种第一批药品 + 257条细则 + 6条基层通用 = 263条，含官方文档元数据与 10 类规则类型
+            # 1. 全量规则接口：仅保留《第一批》43种药品 257条细则（已清理早期模拟规则）
             rules_resp = client.get("/api/audit-rules").json()
             items = rules_resp["items"]
-            self.assertEqual(len(items), 263)
+            self.assertEqual(len(items), 257)
+            self.assertEqual(len([r for r in items if r["rule_batch"] == "grassroots_demo"]), 0)
             self.assertEqual(rules_resp["doc_meta"]["drug_count"], 43)
             self.assertIn("不替代药师处方审核主体责任", rules_resp["doc_meta"]["disclaimer"])
             self.assertIn("须由医师修改处方后方可通过", rules_resp["doc_meta"]["popup_setting_note"])
@@ -3118,6 +3132,280 @@ class PharmacyWorkbenchTests(unittest.TestCase):
                 with zipfile.ZipFile(out_docx) as zf:
                     media_pngs = [n for n in zf.namelist() if n.startswith("word/media/") and n.endswith(".png")]
                 self.assertEqual(len(media_pngs), 3)
+
+    def test_58_inline_report_charts_section_placement(self):
+        """验证报告图表不再堆在文末，而是按章节内容语义精准内联到对应正文与表格下方（含流式 SSE charts 事件、多主题组合与 Word 同源顺序）。"""
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from unittest.mock import patch
+        import zipfile
+        from backend import agent_app, charts, redhead_docx
+
+        # 1. 验证交付、用量、缺药、处方需求及月报技能均具备完整图表规格与锚点
+        for sk, tool, min_cnt in (
+            ("delivery-performance-report", "query_delivery_performance", 3),
+            ("usage-anomaly-report", "query_usage_anomaly", 3),
+            ("monthly-redhead-report", "get_locked_monthly_facts", 4),
+            ("adhoc-topic-report", "query_prescription_demand", 3),
+            ("adhoc-topic-report", "query_supply_shortage", 2),
+        ):
+            specs = charts.build_report_charts("hubei", "2026-11", skill=sk, tools_used=[tool])
+            self.assertGreaterEqual(len(specs), min_cnt, msg=f"{sk}/{tool}")
+            for sp in specs:
+                self.assertIn("anchor", sp)
+                self.assertTrue(sp["anchor"].get("heading_keywords"))
+
+        # 2. 验证五大症候群、基本药物、供应商监测报告在 Word 中按对应章节紧贴正文内联嵌图（不再出现「二、可视化数据图表」）
+        facts = analytics.build_monthly_facts("hubei", "2026-11")
+        cases = [
+            (
+                "essential-drug-report",
+                "query_essential_drug_analysis",
+                "\n".join(
+                    [
+                        "# 湖北省基本药物分析报告",
+                        "## 一、基本药物配备与使用总体概况",
+                        "整体基药配备率 68.4%，数量占比 72.6%。",
+                        "## 二、分医疗机构基本药物达标考核表",
+                        "| 医疗机构 | 配备率 |",
+                        "|---|---|",
+                        "| 通城县人民医院 | 68.4% |",
+                        "## 三、分药理大类基药使用结构与近三月走势",
+                        "近三月走势稳中有变。",
+                        "## 四、非基本药物高额/高频使用清单",
+                        "| 药品 | 金额 |",
+                        "|---|---|",
+                        "| 小儿豉翘清热颗粒 | 12050.5 |",
+                        "## 五、基本药物优先配备与合理使用改进建议",
+                        "1. 建议优化中成药基药目录。",
+                    ]
+                ),
+                [
+                    "一、基本药物配备与使用总体概况",
+                    "二、分医疗机构基本药物达标考核表",
+                    "图 1　各医疗机构基药配备率与数量占比对标",
+                    "三、分药理大类基药使用结构与近三月走势",
+                    "图 2　近三月基本药物使用占比走势",
+                    "四、非基本药物高额/高频使用清单",
+                    "图 3　高金额非基本药物使用 Top 5",
+                    "五、基本药物优先配备与合理使用改进建议",
+                ],
+            ),
+            (
+                "syndrome-warning-report",
+                "query_syndrome_warning",
+                "\n".join(
+                    [
+                        "# 五大症候群预警报告",
+                        "## 一、五大症候群总体预警结论与监测口径",
+                        "本期发热呼吸道与腹泻触发预警。",
+                        "## 二、五大症候群监测与分级预警总表",
+                        "| 症候群名称 | 预警等级 |",
+                        "|---|---|",
+                        "| 发热呼吸道 | 红牌高预警 |",
+                        "## 三、重点适应症用药异动（退烧 / 抗病毒 / 止泻）与基层诊断辅助核验",
+                        "退烧药、抗病毒药同比大幅攀升，基层笼统诊断偏高。",
+                        "## 四、区域分化与近三月走势预测",
+                        "2026-09 至 2026-11 呈季节性抬升。",
+                        "## 五、分层防控提示与保供处置建议",
+                        "1. 提前备药。",
+                    ]
+                ),
+                [
+                    "二、五大症候群监测与分级预警总表",
+                    "图 1　五大症候群哨点用药同比增速",
+                    "三、重点适应症用药异动（退烧 / 抗病毒 / 止泻）与基层诊断辅助核验",
+                    "图 2　重点适应症用药（退烧 / 抗病毒 / 止泻）异动与基层诊断核验",
+                    "四、区域分化与近三月走势预测",
+                    "图 3　近三月哨点用药走势与下月推演",
+                    "五、分层防控提示与保供处置建议",
+                ],
+            ),
+        ]
+
+        with TemporaryDirectory() as tmp:
+            for idx, (sk, tool, md_body, ordered_markers) in enumerate(cases):
+                specs = charts.build_report_charts("hubei", "2026-11", skill=sk, tools_used=[tool], facts=facts)
+                out_docx = Path(tmp) / f"inline_{idx}.docx"
+                redhead_docx.render_redhead_docx(
+                    out_docx,
+                    facts,
+                    {
+                        "title": f"内联图表测试-{sk}",
+                        "question": f"生成 {sk}",
+                        "answer": md_body,
+                        "tools_used": [tool],
+                        "report_charts": specs,
+                    },
+                    template_type="plain_report",
+                )
+                with zipfile.ZipFile(out_docx) as zf:
+                    xml = zf.read("word/document.xml").decode("utf-8", errors="ignore")
+                self.assertNotIn("可视化数据图表", xml)
+                positions = [xml.find(m) for m in ordered_markers]
+                self.assertTrue(all(p > 0 for p in positions), msg=f"{sk}: {list(zip(ordered_markers, positions))}")
+                self.assertEqual(positions, sorted(positions), msg=f"{sk} 章节与插图顺序错位: {positions}")
+
+        # 3. 验证 SSE 流式接口会在工具回执后提前推送 event: charts，确保长报告流式生成中即可逐节插图
+        def fake_chat_runner(scope, question, *, skill_hint="adhoc-topic-report", month="2026-11", on_event=None, **kwargs):
+            if on_event:
+                on_event(
+                    {
+                        "type": "tool_result",
+                        "tool": "query_essential_drug_analysis",
+                        "label": "分析国家基本药物配备率与使用占比",
+                        "summary": "已读取基药监测数据",
+                        "args": {"month": month},
+                    }
+                )
+                on_event({"type": "token", "text": "## 二、分医疗机构基本药物达标考核表\n已完成核查。\n## 五、改进建议\n继续巩固。"})
+            return {
+                "question": question,
+                "skill": "essential-drug-report",
+                "skills": ["essential-drug-report"],
+                "answer": "## 二、分医疗机构基本药物达标考核表\n已完成核查。\n## 五、改进建议\n继续巩固。",
+                "tools_used": ["query_essential_drug_analysis"],
+                "trace_steps": [],
+                "monograph_citations": [],
+                "model": "deepseek-flash",
+                "reasoning_effort": "off",
+                "scope": scope,
+                "scope_name": "湖北省卫生健康委员会（试点监测）",
+                "month": month,
+                "_facts": analytics.build_monthly_facts(scope, month),
+            }
+
+        with TestClient(agent_app.app) as client:
+            client.post("/api/session", json={"scope": "hubei"})
+            with patch.object(main, "run_workbuddy_chat", side_effect=fake_chat_runner):
+                resp = client.post(
+                    "/api/agent/chat/stream",
+                    json={
+                        "scope": "hubei",
+                        "month": "2026-11",
+                        "skill_hint": "essential-drug-report",
+                        "skill_hints": ["essential-drug-report"],
+                        "question": "生成全省基药分析报告",
+                        "bypass_cache": True,
+                    },
+                )
+            self.assertEqual(resp.status_code, 200)
+            self.assertIn("event: charts\n", resp.text)
+            self.assertIn("essential_hosp_compare", resp.text)
+            self.assertIn("event: done\n", resp.text)
+
+    def test_59_patient_shortage_submitted_at_and_cross_day_ordering(self):
+        """验证小程序提交缺药单记录真实 submitted_at、跨天倒序不错位，且仍计入 2026-11 月度统计。"""
+        from datetime import datetime as real_datetime
+        from unittest.mock import patch
+
+        self.addCleanup(seed_data.seed_all, force_reset=True)
+
+        class _FixedDatetime(real_datetime):
+            current = real_datetime(2026, 12, 1, 22, 29, 12)
+
+            @classmethod
+            def now(cls, tz=None):
+                return cls.current
+
+        before_nov = analytics.build_monthly_facts("tc_lead", "2026-11")["shortage_kpi"]["registered"]
+        with TestClient(main.app) as patient, TestClient(main.app) as staff:
+            with patch.object(analytics, "datetime", _FixedDatetime):
+                _FixedDatetime.current = real_datetime(2026, 12, 1, 22, 29, 12)
+                older = patient.post(
+                    "/api/miniapp/shortages",
+                    json={
+                        "std_org_id": "tc_lead",
+                        "std_drug_id": "YP-1001",
+                        "patient_alias": "昨日患者",
+                        "contact_phone": "13800000001",
+                        "age_group": "儿童",
+                        "expected_date": "2026-12-10",
+                    },
+                )
+                self.assertEqual(older.status_code, 201)
+                older_item = older.json()["item"]
+
+                _FixedDatetime.current = real_datetime(2026, 12, 2, 9, 15, 0)
+                newer = patient.post(
+                    "/api/miniapp/shortages",
+                    json={
+                        "std_org_id": "tc_lead",
+                        "std_drug_id": "YP-1004",
+                        "patient_alias": "今日患者",
+                        "contact_phone": "13800000002",
+                        "age_group": "儿童",
+                        "expected_date": "2026-12-10",
+                    },
+                )
+                self.assertEqual(newer.status_code, 201)
+                newer_item = newer.json()["item"]
+
+            self.assertEqual(older_item["submitted_at"], "2026-12-01 22:29:12")
+            self.assertEqual(older_item["created_at"], f"{config.SNAPSHOT_DATE} 22:29:12")
+            self.assertEqual(newer_item["submitted_at"], "2026-12-02 09:15:00")
+            self.assertEqual(newer_item["created_at"], f"{config.SNAPSHOT_DATE} 09:15:00")
+
+            # 小程序办理进度：今日 09:15 排在昨日 22:29 之前
+            receipts = patient.get("/api/miniapp/shortages?org_id=tc_lead").json()["items"]
+            self.assertEqual([r["id"] for r in receipts[:2]], [newer_item["id"], older_item["id"]])
+            self.assertEqual(receipts[0]["submitted_at"], "2026-12-02 09:15:00")
+
+            # 医院端 2026-11 列表：实时纳入两单，且今日 09:15 排在昨日 22:29 之前
+            staff.post("/api/session", json={"scope": "tc_lead"}).raise_for_status()
+            hosp_items = staff.get("/api/shortages?scope=tc_lead&month=2026-11").json()["items"]
+            self.assertEqual([r["id"] for r in hosp_items[:2]], [newer_item["id"], older_item["id"]])
+            self.assertEqual(hosp_items[0]["submitted_at"], "2026-12-02 09:15:00")
+            seed_items = [r for r in hosp_items if not r["id"].startswith("PR-LIVE-")]
+            self.assertTrue(seed_items and all(r["submitted_at"] == "" for r in seed_items))
+
+        # 卫健委 2026-11 月度统计实时 +2
+        after_nov = analytics.build_monthly_facts("tc_lead", "2026-11")["shortage_kpi"]["registered"]
+        self.assertEqual(after_nov, before_nov + 2)
+
+    def test_60_patient_shortage_without_age_group(self):
+        """验证小程序不传用药人群（age_group）时正常提交、支持幂等重试且不污染人群统计。"""
+        from uuid import uuid4
+
+        self.addCleanup(seed_data.seed_all, force_reset=True)
+        before_kpi = analytics.build_monthly_facts("tc_lead", "2026-11")["shortage_kpi"]
+        req_uuid = str(uuid4())
+        payload = {
+            "std_org_id": "tc_lead",
+            "std_drug_id": "YP-1001",
+            "patient_alias": "刘雨",
+            "contact_phone": "18625755303",
+            "source_channel": "搜索选药",
+            "requested_qty": 1,
+            "expected_date": "2026-12-24",
+            "client_request_id": req_uuid,
+        }
+        with TestClient(main.app) as patient, TestClient(main.app) as staff:
+            first = patient.post("/api/miniapp/shortages", json=payload)
+            self.assertEqual(first.status_code, 201)
+            created_id = first.json()["item"]["id"]
+
+            # 相同 client_request_id 重试应幂等返回原单，不误报 422
+            retry = patient.post("/api/miniapp/shortages", json=payload)
+            self.assertEqual(retry.status_code, 201)
+            self.assertEqual(retry.json()["item"]["id"], created_id)
+
+            # 非法 age_group 值仍应被 422 拦截
+            invalid = patient.post("/api/miniapp/shortages", json={**payload, "client_request_id": str(uuid4()), "age_group": "未知"})
+            self.assertEqual(invalid.status_code, 422)
+
+            staff.post("/api/session", json={"scope": "tc_lead"}).raise_for_status()
+            hosp_items = staff.get("/api/shortages?scope=tc_lead&month=2026-11").json()["items"]
+            created_row = next(r for r in hosp_items if r["id"] == created_id)
+            self.assertEqual(created_row["age_group"], "")
+
+        after_kpi = analytics.build_monthly_facts("tc_lead", "2026-11")["shortage_kpi"]
+        self.assertEqual(after_kpi["registered"], before_kpi["registered"] + 1)
+        self.assertEqual(after_kpi["pediatric_requests"], before_kpi["pediatric_requests"])
+        self.assertEqual(after_kpi["elderly_requests"], before_kpi["elderly_requests"])
+        matching = analytics.get_surplus_matching("tc_lead")
+        for m in matching["matches"]:
+            self.assertNotIn("", m.get("receiver_age_groups", []))
 
 
 if __name__ == "__main__":

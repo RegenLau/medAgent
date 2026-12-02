@@ -427,6 +427,7 @@ function WorkbenchShell({ route, setRoute, isDark, onToggleTheme }) {
             skills: resolvedSkillIds,
             answer: mdAnswer,
             tools_used: det.tools_used || [],
+            report_charts: det.report_charts || [],
             monograph_citations: [],
             model: det.model || boot?.llm?.model || "deepseek-flash",
             scope: effectiveScope,
@@ -494,6 +495,11 @@ function WorkbenchShell({ route, setRoute, isDark, onToggleTheme }) {
               ...tr,
               statusMsg: ev.label ? `已完成${ev.label}，正在继续分析...` : tr.statusMsg,
               toolEvents: [...tr.toolEvents, ev],
+            }));
+          } else if (ev.type === "charts" && Array.isArray(ev.charts) && ev.charts.length > 0) {
+            updateTurnInThread(threadId, turnId, (tr) => ({
+              ...tr,
+              streamCharts: ev.charts,
             }));
           } else if (ev.type === "token" && ev.text) {
             updateTurnInThread(threadId, turnId, (tr) => ({

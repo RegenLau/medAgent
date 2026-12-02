@@ -117,12 +117,17 @@ export default function CommissionView({
   peerUrls = null,
 }) {
   const [requestedNav, setActiveNav] = useState("chat");
+  const [navResetSeq, setNavResetSeq] = useState(0);
   const [govSubTab, setGovSubTab] = useState("governance");
   const [syndromeTab, setSyndromeTab] = useState("analysis");
   const [essentialTab, setEssentialTab] = useState("analysis");
   const [deliveryTab, setDeliveryTab] = useState("analysis");
   const canView = Boolean(boot?.actor?.permissions?.includes("view_overview"));
   const activeNav = canView ? requestedNav : "chat";
+
+  useEffect(() => {
+    setNavResetSeq((n) => n + 1);
+  }, [scope]);
 
   const [governanceData, setGovernanceData] = useState(null);
   const [auditData, setAuditData] = useState(null);
@@ -642,7 +647,7 @@ export default function CommissionView({
       width: 116,
       render: (_, r) => (
         <span className="tabular-nums">
-          {r.requested_qty}{r.requested_unit} · {r.age_group}
+          {r.requested_qty}{r.requested_unit}{r.age_group ? ` · ${r.age_group}` : ""}
         </span>
       ),
     },
@@ -796,7 +801,7 @@ export default function CommissionView({
               key: "audit",
               label: (
                 <span>
-                  处方双轨抽查
+                  处方抽查
                   <span className="wb-tab-count">{auditData?.flagged_prescriptions?.length ?? 0}</span>
                 </span>
               ),
@@ -934,7 +939,7 @@ export default function CommissionView({
     }
     if (activeNav === "gov-audit" && (govSubTab === "audit" || govSubTab === "rules")) {
       return {
-        label: "生成双轨抽查报告",
+        label: "生成处方抽查报告",
         icon: <FileTextOutlined />,
         onClick: () =>
           triggerAgentReport(
@@ -1005,10 +1010,14 @@ export default function CommissionView({
       activeScopeKey={scope}
       navItems={canView ? navItems : []}
       activeNav={activeNav}
-      onSelectNav={(key) => setActiveNav(key)}
+      onSelectNav={(key) => {
+        setActiveNav(key);
+        setNavResetSeq((n) => n + 1);
+      }}
       onNewChatTask={() => {
         onNewChat?.();
         setActiveNav("chat");
+        setNavResetSeq((n) => n + 1);
       }}
       isNewChatActive={isNewChatActive}
       threads={canView ? threads : []}
@@ -1032,6 +1041,7 @@ export default function CommissionView({
       onToggleTheme={onToggleTheme}
       isChatView={isChatView}
       scrollResetKey={`${activeNav}-${govSubTab}-${syndromeTab}-${essentialTab}-${deliveryTab}-${inventorySubTab}`}
+      navResetSeq={navResetSeq}
       pageTitle={resolvedPageTitle}
       pageTabs={activePageTabs}
       headerExtra={
@@ -1096,7 +1106,7 @@ export default function CommissionView({
         />
       )}
 
-      {/* 模块 1：目录与处方抽查（页头 Tabs 切换：目录治理 / 处方双轨抽查 / 省审方规则库） */}
+      {/* 模块 1：目录与处方抽查（页头 Tabs 切换：目录治理 / 处方抽查 / 省审方规则库） */}
       {activeNav === "gov-audit" && canView && govSubTab === "governance" && (
         <CatalogGovernancePanel
           data={governanceData}

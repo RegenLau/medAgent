@@ -57,7 +57,11 @@ export default function HospitalHomeView({
     };
     return [...shortages]
       .filter((r) => r.status === "待核实" || r.status === "处理中")
-      .sort((a, b) => rank(a) - rank(b) || String(b.created_at || "").localeCompare(String(a.created_at || "")))
+      .sort(
+        (a, b) =>
+          rank(a) - rank(b) ||
+          String(b.submitted_at || b.created_at || "").localeCompare(String(a.submitted_at || a.created_at || ""))
+      )
       .slice(0, 3);
   }, [shortages, isMemberDispenseOnly]);
 
@@ -233,7 +237,7 @@ export default function HospitalHomeView({
                             {item.storage_mode === "cold_chain" && <span className="ha-chip ha-chip--amber">冷链</span>}
                           </div>
                           <div className="ha-home-row-sub">
-                            {item.patient_alias}（{item.age_group}）· 需 {item.requested_qty}{item.requested_unit}
+                            {item.age_group ? `${item.patient_alias}（${item.age_group}）` : item.patient_alias} · 需 {item.requested_qty}{item.requested_unit}
                           </div>
                         </td>
                         <td className="is-num tabular-nums">

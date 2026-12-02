@@ -2029,7 +2029,7 @@ def list_patient_shortages(
     if status:
         sql += " AND r.status = ?"
         params.append(status)
-    sql += " ORDER BY r.created_at DESC"
+    sql += " ORDER BY COALESCE(NULLIF(r.submitted_at, ''), r.created_at) DESC, r.rowid DESC"
     with get_conn() as conn:
         return [dict(r) for r in conn.execute(sql, params)]
 
@@ -2039,7 +2039,7 @@ def create_patient_shortage(
     std_org_id: str,
     std_drug_id: str,
     patient_alias: str,
-    age_group: str,
+    age_group: str = "",
     source_channel: str,
     requested_qty: int,
     expected_date: str,
@@ -2051,6 +2051,7 @@ def create_patient_shortage(
     phone = contact_phone.strip()
     if not re.fullmatch(r"1[3-9][0-9]{9}", phone):
         raise ValueError("请填写可回电的 11 位手机号。")
+    normalized_age_group = age_group if age_group in ("儿童", "成人", "老年") else ""
     req_key = uuid5(NAMESPACE_URL, f"pharmacy-dsh:{owner_hash}:{std_org_id}:{client_request_id}") if owner_hash and client_request_id else uuid4()
     req_id = f"PR-LIVE-{req_key.hex.upper()}"
     with get_conn() as conn:
@@ -2062,7 +2063,7 @@ def create_patient_shortage(
         if existing:
             fields = ("std_org_id", "std_drug_id", "patient_alias", "age_group", "source_channel", "requested_qty", "expected_date", "phone")
             if tuple(existing[k] for k in fields) != (
-                std_org_id, std_drug_id, patient_alias.strip() or "患者**", age_group, source_channel,
+                std_org_id, std_drug_id, patient_alias.strip() or "患者**", normalized_age_group, source_channel,
                 requested_qty, expected_date or "2026-11-30", phone,
             ):
                 raise ValueError("该次提交已登记，请在办理进度中核对原单。")
@@ -2072,17 +2073,18 @@ def create_patient_shortage(
         drug = conn.execute(f"SELECT * FROM {ACTIVE_DRUG_CATALOG} WHERE std_drug_id=?", (std_drug_id,)).fetchone()
         if not drug:
             raise ValueError("所选药品不存在。")
-        now_time = datetime.now().strftime("%H:%M:%S")
-        # 归入演示截止日 2026-11-28，确保立刻反映在 2026-11 月度统计和闭环列表顶部
-        created_at = f"{SNAPSHOT_DATE} {now_time}"
+        now = datetime.now()
+        # created_at 归入演示截止日 2026-11-28 以计入 2026-11 月度统计；submitted_at 保留真实提交时间供小程序与医院端展示排序
+        created_at = f"{SNAPSHOT_DATE} {now.strftime('%H:%M:%S')}"
+        submitted_at = now.strftime("%Y-%m-%d %H:%M:%S")
         req_no = f"QH20261128{uuid4().hex[:12].upper()}"
         conn.execute(
             """
             INSERT INTO patient_shortage_requests(
                 id, request_no, std_org_id, std_drug_id, patient_alias, age_group,
                 source_channel, requested_qty, requested_unit, expected_date, created_at,
-                verify_type, status, resolution_note, pharmacist_reviewed
-            ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,0)
+                submitted_at, verify_type, status, resolution_note, pharmacist_reviewed
+            ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0)
             """,
             (
                 req_id,
@@ -2090,12 +2092,13 @@ def create_patient_shortage(
                 std_org_id,
                 std_drug_id,
                 patient_alias.strip() or "患者**",
-                age_group if age_group in ("儿童", "成人", "老年") else "成人",
+                normalized_age_group,
                 source_channel or "拍药盒OCR",
                 max(1, min(20, int(requested_qty))),
                 drug["pkg_unit"],
                 expected_date or "2026-11-30",
                 created_at,
+                submitted_at,
                 "待核实",
                 "待核实",
                 "",
@@ -3812,13 +3815,7 @@ def _match_provincial_rule(rule: dict[str, Any], pres: dict[str, Any]) -> bool:
             if cat == "皮试要求" and "皮试" in prob:
                 return True
             return False
-        code = rule.get("rule_code", "")
-        if code in ("HB-R01", "HB-R02", "HB-R03", "HB-R04"):
-            return pres["drug_warn_level"] != "合理"
-        if code == "HB-R05":
-            return float(pres["disp_qty"]) >= 2.0 and pres["hosp_level"] == "基层"
-        if code == "HB-R06":
-            return float(pres["disp_qty"]) >= 2.0
+        return pres["drug_warn_level"] != "合理"
     return True
 
 

@@ -1701,7 +1701,7 @@ export default function HospitalView({
                                   {item.storage_mode === "cold_chain" && <span className="ha-chip ha-chip--amber">冷链</span>}
                                 </div>
                                 <div className="ha-cell-sub">
-                                  {item.patient_alias}（{item.age_group}）· 需 {item.requested_qty}{item.requested_unit} · {item.request_no}
+                                  {item.age_group ? `${item.patient_alias}（${item.age_group}）` : item.patient_alias} · 需 {item.requested_qty}{item.requested_unit} · {item.request_no}
                                 </div>
                               </td>
                               <td className="is-right tabular-nums">
@@ -1732,7 +1732,9 @@ export default function HospitalView({
                                 >
                                   {item.status}
                                 </div>
-                                <div className="ha-cell-sub">{String(item.created_at || "").slice(5, 16)}</div>
+                                <div className="ha-cell-sub">
+                                  {String(item.submitted_at || item.created_at || "").slice(5, 16)}
+                                </div>
                               </td>
                               <td className="is-right">
                                 {isMemberDispenseOnly ? (
@@ -2308,7 +2310,7 @@ export default function HospitalView({
                       <span>{selectedReq.dept_name}</span>
                       <span>·</span>
                       <span>
-                        {selectedReq.patient_alias}（{selectedReq.age_group}）
+                        {selectedReq.age_group ? `${selectedReq.patient_alias}（${selectedReq.age_group}）` : selectedReq.patient_alias}
                       </span>
                       {selectedReq.storage_mode === "cold_chain" && <span className="ha-chip ha-chip--amber">2-8℃冷链</span>}
                     </div>

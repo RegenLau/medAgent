@@ -15,7 +15,7 @@ from typing import Any
 from uuid import uuid4
 
 from .analytics import build_monthly_facts, get_monograph_detail
-from .charts import build_report_charts
+from .charts import build_report_charts, hydrate_report_charts_anchors
 from .config import (
     DEFAULT_MONTH,
     DSH_SESSIONS_DIR,
@@ -162,12 +162,15 @@ def thread_session_dir(thread_id: str) -> Path:
 
 
 def _enrich_turn_report_charts(turns: list[dict[str, Any]], scope: str, month: str) -> list[dict[str, Any]]:
-    """为已持久化但尚未携带 report_charts 的历史报告轮次实时补齐对应的确定性图表。"""
+    """为已持久化历史报告轮次实时补齐确定性图表及正文章节锚点元数据。"""
     for tr in turns:
         res = tr.get("result")
         if not isinstance(res, dict) or tr.get("error"):
             continue
-        if res.get("report_charts") is not None:
+        existing_charts = res.get("report_charts")
+        if isinstance(existing_charts, list):
+            if existing_charts:
+                res["report_charts"] = hydrate_report_charts_anchors(existing_charts)
             continue
         try:
             res["report_charts"] = build_report_charts(
@@ -654,6 +657,17 @@ def get_report(job_id: str, scope: str) -> dict[str, Any] | None:
     d["facts"] = json.loads(d.pop("facts_json"))
     d["draft"] = json.loads(d.pop("draft_json")) if d.get("draft_json") else None
     d["tools_used"] = json.loads(d.pop("tools_used_json") or "[]")
+    if d.get("status") == "ready" and d.get("template_type") in ("provincial_monthly", "hospital_monthly"):
+        try:
+            d["report_charts"] = build_report_charts(
+                scope,
+                str(d.get("month") or DEFAULT_MONTH),
+                skill="monthly-redhead-report",
+                tools_used=d["tools_used"],
+                facts=d["facts"],
+            )
+        except Exception:
+            d["report_charts"] = []
     return d
 
 

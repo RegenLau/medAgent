@@ -159,34 +159,40 @@ function chartTypeIcon(type) {
 }
 
 /**
- * 智能体报告正文内联可视化图表组（与导出 Word/PDF 300 DPI 插图共用同一确定性数据源）
+ * 智能体报告正文内联可视化图表组（支持随对应章节内联嵌图与 Word/PDF 300 DPI 同源序号）
  */
-export default function AgentReportCharts({ charts = [] }) {
+export default function AgentReportCharts({ charts = [], inline = false }) {
   const { token } = theme.useToken();
   if (!Array.isArray(charts) || charts.length === 0) return null;
 
   const isSingle = charts.length === 1;
 
   return (
-    <section className="wb-chat-charts-wrap wb-fade-in" aria-label="报告可视化图表">
-      <Flex align="center" justify="space-between" gap={8} style={{ marginBottom: 10 }}>
-        <Flex align="center" gap={6}>
-          <span className="wb-chat-charts-badge">
-            <BarChartOutlined />
-          </span>
-          <Text strong style={{ fontSize: 13 }}>
-            可视化数据图表
+    <section
+      className={`wb-chat-charts-wrap wb-fade-in ${inline ? "is-inline" : ""} ${isSingle ? "is-single-chart" : ""}`}
+      aria-label="报告可视化图表"
+    >
+      {!inline && (
+        <Flex align="center" justify="space-between" gap={8} style={{ marginBottom: 10 }}>
+          <Flex align="center" gap={6}>
+            <span className="wb-chat-charts-badge">
+              <BarChartOutlined />
+            </span>
+            <Text strong style={{ fontSize: 13 }}>
+              可视化数据图表
+            </Text>
+          </Flex>
+          <Text type="secondary" style={{ fontSize: 11.5 }}>
+            基于实时监测数据确定性生成 · 导出 Word / PDF 同步嵌入高清插图
           </Text>
         </Flex>
-        <Text type="secondary" style={{ fontSize: 11.5 }}>
-          基于实时监测数据确定性生成 · 导出 Word / PDF 同步嵌入高清插图
-        </Text>
-      </Flex>
+      )}
 
       <div className={`wb-chat-charts-grid ${isSingle ? "is-single" : ""}`}>
         {charts.map((chart, idx) => {
           const isWide = Boolean(chart.wide) || isSingle || (charts.length % 2 === 1 && idx === charts.length - 1);
           const unit = chart.unit || "";
+          const figLabel = chart.figure_index ? `图 ${chart.figure_index}` : "";
           return (
             <div
               key={chart.id || idx}
@@ -194,7 +200,11 @@ export default function AgentReportCharts({ charts = [] }) {
             >
               <div className="wb-chat-chart-head">
                 <div className="wb-chat-chart-title">
-                  <span className="wb-chat-chart-icon">{chartTypeIcon(chart.type)}</span>
+                  {figLabel ? (
+                    <span className="wb-chat-fig-pill">{figLabel}</span>
+                  ) : (
+                    <span className="wb-chat-chart-icon">{chartTypeIcon(chart.type)}</span>
+                  )}
                   <span>{chart.title}</span>
                 </div>
                 {chart.subtitle && (

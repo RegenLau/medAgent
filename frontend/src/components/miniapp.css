@@ -441,43 +441,6 @@
   border: 0;
 }
 
-/* 用药人群内联单选胶囊 */
-.ma-age-group {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.ma-age-chip {
-  height: 28px;
-  padding: 0 11px;
-  border-radius: 999px;
-  border: 1px solid #eceef4;
-  background: #f6f7fb;
-  color: #5b6275;
-  font-size: 12.5px;
-  font-weight: 500;
-  cursor: pointer;
-  transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease, transform 0.12s ease;
-}
-
-.ma-age-chip:not(.is-active):hover {
-  border-color: #c8cbfa;
-  color: #4f46e5;
-}
-
-.ma-age-chip:active {
-  transform: scale(0.95);
-}
-
-.ma-age-chip.is-active,
-.ma-age-chip.is-active:hover {
-  border-color: #5a52f7;
-  background: #efeefe;
-  color: #544bf5;
-  font-weight: 600;
-}
-
 /* 购药/缺药需求卡片 */
 .ma-demand-card {
   padding: 16px;
@@ -1328,7 +1291,6 @@
 
   .ma-nav-back,
   .ma-progress-pill,
-  .ma-age-chip,
   .ma-add-drug-btn,
   .ma-submit-btn,
   .ma-scan-pill,
@@ -4212,13 +4174,6 @@
 .ma-screen.is-elderly .ma-field-value,
 .ma-screen.is-elderly .ma-clean-input {
   font-size: 20px;
-  font-weight: 600;
-}
-
-.ma-screen.is-elderly .ma-age-chip {
-  height: 38px;
-  padding: 0 13px;
-  font-size: 16.5px;
   font-weight: 600;
 }
 

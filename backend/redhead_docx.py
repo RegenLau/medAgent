@@ -21,6 +21,7 @@ from docx.oxml.ns import qn
 from docx.shared import Cm, Pt, RGBColor
 
 from .charts import (
+    plan_chart_placements,
     render_category_population_chart,
     render_monthly_trend_chart,
     render_report_chart_spec,
@@ -570,15 +571,22 @@ def _clean_md_inline(text: str) -> str:
     return s.strip()
 
 
-def _add_markdown_content(doc: Document, md_text: str) -> None:
-    """将智能体输出的 Markdown 文本（含标题、表格、列表）转为公文级原生 Word 段落与表格。"""
+def _render_markdown_block(
+    doc: Document,
+    md_text: str,
+    *,
+    promote_h2: bool = False,
+    skip_leading_h1: bool = False,
+) -> None:
+    """将单段 Markdown（含标题、表格、引用、列表）转为原生 Word 段落与表格。"""
     import re
 
     lines = str(md_text or "").splitlines()
     i = 0
+    skipped_h1 = False
     while i < len(lines):
         raw = lines[i].strip()
-        if not raw or re.fullmatch(r"-{3,}", raw):
+        if not raw or re.fullmatch(r"[-*_]{3,}", raw):
             i += 1
             continue
         if "|" in raw and i + 1 < len(lines) and re.fullmatch(r"\|?[\s:-]+\|[\s|:-]*", lines[i + 1].strip()):
@@ -593,14 +601,62 @@ def _add_markdown_content(doc: Document, md_text: str) -> None:
             w_each = round(15.6 / max(1, len(headers)), 2)
             _add_data_table(doc, tbl_rows, [w_each] * len(headers), center_from=len(headers))
             continue
-        if raw.startswith("### "):
-            _add_h2(doc, _clean_md_inline(raw[4:]))
-        elif raw.startswith("## ") or raw.startswith("# "):
+        if raw.startswith("# ") and not raw.startswith("## "):
+            if skip_leading_h1 and not skipped_h1:
+                skipped_h1 = True
+                i += 1
+                continue
+            _add_h1(doc, _clean_md_inline(raw[2:]))
+        elif raw.startswith("## ") and not raw.startswith("### "):
+            heading_txt = _clean_md_inline(raw[3:])
+            if promote_h2:
+                _add_h1(doc, heading_txt)
+            else:
+                _add_h2(doc, heading_txt)
+        elif raw.startswith("### ") or raw.startswith("#### "):
             _add_h2(doc, _clean_md_inline(re.sub(r"^#+\s*", "", raw)))
+        elif raw.startswith("> "):
+            _add_body(doc, _clean_md_inline(raw[2:]), indent=False, color=MUTED_RGB, size=10.0)
         else:
             cleaned = _clean_md_inline(re.sub(r"^[-•*]\s+", "• ", raw))
             _add_body(doc, cleaned, indent=not cleaned.startswith(("• ", "1.", "2.", "3.", "4.", "5.")))
         i += 1
+
+
+def _add_markdown_content(
+    doc: Document,
+    md_text: str,
+    *,
+    report_charts: list[dict[str, Any]] | None = None,
+    tmp_dir: Path | None = None,
+    promote_h2: bool = False,
+) -> int:
+    """将智能体输出的 Markdown 文本转为公文级原生 Word，并按章节将对应图表内联嵌入正文下方。"""
+    if not report_charts or tmp_dir is None:
+        _render_markdown_block(doc, md_text, promote_h2=promote_h2, skip_leading_h1=promote_h2)
+        return 0
+
+    plan = plan_chart_placements(md_text, report_charts)
+    sections = plan["sections"]
+    placements = plan["placements"]
+    if not sections:
+        _render_markdown_block(doc, md_text, promote_h2=promote_h2, skip_leading_h1=promote_h2)
+        return 0
+
+    embedded = 0
+    for sec in sections:
+        _render_markdown_block(
+            doc,
+            sec["raw"],
+            promote_h2=promote_h2,
+            skip_leading_h1=(promote_h2 and sec["index"] == 0 and sec["level"] == 1),
+        )
+        for spec in placements.get(sec["index"], []):
+            fig_idx = int(spec.get("figure_index") or (embedded + 1))
+            c_path = render_report_chart_spec(spec, tmp_dir / f"inline_chart_{fig_idx}.png")
+            _add_figure(doc, c_path, f"图 {fig_idx}　{spec.get('title', '监测分析图')}")
+            embedded += 1
+    return embedded
 
 
 def _render_topic_brief(
@@ -617,25 +673,26 @@ def _render_topic_brief(
     question = draft.get("question") or "药事供需与合理用药专题研判"
     _add_doc_title(doc, doc_title, f"专题议题：{question}　｜　范围：{facts.get('scope_name', '')}")
 
-    _add_h1(doc, "一、专题研判结论")
-    _add_markdown_content(doc, draft.get("answer", draft.get("overview", "")))
-
-    key_metrics = draft.get("key_metrics", [])
-    if key_metrics:
-        _add_h1(doc, "二、核心核查数据")
-        rows = [["指标项", "核查结果", "来源说明"]]
-        for m in key_metrics:
-            rows.append([m.get("label", ""), m.get("value", ""), m.get("source", "药事智能体实时工具计算")])
-        _add_data_table(doc, rows, [4.6, 5.4, 5.6], center_from=1)
-
     report_charts = draft.get("report_charts") or []
     with TemporaryDirectory(prefix="dsh-topic-charts-") as tmp:
         tmp_dir = Path(tmp)
-        if report_charts:
-            for idx, spec in enumerate(report_charts[:3], start=1):
-                c_path = render_report_chart_spec(spec, tmp_dir / f"chart_{idx}.png")
-                _add_figure(doc, c_path, f"图 {idx}　{spec.get('title', '监测分析图')}")
-        else:
+        _add_h1(doc, "一、专题研判结论")
+        embedded = _add_markdown_content(
+            doc,
+            draft.get("answer", draft.get("overview", "")),
+            report_charts=report_charts[:4] if report_charts else None,
+            tmp_dir=tmp_dir,
+        )
+
+        key_metrics = draft.get("key_metrics", [])
+        if key_metrics:
+            _add_h1(doc, "二、核心核查数据")
+            rows = [["指标项", "核查结果", "来源说明"]]
+            for m in key_metrics:
+                rows.append([m.get("label", ""), m.get("value", ""), m.get("source", "药事智能体实时工具计算")])
+            _add_data_table(doc, rows, [4.6, 5.4, 5.6], center_from=1)
+
+        if embedded == 0 and not report_charts:
             c1 = render_monthly_trend_chart(facts, tmp_dir / "trend.png")
             c3 = render_risk_restock_chart(facts, tmp_dir / "restock.png")
             _add_figure(doc, c1, "图 1　近三月门急诊用药与缺药登记趋势对照")
@@ -673,7 +730,9 @@ def _render_plain_report(
     facts: dict[str, Any],
     draft: dict[str, Any],
 ) -> None:
-    """渲染无红头版式的普通专业 Word 分析报告（黑灰商务排版，供智能体对话内容直接下载）。"""
+    """渲染无红头版式的普通专业 Word 分析报告（黑灰商务排版，图表按章节内联嵌入对应正文下方）。"""
+    import re
+
     as_of = facts.get("as_of", "2026-11-28")
     scope_name = facts.get("scope_name", "")
     question = draft.get("question") or "药事供需与合理用药分析"
@@ -696,25 +755,26 @@ def _render_plain_report(
 
     _add_body(doc, f"分析问题：{question}", indent=False, color=MUTED_RGB, size=10.5)
 
-    _add_h1(doc, "一、分析结论")
-    _add_markdown_content(
-        doc,
-        sanitize_public_text(
-            draft.get("answer", draft.get("overview", "")),
-            scope=str(facts.get("scope") or ""),
-            scope_name=str(facts.get("scope_name") or ""),
-        ),
+    clean_md = sanitize_public_text(
+        draft.get("answer", draft.get("overview", "")),
+        scope=str(facts.get("scope") or ""),
+        scope_name=str(facts.get("scope_name") or ""),
     )
-
+    has_structured_sections = bool(re.search(r"(?m)^#{2,3}\s*[一二三四五六七八九十]+、", clean_md))
     report_charts = draft.get("report_charts") or []
-    _add_h1(doc, "二、可视化数据图表")
+
     with TemporaryDirectory(prefix="dsh-plain-charts-") as tmp:
         tmp_dir = Path(tmp)
-        if report_charts:
-            for idx, spec in enumerate(report_charts[:3], start=1):
-                c_path = render_report_chart_spec(spec, tmp_dir / f"plain_chart_{idx}.png")
-                _add_figure(doc, c_path, f"图 {idx}　{spec.get('title', '监测分析图')}")
-        else:
+        if not has_structured_sections:
+            _add_h1(doc, "一、分析结论")
+        embedded = _add_markdown_content(
+            doc,
+            clean_md,
+            report_charts=report_charts[:4] if report_charts else None,
+            tmp_dir=tmp_dir,
+            promote_h2=has_structured_sections,
+        )
+        if embedded == 0 and not report_charts:
             c1 = render_monthly_trend_chart(facts, tmp_dir / "trend.png")
             c3 = render_risk_restock_chart(facts, tmp_dir / "restock.png")
             _add_figure(doc, c1, "图 1　近三月门急诊用药与缺药登记趋势对照")
@@ -722,7 +782,7 @@ def _render_plain_report(
 
     key_metrics = draft.get("key_metrics", [])
     if key_metrics:
-        _add_h1(doc, "三、关联核查指标")
+        _add_h1(doc, "附表一　关联核查指标" if has_structured_sections else "二、关联核查指标")
         rows = [["指标项", "核查数值", "数据来源"]]
         for m in key_metrics:
             rows.append([m.get("label", ""), m.get("value", ""), m.get("source", "只读药学工具计算")])
@@ -730,7 +790,12 @@ def _render_plain_report(
 
     citations = draft.get("monograph_citations", [])
     if citations:
-        _add_h1(doc, "四、药品说明书参考依据")
+        heading = (
+            ("附表二　药品说明书参考依据" if key_metrics else "附表一　药品说明书参考依据")
+            if has_structured_sections
+            else ("三、药品说明书参考依据" if key_metrics else "二、药品说明书参考依据")
+        )
+        _add_h1(doc, heading)
         c_rows = [["涉及药品", "说明书栏目", "摘录与修订日期"]]
         for c in citations:
             c_rows.append([c.get("drug", ""), c.get("field", ""), c.get("excerpt", "")])
