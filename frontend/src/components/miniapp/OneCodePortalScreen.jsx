@@ -167,8 +167,13 @@ export default function OneCodePortalScreen({
             type="button"
             className="ma-oc-wx-icon-btn"
             aria-label="退出一码管医疗"
-            title="返回医院药师端"
-            onClick={onExitToHospital}
+            onClick={() => {
+              if (onExitToHospital) {
+                onExitToHospital();
+              } else {
+                onNotify?.("当前已在一码管医疗首页");
+              }
+            }}
           >
             <CloseOutlined style={{ fontSize: 16 }} />
           </button>

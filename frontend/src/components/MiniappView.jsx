@@ -1,7 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Button, Card, Col, Flex, Row, Space, Statistic, Tooltip, Typography, theme } from "antd";
 import {
-  ArrowRightOutlined,
   BankOutlined,
   BarcodeOutlined,
   CameraOutlined,
@@ -656,8 +655,7 @@ export default function MiniappView({
     e?.preventDefault();
     if (submittingRef.current) return;
     if (!selectedOrg) {
-      showInnerToast("请先选择咨询医院");
-      setOrgSheetOpen(true);
+      showInnerToast("未获取到就诊医院，请返回上一页重新进入");
       return;
     }
     if (!patientAlias.trim()) {
@@ -798,9 +796,6 @@ export default function MiniappView({
         </Flex>
 
         <Space size={8} wrap>
-          <Button size="small" type="primary" icon={<MedicineBoxOutlined />} onClick={() => onGoHospital(selectedOrg)}>
-            医院药师端
-          </Button>
           {(serviceMode !== "shortage" || peerUrls?.agent) && (
             <Button
               size="small"
@@ -848,7 +843,6 @@ export default function MiniappView({
                       onOpenOrgPicker={() => setOrgSheetOpen(true)}
                       onEnterShortage={() => setPhoneView("register")}
                       onNotify={showInnerToast}
-                      onExitToHospital={() => onGoHospital(selectedOrg)}
                     />
                   )}
 
@@ -995,21 +989,21 @@ export default function MiniappView({
                             </div>
 
                             <div className="ma-card ma-form-card">
-                              <button
-                                type="button"
-                                className="ma-form-row is-clickable"
-                                onClick={() => setOrgSheetOpen(true)}
-                              >
+                              <div className="ma-form-row">
                                 <span className="ma-field-label">
                                   咨询医院<span className="ma-required">*</span>
                                 </span>
-                                <span className={`ma-field-value ${currentOrgObj ? "" : "is-placeholder"}`}>
-                                  <span className="ma-field-value-text">
-                                    {currentOrgObj ? currentOrgObj.dept_name : "请选择医疗机构"}
-                                  </span>
-                                  <RightOutlined className="ma-field-chevron" />
-                                </span>
-                              </button>
+                                <input
+                                  id="ma-consult-org"
+                                  aria-label="咨询医院"
+                                  className="ma-clean-input is-readonly"
+                                  value={currentOrgObj ? currentOrgObj.dept_name : ""}
+                                  readOnly
+                                  aria-readonly="true"
+                                  tabIndex={-1}
+                                  placeholder="自动带入就诊医院"
+                                />
+                              </div>
 
                               <div className="ma-form-row">
                                 <label htmlFor="ma-patient-alias" className="ma-field-label">
@@ -1983,16 +1977,8 @@ export default function MiniappView({
                   </Col>
                 </Row>
 
-                <Space wrap size={10}>
-                  <Button
-                    type="primary"
-                    icon={<ArrowRightOutlined />}
-                    iconPlacement="end"
-                    onClick={() => onGoHospital(selectedOrg)}
-                  >
-                    进入医院药师端审核
-                  </Button>
-                  {(serviceMode !== "shortage" || peerUrls?.agent) && (
+                {(serviceMode !== "shortage" || peerUrls?.agent) && (
+                  <Space wrap size={10}>
                     <Button
                       icon={<BankOutlined />}
                       onClick={() => {
@@ -2005,8 +1991,8 @@ export default function MiniappView({
                     >
                       {serviceMode === "shortage" ? "打开数智药政智能体 ↗" : "进入卫健委智能体端"}
                     </Button>
-                  )}
-                </Space>
+                  </Space>
+                )}
               </Card>
 
               <Card title="4 条标准演示动线" size="small">

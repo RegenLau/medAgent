@@ -29,6 +29,7 @@ import {
 import {
   ApiOutlined,
   AppstoreOutlined,
+  ArrowLeftOutlined,
   AuditOutlined,
   CheckCircleOutlined,
   CloseCircleOutlined,
@@ -38,17 +39,21 @@ import {
   KeyOutlined,
   LockOutlined,
   LoginOutlined,
+  LogoutOutlined,
+  MoonOutlined,
   PlusOutlined,
   ReloadOutlined,
   SafetyCertificateOutlined,
   SearchOutlined,
+  SunOutlined,
   TeamOutlined,
   UndoOutlined,
+  UserOutlined,
 } from "@ant-design/icons";
-import { api } from "../api";
+import { api, setAdminTicket, setDemoTicket } from "../api";
 import AdminLayout from "./AdminLayout";
 
-const { Text, Paragraph } = Typography;
+const { Text, Paragraph, Title } = Typography;
 
 const PORTAL_LABELS = {
   commission: "省级 / 医共体端",
@@ -99,6 +104,12 @@ export default function AdminOpsView({
   peerUrls = null,
 }) {
   const { token } = theme.useToken();
+  const [adminAuthed, setAdminAuthed] = useState(Boolean(boot?.admin_authenticated));
+  const [adminUsername, setAdminUsername] = useState(boot?.admin_username || "");
+  const [loginSubmitting, setLoginSubmitting] = useState(false);
+  const [loginError, setLoginError] = useState("");
+  const [loggingOut, setLoggingOut] = useState(false);
+  const [loginForm] = Form.useForm();
   const [activeNav, setActiveNav] = useState("overview");
   const [accessTab, setAccessTab] = useState("accounts");
   const [skillsTab, setSkillsTab] = useState("catalog");
@@ -198,7 +209,55 @@ export default function AdminOpsView({
     ];
   }, [orgs, boot?.commission_scopes]);
 
+  useEffect(() => {
+    if (typeof boot?.admin_authenticated === "boolean") {
+      setAdminAuthed(boot.admin_authenticated);
+      setAdminUsername(boot.admin_username || "");
+    }
+  }, [boot?.admin_authenticated, boot?.admin_username]);
+
+  const handleAdminLogin = async (values) => {
+    const username = String(values?.username || "").trim();
+    const password = String(values?.password || "");
+    if (!username || !password) return;
+    setLoginSubmitting(true);
+    setLoginError("");
+    try {
+      const res = await api.adminLogin(username, password);
+      setAdminTicket(res.admin_ticket || "");
+      if (res.session_ticket) setDemoTicket(res.session_ticket);
+      setAdminUsername(res.username || username);
+      setAdminAuthed(true);
+      loginForm.resetFields(["password"]);
+      onToast?.("已登录运营后台。", "success");
+      onDataChanged?.();
+    } catch (e) {
+      setLoginError(e.message || "账号或密码错误，请重新输入。");
+    } finally {
+      setLoginSubmitting(false);
+    }
+  };
+
+  const handleAdminLogout = async () => {
+    setLoggingOut(true);
+    try {
+      await api.adminLogout();
+    } catch {
+      // 忽略网络异常，确保本地登出态生效
+    } finally {
+      setAdminTicket("");
+      setAdminAuthed(false);
+      setAdminUsername("");
+      setLoginError("");
+      setOverview(null);
+      setLoggingOut(false);
+      onToast?.("已退出运营后台登录。", "info");
+      onDataChanged?.();
+    }
+  };
+
   const loadAll = useCallback(async () => {
+    if (!adminAuthed) return;
     setLoading(true);
     try {
       const tasks = [api.adminOverview()];
@@ -254,15 +313,23 @@ export default function AdminOpsView({
       }
       if (audRes) setAuditLogs(audRes.items || []);
     } catch (e) {
-      onToast?.(e.message, "error");
+      if (e?.status === 401) {
+        setAdminTicket("");
+        setAdminAuthed(false);
+        setLoginError("登录状态已失效，请重新登录。");
+      } else {
+        onToast?.(e.message, "error");
+      }
     } finally {
       setLoading(false);
     }
-  }, [canManageAccounts, canManageSkills, canViewAudit, auditCategory, auditResult, auditQuery, runtimeForm, onToast]);
+  }, [adminAuthed, canManageAccounts, canManageSkills, canViewAudit, auditCategory, auditResult, auditQuery, runtimeForm, onToast]);
 
   useEffect(() => {
-    loadAll();
-  }, [loadAll, refreshKey]);
+    if (adminAuthed) {
+      loadAll();
+    }
+  }, [adminAuthed, loadAll, refreshKey]);
 
   const filteredAccounts = useMemo(() => {
     const q = accQuery.trim().toLowerCase();
@@ -682,13 +749,151 @@ export default function AdminOpsView({
   const kpi = overview?.kpi;
   const rt = runtime || overview?.runtime;
 
+  if (!adminAuthed) {
+    return (
+      <div
+        style={{
+          minHeight: "100vh",
+          display: "flex",
+          flexDirection: "column",
+          background: token.colorBgLayout,
+          color: token.colorText,
+        }}
+      >
+        <Flex
+          justify="space-between"
+          align="center"
+          style={{
+            padding: "14px 24px",
+            borderBottom: `1px solid ${token.colorBorderSecondary}`,
+            background: token.colorBgContainer,
+          }}
+        >
+          <Flex align="center" gap={10}>
+            <img
+              src="/icons/agent-icon.png"
+              alt="数智药政智能体"
+              width={26}
+              height={26}
+              style={{ display: "block", borderRadius: 6 }}
+            />
+            <Text strong style={{ fontSize: 15 }}>
+              {serviceMode === "agent" ? "数智药政智能体" : "湖北省药事工作台"} · 运营后台
+            </Text>
+          </Flex>
+          <Space size={8}>
+            <Button
+              size="small"
+              icon={<ArrowLeftOutlined />}
+              onClick={() => onSwitchOrganization?.("commission", "hubei")}
+            >
+              返回省级工作台
+            </Button>
+            <Tooltip title={isDark ? "切换浅色模式" : "切换深色模式"}>
+              <Button size="small" icon={isDark ? <SunOutlined /> : <MoonOutlined />} onClick={onToggleTheme} />
+            </Tooltip>
+          </Space>
+        </Flex>
+
+        <Flex flex={1} align="center" justify="center" style={{ padding: 24 }}>
+          <Card
+            style={{
+              width: "100%",
+              maxWidth: 400,
+              borderRadius: 12,
+              boxShadow: isDark ? "0 12px 32px rgba(0, 0, 0, 0.42)" : "0 10px 30px rgba(15, 23, 42, 0.08)",
+            }}
+            styles={{ body: { padding: "28px 28px 24px" } }}
+          >
+            <Flex vertical align="center" gap={10} style={{ marginBottom: 22 }}>
+              <div
+                style={{
+                  width: 44,
+                  height: 44,
+                  borderRadius: 12,
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  background: isDark ? "rgba(59, 130, 246, 0.16)" : "rgba(22, 119, 255, 0.1)",
+                  color: token.colorPrimary,
+                  fontSize: 20,
+                }}
+              >
+                <LockOutlined />
+              </div>
+              <Title level={4} style={{ margin: 0 }}>
+                运营后台登录
+              </Title>
+            </Flex>
+
+            {loginError && (
+              <Alert
+                type="error"
+                showIcon
+                message={loginError}
+                style={{ marginBottom: 16 }}
+              />
+            )}
+
+            <Form
+              form={loginForm}
+              layout="vertical"
+              onFinish={handleAdminLogin}
+              requiredMark={false}
+              autoComplete="on"
+            >
+              <Form.Item
+                name="username"
+                label="管理员账号"
+                rules={[{ required: true, message: "请输入管理员账号" }]}
+              >
+                <Input
+                  prefix={<UserOutlined style={{ color: token.colorTextTertiary }} />}
+                  placeholder="请输入管理员账号"
+                  autoComplete="username"
+                  size="large"
+                  autoFocus
+                />
+              </Form.Item>
+
+              <Form.Item
+                name="password"
+                label="登录密码"
+                rules={[{ required: true, message: "请输入登录密码" }]}
+              >
+                <Input.Password
+                  prefix={<LockOutlined style={{ color: token.colorTextTertiary }} />}
+                  placeholder="请输入登录密码"
+                  autoComplete="current-password"
+                  size="large"
+                />
+              </Form.Item>
+
+              <Form.Item style={{ marginBottom: 8, marginTop: 20 }}>
+                <Button
+                  type="primary"
+                  htmlType="submit"
+                  size="large"
+                  block
+                  loading={loginSubmitting}
+                >
+                  登录运营后台
+                </Button>
+              </Form.Item>
+            </Form>
+          </Card>
+        </Flex>
+      </div>
+    );
+  }
+
   return (
     <AdminLayout
       portal="admin"
       serviceMode={serviceMode}
       peerUrls={peerUrls}
       brandTitle={serviceMode === "agent" ? "数智药政智能体" : "湖北省药事工作台"}
-      actorLabel="平台运营后台"
+      actorLabel={adminUsername ? `运营后台 · ${adminUsername}` : "平台运营后台"}
       orgs={orgs}
       activeScopeKey="hubei"
       navItems={navItems}
@@ -714,6 +919,14 @@ export default function AdminOpsView({
               前往医院药师端
             </Button>
           )}
+          <Button
+            className="wb-topbar-pill-btn"
+            icon={<LogoutOutlined />}
+            loading={loggingOut}
+            onClick={handleAdminLogout}
+          >
+            退出登录
+          </Button>
         </Space>
       }
       isDark={isDark}

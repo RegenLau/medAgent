@@ -421,6 +421,16 @@
   color: #a6abb8;
 }
 
+.ma-clean-input.is-readonly {
+  color: #4e5466;
+  cursor: default;
+  caret-color: transparent;
+  pointer-events: none;
+  user-select: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .ma-date-field {
   position: relative;
   flex: 1;
@@ -1246,7 +1256,7 @@
 
 /* 焦点可见性 */
 .ma-screen button:focus-visible,
-.ma-screen input:focus-visible {
+.ma-screen input:not([readonly]):focus-visible {
   outline: 2px solid #5a52f7;
   outline-offset: 2px;
 }

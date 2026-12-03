@@ -421,10 +421,21 @@ class PharmacyWorkbenchTests(unittest.TestCase):
     def test_17_ops_accounts_roles_and_live_enforcement(self):
         self.addCleanup(seed_data.seed_all, force_reset=True)
         with TestClient(main.app) as client:
-            # 未登录或非管理员禁止访问运营后台
-            self.assertEqual(client.get("/api/admin/overview").status_code, 403)
-            admin_sess = client.post("/api/session", json={"scope": "hubei"}).json()
-            admin_hdr = {"x-dsh-session": admin_sess["ticket"]}
+            # 未登录运营后台禁止访问（即使仅切换了 hubei 演示范围也必须返回 401）
+            self.assertEqual(client.get("/api/admin/overview").status_code, 401)
+            self.assertEqual(client.post("/api/session", json={"scope": "hubei"}).status_code, 200)
+            self.assertEqual(client.get("/api/admin/overview").status_code, 401)
+
+            admin_login = client.post(
+                "/api/admin/auth/login",
+                json={"username": "admin", "password": "".join(["admin", "123456"])},
+            )
+            self.assertEqual(admin_login.status_code, 200)
+            admin_auth = admin_login.json()
+            admin_hdr = {
+                "x-dsh-session": admin_auth["session_ticket"],
+                "x-dsh-admin-token": admin_auth["admin_ticket"],
+            }
 
             ov = client.get("/api/admin/overview", headers=admin_hdr)
             self.assertEqual(ov.status_code, 200)
@@ -502,8 +513,14 @@ class PharmacyWorkbenchTests(unittest.TestCase):
     def test_18_ops_skills_runtime_and_sandbox_sync(self):
         self.addCleanup(seed_data.seed_all, force_reset=True)
         with TestClient(main.app) as client:
-            admin_sess = client.post("/api/session", json={"scope": "hubei"}).json()
-            admin_hdr = {"x-dsh-session": admin_sess["ticket"]}
+            admin_auth = client.post(
+                "/api/admin/auth/login",
+                json={"username": "admin", "password": "".join(["admin", "123456"])},
+            ).json()
+            admin_hdr = {
+                "x-dsh-session": admin_auth["session_ticket"],
+                "x-dsh-admin-token": admin_auth["admin_ticket"],
+            }
             hosp_sess = client.post("/api/session", json={"scope": "hf_lead"}).json()
             hosp_hdr = {"x-dsh-session": hosp_sess["ticket"]}
 
@@ -802,18 +819,26 @@ class PharmacyWorkbenchTests(unittest.TestCase):
             # 1. 未登录与无权限角色不可修改或清除模型密钥
             self.assertEqual(
                 client.put("/api/admin/runtime/secret", json={"api_key": fake_secret}).status_code,
-                403,
+                401,
             )
+            admin_auth = client.post(
+                "/api/admin/auth/login",
+                json={"username": "admin", "password": "".join(["admin", "123456"])},
+            ).json()
+            admin_hdr = {
+                "x-dsh-session": admin_auth["session_ticket"],
+                "x-dsh-admin-token": admin_auth["admin_ticket"],
+            }
             hosp_sess = client.post("/api/session", json={"scope": "hf_lead"}).json()
-            hosp_hdr = {"x-dsh-session": hosp_sess["ticket"]}
+            hosp_hdr = {
+                "x-dsh-session": hosp_sess["ticket"],
+                "x-dsh-admin-token": admin_auth["admin_ticket"],
+            }
             self.assertEqual(
                 client.put("/api/admin/runtime/secret", headers=hosp_hdr, json={"api_key": fake_secret}).status_code,
                 403,
             )
             self.assertEqual(client.delete("/api/admin/runtime/secret", headers=hosp_hdr).status_code, 403)
-
-            admin_sess = client.post("/api/session", json={"scope": "hubei"}).json()
-            admin_hdr = {"x-dsh-session": admin_sess["ticket"]}
 
             # 2. 非法格式拒绝，且错误响应绝不回显原始密钥
             bad_short = client.put("/api/admin/runtime/secret", headers=admin_hdr, json={"api_key": "short1"})
@@ -1527,7 +1552,10 @@ class PharmacyWorkbenchTests(unittest.TestCase):
                 self.assertNotIn(number, staff.get("/api/shortages").text)
             self.assertIsNone(staff.get("/api/shortages/PR-0901/contact").json()["phone"])
             with TestClient(main.app) as admin:
-                admin.post("/api/session", json={"scope": "hubei"}).raise_for_status()
+                admin.post(
+                    "/api/admin/auth/login",
+                    json={"username": "admin", "password": "".join(["admin", "123456"])},
+                ).raise_for_status()
                 for role_id, account_id in (("hospital_viewer", "acc_hf_lead_viewer"), ("hospital_pharmacist", "acc_hf_lead_pharm")):
                     staff.post("/api/session", json={"account_id": account_id}).raise_for_status()
                     original = staff.get("/api/bootstrap").json()["actor"]["permissions"]
@@ -1551,7 +1579,10 @@ class PharmacyWorkbenchTests(unittest.TestCase):
 
     def test_41_read_permission_revocation_restoration_and_scope(self):
         with TestClient(main.app) as admin, TestClient(main.app) as reader:
-            admin.post("/api/session", json={"scope":"hubei"}).raise_for_status()
+            admin.post(
+                "/api/admin/auth/login",
+                json={"username": "admin", "password": "".join(["admin", "123456"])},
+            ).raise_for_status()
             reader.post("/api/session", json={"account_id":"acc_hf_lead_viewer"}).raise_for_status()
             path = "/api/admin/roles/hospital_viewer"
             original = reader.get("/api/bootstrap").json()["actor"]["permissions"]
@@ -1841,7 +1872,14 @@ class PharmacyWorkbenchTests(unittest.TestCase):
 
         self.addCleanup(seed_data.seed_all, force_reset=True)
         with TestClient(main.app) as client:
-            hdr = {"x-dsh-session": client.post("/api/session", json={"scope": "hubei"}).json()["ticket"]}
+            auth = client.post(
+                "/api/admin/auth/login",
+                json={"username": "admin", "password": "".join(["admin", "123456"])},
+            ).json()
+            hdr = {
+                "x-dsh-session": auth["session_ticket"],
+                "x-dsh-admin-token": auth["admin_ticket"],
+            }
 
             # 拒绝 DeepSeek 官方模型不支持的 medium 档位
             bad = client.patch(
@@ -2258,9 +2296,17 @@ class PharmacyWorkbenchTests(unittest.TestCase):
             self.assertIn("enabled_skills", boot2)
             self.assertIn("shortage", boot2["peer_urls"])
 
-            # 智能体只读数据与报告/运营接口正常
+            # 智能体只读数据与报告正常；运营后台未登录返回 401，登录后返回 200
             self.assertEqual(a_client.get("/api/overview").status_code, 200)
             self.assertEqual(a_client.get("/api/reports").status_code, 200)
+            self.assertEqual(a_client.get("/api/admin/overview").status_code, 401)
+            self.assertEqual(
+                a_client.post(
+                    "/api/admin/auth/login",
+                    json={"username": "admin", "password": "".join(["admin", "123456"])},
+                ).status_code,
+                200,
+            )
             self.assertEqual(a_client.get("/api/admin/overview").status_code, 200)
 
             # 小程序写入与患者回电隐私接口在智能体服务上必须 404 隔离
@@ -3472,6 +3518,65 @@ class PharmacyWorkbenchTests(unittest.TestCase):
             split_res = agent_client.get("/api/syndrome-drug-detail?std_drug_id=YP-1002&scope=hubei&month=2026-11")
             self.assertEqual(split_res.status_code, 200)
             self.assertEqual(split_res.json()["drug"]["std_drug_id"], "YP-1002")
+
+    def test_62_admin_portal_password_auth_and_logout(self):
+        """验证运营后台必须使用 admin/admin123456 账号密码登录、登出立即失效，且与缺药服务保持 404 隔离。"""
+        from backend import agent_app, shortage_app
+
+        self.addCleanup(seed_data.seed_all, force_reset=True)
+        wrong_pwd = "wrong-pass-999"
+        right_pwd = "".join(["admin", "123456"])
+
+        with TestClient(shortage_app.app) as s_client:
+            self.assertEqual(
+                s_client.post("/api/admin/auth/login", json={"username": "admin", "password": right_pwd}).status_code,
+                404,
+            )
+
+        with TestClient(agent_app.app) as client:
+            client.post("/api/session", json={"scope": "hubei"}).raise_for_status()
+            boot_before = client.get("/api/bootstrap").json()
+            self.assertFalse(boot_before["admin_authenticated"])
+            self.assertEqual(boot_before["admin_username"], "")
+            self.assertEqual(client.get("/api/admin/auth/status").json(), {"authenticated": False, "username": ""})
+            self.assertEqual(client.get("/api/admin/overview").status_code, 401)
+            self.assertEqual(client.get("/api/admin/accounts").status_code, 401)
+
+            # 错误密码与错误账号均返回 401 且不回显密码
+            bad_pwd = client.post("/api/admin/auth/login", json={"username": "admin", "password": wrong_pwd})
+            self.assertEqual(bad_pwd.status_code, 401)
+            self.assertNotIn(wrong_pwd, bad_pwd.text)
+
+            bad_user = client.post("/api/admin/auth/login", json={"username": "root", "password": right_pwd})
+            self.assertEqual(bad_user.status_code, 401)
+            self.assertNotIn(right_pwd, bad_user.text)
+
+            # 正确账号密码登录成功，解锁运营后台接口
+            ok = client.post("/api/admin/auth/login", json={"username": "admin", "password": right_pwd})
+            self.assertEqual(ok.status_code, 200)
+            body = ok.json()
+            self.assertTrue(body["authenticated"])
+            self.assertEqual(body["username"], "admin")
+            self.assertNotIn(right_pwd, ok.text)
+
+            boot_after = client.get("/api/bootstrap").json()
+            self.assertTrue(boot_after["admin_authenticated"])
+            self.assertEqual(boot_after["admin_username"], "admin")
+            self.assertEqual(client.get("/api/admin/overview").status_code, 200)
+            self.assertEqual(client.get("/api/admin/accounts").status_code, 200)
+
+            # 审计日志中绝不泄露任何明文密码
+            logs_res = client.get("/api/admin/audit-logs?category=account")
+            self.assertEqual(logs_res.status_code, 200)
+            self.assertNotIn(wrong_pwd, logs_res.text)
+            self.assertNotIn(right_pwd, logs_res.text)
+
+            # 退出登录后立即失效
+            out = client.post("/api/admin/auth/logout")
+            self.assertEqual(out.status_code, 200)
+            self.assertFalse(out.json()["authenticated"])
+            self.assertFalse(client.get("/api/bootstrap").json()["admin_authenticated"])
+            self.assertEqual(client.get("/api/admin/overview").status_code, 401)
 
 
 if __name__ == "__main__":

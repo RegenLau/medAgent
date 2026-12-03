@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import json
 import os
 import tempfile
@@ -273,3 +275,37 @@ def get_llm_settings() -> dict[str, str | bool]:
         "base_url": base_url,
         "deployment_mode": "省内私有本地算力" if is_local_endpoint else "DeepSeek API（支持一键切换省内本地算力）",
     }
+
+
+DEFAULT_ADMIN_USERNAME = "admin"
+_ADMIN_PASSWORD_SALT = b"pharmacy-dsh-ops-admin-v1"
+_ADMIN_PASSWORD_ITERATIONS = 120_000
+_DEFAULT_ADMIN_PASSWORD_HASH = "abc5b84217055588bbd11b6bd7bffc9dbaee1e773e92ac87d3a4a7711b4604fb"
+
+
+def verify_admin_credentials(username: str, password: str) -> bool:
+    """校验运营后台管理员账号密码（支持环境变量覆盖，默认账号 admin）。"""
+    local = dotenv_values(ROOT / ".env") if (ROOT / ".env").is_file() else {}
+    expected_user = (
+        os.environ.get("ADMIN_LOGIN_USERNAME")
+        or local.get("ADMIN_LOGIN_USERNAME")
+        or DEFAULT_ADMIN_USERNAME
+    ).strip()
+    env_password = (
+        os.environ.get("ADMIN_LOGIN_PASSWORD")
+        or local.get("ADMIN_LOGIN_PASSWORD")
+        or ""
+    )
+    user_ok = hmac.compare_digest((username or "").strip(), expected_user)
+    raw_pwd = password or ""
+    if env_password:
+        pass_ok = hmac.compare_digest(raw_pwd, env_password)
+    else:
+        derived = hashlib.pbkdf2_hmac(
+            "sha256",
+            raw_pwd.encode("utf-8"),
+            _ADMIN_PASSWORD_SALT,
+            _ADMIN_PASSWORD_ITERATIONS,
+        ).hex()
+        pass_ok = hmac.compare_digest(derived, _DEFAULT_ADMIN_PASSWORD_HASH)
+    return user_ok and pass_ok

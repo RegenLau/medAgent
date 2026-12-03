@@ -1,6 +1,7 @@
 /** 后端 REST 与 SSE 流式 API 客户端。 */
 
 let sessionTicket = "";
+let adminTicket = "";
 
 export function currentDemoTicket() {
   return sessionTicket;
@@ -8,6 +9,10 @@ export function currentDemoTicket() {
 
 export function setDemoTicket(ticket) {
   sessionTicket = ticket;
+}
+
+export function setAdminTicket(ticket) {
+  adminTicket = ticket || "";
 }
 
 function extractErrorMessage(data, fallback) {
@@ -42,6 +47,7 @@ async function request(url, options = {}) {
     headers: {
       "Content-Type": "application/json",
       "x-dsh-session": sessionTicket,
+      ...(adminTicket ? { "x-dsh-admin-token": adminTicket } : {}),
       ...(options.headers || {}),
     },
   });
@@ -53,7 +59,9 @@ async function request(url, options = {}) {
     data = { detail: text };
   }
   if (!res.ok) {
-    throw new Error(extractErrorMessage(data, `请求失败（HTTP ${res.status}）`));
+    const err = new Error(extractErrorMessage(data, `请求失败（HTTP ${res.status}）`));
+    err.status = res.status;
+    throw err;
   }
   return data;
 }
@@ -117,6 +125,11 @@ export const api = {
     return request("/api/session", { method: "POST", body: JSON.stringify(body) });
   },
   resetDemo: () => request("/api/demo/reset", { method: "POST" }),
+
+  adminAuthStatus: () => request("/api/admin/auth/status"),
+  adminLogin: (username, password) =>
+    request("/api/admin/auth/login", { method: "POST", body: JSON.stringify({ username, password }) }),
+  adminLogout: () => request("/api/admin/auth/logout", { method: "POST" }),
 
   adminOverview: () => request("/api/admin/overview"),
   adminAccounts: ({ scopeId = "", roleId = "", status = "", query = "" } = {}) =>

@@ -11,6 +11,7 @@ import hmac
 import os
 import secrets
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -44,6 +45,9 @@ from .seed_data import seed_all
 DEMO_LOCK = threading.RLock()
 ACTIVE_CHATS: set[str] = set()
 COOKIE_NAME = "pharmacy_dsh_session"
+ADMIN_AUTH_COOKIE = "pharmacy_dsh_admin_auth"
+ADMIN_AUTH_HEADER = "x-dsh-admin-token"
+ADMIN_AUTH_TTL_SECONDS = 12 * 3600
 _ENV_SIGNING = os.environ.get("PHARMACY_SIGNING_KEY", "").strip()
 SIGNING_KEY = _ENV_SIGNING.encode("utf-8") if _ENV_SIGNING else secrets.token_bytes(32)
 
@@ -103,6 +107,37 @@ def install_security_middleware(app: FastAPI) -> None:
 def _sign(payload: str) -> str:
     mac = hmac.new(SIGNING_KEY, payload.encode(), hashlib.sha256).hexdigest()
     return f"{payload}.{mac}"
+
+
+def issue_admin_token(username: str) -> str:
+    return _sign(f"admin_auth|{username.strip()}|{int(time.time())}")
+
+
+def current_admin_login(req: Request) -> str | None:
+    raw = req.headers.get(ADMIN_AUTH_HEADER) or req.cookies.get(ADMIN_AUTH_COOKIE, "")
+    if not raw:
+        return None
+    payload, sep, _ = raw.rpartition(".")
+    if not sep or not payload or not secrets.compare_digest(raw.encode(), _sign(payload).encode()):
+        return None
+    parts = payload.split("|")
+    if len(parts) != 3 or parts[0] != "admin_auth" or not parts[1]:
+        return None
+    try:
+        issued_at = int(parts[2])
+    except ValueError:
+        return None
+    now = int(time.time())
+    if issued_at > now + 60 or now - issued_at > ADMIN_AUTH_TTL_SECONDS:
+        return None
+    return parts[1]
+
+
+def require_admin_auth(req: Request) -> str:
+    username = current_admin_login(req)
+    if not username:
+        raise HTTPException(401, "请先使用管理员账号密码登录运营后台。")
+    return username
 
 
 def _valid_identities() -> set[str]:
@@ -231,7 +266,7 @@ def register_base_routes(
         return {"status": "ok", "service": service_name, "service_mode": service_mode}
 
     @app.get("/api/bootstrap")
-    def bootstrap(actor_ctx: dict[str, Any] = Depends(current_actor_ctx)):
+    def bootstrap(req: Request, actor_ctx: dict[str, Any] = Depends(current_actor_ctx)):
         actor = str(actor_ctx["scope"])
         portal = _portal_for_scope(actor)
         orgs = analytics.list_orgs()
@@ -249,6 +284,7 @@ def register_base_routes(
             "privacy_notice": "门急诊处方明细 idCardNo 已执行不可逆脱敏，仅留年龄段与性别用于供需分析",
         }
         if include_agent_meta:
+            admin_user = current_admin_login(req)
             llm = ops_service.get_effective_llm_settings()
             chat_skills = ops_service.list_skills(portal=portal, only_enabled=True, category="chat")
             all_enabled = ops_service.list_skills(portal=portal, only_enabled=True)
@@ -267,6 +303,8 @@ def register_base_routes(
             ]
             payload.update(
                 {
+                    "admin_authenticated": bool(admin_user),
+                    "admin_username": admin_user or "",
                     "accounts_preview": accounts,
                     "llm": {
                         "key_configured": llm["key_configured"],

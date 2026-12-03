@@ -14,26 +14,37 @@ import time
 from pathlib import Path
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, Response, UploadFile
 from fastapi.responses import FileResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, SecretStr
 from sse_starlette.sse import EventSourceResponse
 
 from .. import analytics, charts, dsh_agent, office_service, ops_service, report_service
-from ..config import DEFAULT_MONTH, MONTHS, PROVINCE_SCOPE, VALID_REASONING_EFFORTS
+from ..config import DEFAULT_MONTH, MONTHS, PROVINCE_SCOPE, VALID_REASONING_EFFORTS, verify_admin_credentials
 from ..db import get_conn
 from ..seed_data import seed_all
 from ..service_common import (
     ACTIVE_CHATS,
+    ADMIN_AUTH_COOKIE,
+    COOKIE_NAME,
     DEMO_LOCK,
     _portal_for_scope,
+    _sign,
     current_actor_ctx,
+    current_admin_login,
+    issue_admin_token,
     overview_actor,
+    require_admin_auth,
     require_permission,
     staff_scope,
 )
 
 agent_router = APIRouter()
+
+
+class AdminLoginRequest(BaseModel):
+    username: str = Field(min_length=1, max_length=64)
+    password: SecretStr
 
 
 class AdminAccountCreate(BaseModel):
@@ -1339,6 +1350,78 @@ def download_sample(filename: str, actor: str = Depends(overview_actor), snapsho
 # ---------------- Operations & Governance Admin APIs ----------------
 
 
+def _require_admin_actor(
+    req: Request,
+    actor_ctx: dict[str, Any] = Depends(current_actor_ctx),
+) -> dict[str, Any]:
+    require_admin_auth(req)
+    return actor_ctx
+
+
+@agent_router.get("/api/admin/auth/status")
+def admin_auth_status(req: Request):
+    username = current_admin_login(req)
+    return {"authenticated": bool(username), "username": username or ""}
+
+
+@agent_router.post("/api/admin/auth/login")
+def admin_auth_login(
+    body: AdminLoginRequest,
+    response: Response,
+    actor_ctx: dict[str, Any] = Depends(current_actor_ctx),
+):
+    username = body.username.strip()
+    if not verify_admin_credentials(username, body.password.get_secret_value()):
+        ops_service.record_audit_log(
+            actor_ctx=actor_ctx,
+            category="account",
+            action="登录运营后台",
+            target=username or "unknown",
+            result="blocked",
+            detail={"reason": "invalid_credentials"},
+        )
+        raise HTTPException(401, "账号或密码错误，请重新输入。")
+
+    admin_token = issue_admin_token(username)
+    session_token = _sign(PROVINCE_SCOPE)
+    admin_actor = ops_service.resolve_actor_context(PROVINCE_SCOPE)
+    response.set_cookie(ADMIN_AUTH_COOKIE, admin_token, httponly=True, samesite="strict")
+    response.set_cookie(COOKIE_NAME, session_token, httponly=True, samesite="strict")
+    ops_service.record_audit_log(
+        actor_ctx=admin_actor,
+        category="account",
+        action="登录运营后台",
+        target=username,
+        result="success",
+    )
+    return {
+        "authenticated": True,
+        "username": username,
+        "admin_ticket": admin_token,
+        "session_ticket": session_token,
+        "actor": admin_actor,
+    }
+
+
+@agent_router.post("/api/admin/auth/logout")
+def admin_auth_logout(
+    req: Request,
+    response: Response,
+    actor_ctx: dict[str, Any] = Depends(current_actor_ctx),
+):
+    prev_user = current_admin_login(req)
+    response.delete_cookie(ADMIN_AUTH_COOKIE, httponly=True, samesite="strict")
+    if prev_user:
+        ops_service.record_audit_log(
+            actor_ctx=actor_ctx,
+            category="account",
+            action="退出运营后台",
+            target=prev_user,
+            result="success",
+        )
+    return {"authenticated": False}
+
+
 def _require_any_admin_perm(actor_ctx: dict[str, Any], target: str) -> None:
     if actor_ctx["scope"] == "patient":
         raise HTTPException(403, "请先选择平台运营管理员身份。")
@@ -1356,7 +1439,7 @@ def _require_any_admin_perm(actor_ctx: dict[str, Any], target: str) -> None:
 
 
 @agent_router.get("/api/admin/overview")
-def admin_overview(actor_ctx: dict[str, Any] = Depends(current_actor_ctx)):
+def admin_overview(actor_ctx: dict[str, Any] = Depends(_require_admin_actor)):
     _require_any_admin_perm(actor_ctx, "/api/admin/overview")
     return ops_service.get_ops_overview()
 
@@ -1367,14 +1450,14 @@ def admin_list_accounts(
     role_id: str = "",
     status: str = "",
     query: str = "",
-    actor_ctx: dict[str, Any] = Depends(current_actor_ctx),
+    actor_ctx: dict[str, Any] = Depends(_require_admin_actor),
 ):
     require_permission(actor_ctx, "manage_accounts", category="account", action="查询账号列表", target="ops_accounts")
     return {"items": ops_service.list_accounts(scope_id=scope_id, role_id=role_id, status=status, query=query)}
 
 
 @agent_router.post("/api/admin/accounts", status_code=201)
-def admin_create_account(body: AdminAccountCreate, actor_ctx: dict[str, Any] = Depends(current_actor_ctx)):
+def admin_create_account(body: AdminAccountCreate, actor_ctx: dict[str, Any] = Depends(_require_admin_actor)):
     require_permission(actor_ctx, "manage_accounts", category="account", action="新建运营账号", target=body.username)
     try:
         item = ops_service.create_account(
@@ -1394,7 +1477,7 @@ def admin_create_account(body: AdminAccountCreate, actor_ctx: dict[str, Any] = D
 def admin_update_account(
     account_id: str,
     body: AdminAccountUpdate,
-    actor_ctx: dict[str, Any] = Depends(current_actor_ctx),
+    actor_ctx: dict[str, Any] = Depends(_require_admin_actor),
 ):
     require_permission(actor_ctx, "manage_accounts", category="account", action="更新账号配置", target=account_id)
     try:
@@ -1413,7 +1496,7 @@ def admin_update_account(
 
 
 @agent_router.delete("/api/admin/accounts/{account_id}")
-def admin_delete_account(account_id: str, actor_ctx: dict[str, Any] = Depends(current_actor_ctx)):
+def admin_delete_account(account_id: str, actor_ctx: dict[str, Any] = Depends(_require_admin_actor)):
     require_permission(actor_ctx, "manage_accounts", category="account", action="删除账号", target=account_id)
     try:
         ops_service.delete_account(account_id, actor_ctx=actor_ctx)
@@ -1423,7 +1506,7 @@ def admin_delete_account(account_id: str, actor_ctx: dict[str, Any] = Depends(cu
 
 
 @agent_router.get("/api/admin/roles")
-def admin_list_roles(actor_ctx: dict[str, Any] = Depends(current_actor_ctx)):
+def admin_list_roles(actor_ctx: dict[str, Any] = Depends(_require_admin_actor)):
     require_permission(actor_ctx, "manage_accounts", category="role", action="查询角色权限矩阵", target="ops_roles")
     return {
         "items": ops_service.list_roles(),
@@ -1432,7 +1515,7 @@ def admin_list_roles(actor_ctx: dict[str, Any] = Depends(current_actor_ctx)):
 
 
 @agent_router.patch("/api/admin/roles/{role_id}")
-def admin_update_role(role_id: str, body: AdminRoleUpdate, actor_ctx: dict[str, Any] = Depends(current_actor_ctx)):
+def admin_update_role(role_id: str, body: AdminRoleUpdate, actor_ctx: dict[str, Any] = Depends(_require_admin_actor)):
     require_permission(actor_ctx, "manage_accounts", category="role", action="更新角色权限", target=role_id)
     try:
         item = ops_service.update_role_permissions(
@@ -1448,13 +1531,13 @@ def admin_update_role(role_id: str, body: AdminRoleUpdate, actor_ctx: dict[str, 
 
 
 @agent_router.get("/api/admin/orgs")
-def admin_list_orgs(actor_ctx: dict[str, Any] = Depends(current_actor_ctx)):
+def admin_list_orgs(actor_ctx: dict[str, Any] = Depends(_require_admin_actor)):
     require_permission(actor_ctx, "manage_accounts", category="org", action="查询机构三源映射", target="orgs")
     return {"items": ops_service.list_orgs_mapping()}
 
 
 @agent_router.patch("/api/admin/orgs/{std_org_id}")
-def admin_update_org(std_org_id: str, body: AdminOrgUpdate, actor_ctx: dict[str, Any] = Depends(current_actor_ctx)):
+def admin_update_org(std_org_id: str, body: AdminOrgUpdate, actor_ctx: dict[str, Any] = Depends(_require_admin_actor)):
     require_permission(actor_ctx, "manage_accounts", category="org", action="维护机构三源映射", target=std_org_id)
     try:
         item = ops_service.update_org_mapping(
@@ -1470,7 +1553,7 @@ def admin_update_org(std_org_id: str, body: AdminOrgUpdate, actor_ctx: dict[str,
 
 
 @agent_router.get("/api/admin/skills")
-def admin_list_skills(actor_ctx: dict[str, Any] = Depends(current_actor_ctx)):
+def admin_list_skills(actor_ctx: dict[str, Any] = Depends(_require_admin_actor)):
     require_permission(actor_ctx, "manage_skills", category="skill", action="查询技能列表", target="ops_skills")
     return {
         "items": ops_service.list_skills(),
@@ -1479,7 +1562,7 @@ def admin_list_skills(actor_ctx: dict[str, Any] = Depends(current_actor_ctx)):
 
 
 @agent_router.post("/api/admin/skills", status_code=201)
-def admin_create_skill(body: AdminSkillCreate, actor_ctx: dict[str, Any] = Depends(current_actor_ctx)):
+def admin_create_skill(body: AdminSkillCreate, actor_ctx: dict[str, Any] = Depends(_require_admin_actor)):
     require_permission(actor_ctx, "manage_skills", category="skill", action="新建自定义技能", target=body.skill_id)
     try:
         item = ops_service.create_skill(
@@ -1501,7 +1584,7 @@ def admin_create_skill(body: AdminSkillCreate, actor_ctx: dict[str, Any] = Depen
 
 
 @agent_router.patch("/api/admin/skills/{skill_id}")
-def admin_update_skill(skill_id: str, body: AdminSkillUpdate, actor_ctx: dict[str, Any] = Depends(current_actor_ctx)):
+def admin_update_skill(skill_id: str, body: AdminSkillUpdate, actor_ctx: dict[str, Any] = Depends(_require_admin_actor)):
     require_permission(actor_ctx, "manage_skills", category="skill", action="更新技能配置", target=skill_id)
     try:
         item = ops_service.update_skill(
@@ -1522,7 +1605,7 @@ def admin_update_skill(skill_id: str, body: AdminSkillUpdate, actor_ctx: dict[st
 
 
 @agent_router.post("/api/admin/skills/{skill_id}/reset")
-def admin_reset_skill(skill_id: str, actor_ctx: dict[str, Any] = Depends(current_actor_ctx)):
+def admin_reset_skill(skill_id: str, actor_ctx: dict[str, Any] = Depends(_require_admin_actor)):
     require_permission(actor_ctx, "manage_skills", category="skill", action="恢复技能默认配置", target=skill_id)
     try:
         item = ops_service.reset_builtin_skill(skill_id, actor_ctx=actor_ctx)
@@ -1532,7 +1615,7 @@ def admin_reset_skill(skill_id: str, actor_ctx: dict[str, Any] = Depends(current
 
 
 @agent_router.delete("/api/admin/skills/{skill_id}")
-def admin_delete_skill(skill_id: str, actor_ctx: dict[str, Any] = Depends(current_actor_ctx)):
+def admin_delete_skill(skill_id: str, actor_ctx: dict[str, Any] = Depends(_require_admin_actor)):
     require_permission(actor_ctx, "manage_skills", category="skill", action="删除自定义技能", target=skill_id)
     try:
         ops_service.delete_skill(skill_id, actor_ctx=actor_ctx)
@@ -1542,13 +1625,13 @@ def admin_delete_skill(skill_id: str, actor_ctx: dict[str, Any] = Depends(curren
 
 
 @agent_router.get("/api/admin/runtime")
-def admin_get_runtime(actor_ctx: dict[str, Any] = Depends(current_actor_ctx)):
+def admin_get_runtime(actor_ctx: dict[str, Any] = Depends(_require_admin_actor)):
     require_permission(actor_ctx, "manage_skills", category="runtime", action="查看模型配置", target="ops_runtime")
     return ops_service.get_runtime_config_public()
 
 
 @agent_router.patch("/api/admin/runtime")
-def admin_update_runtime(body: AdminRuntimeUpdate, actor_ctx: dict[str, Any] = Depends(current_actor_ctx)):
+def admin_update_runtime(body: AdminRuntimeUpdate, actor_ctx: dict[str, Any] = Depends(_require_admin_actor)):
     require_permission(actor_ctx, "manage_skills", category="runtime", action="更新模型与沙箱配置", target=body.model or "default")
     try:
         return ops_service.update_runtime_config(
@@ -1564,13 +1647,13 @@ def admin_update_runtime(body: AdminRuntimeUpdate, actor_ctx: dict[str, Any] = D
 
 
 @agent_router.get("/api/admin/office/status")
-def admin_office_status(actor_ctx: dict[str, Any] = Depends(current_actor_ctx)):
+def admin_office_status(actor_ctx: dict[str, Any] = Depends(_require_admin_actor)):
     require_permission(actor_ctx, "manage_skills", category="runtime", action="查看本地 Office 引擎状态", target="office_engine")
     return office_service.get_office_status()
 
 
 @agent_router.post("/api/admin/office/install")
-def admin_office_install(actor_ctx: dict[str, Any] = Depends(current_actor_ctx)):
+def admin_office_install(actor_ctx: dict[str, Any] = Depends(_require_admin_actor)):
     require_permission(actor_ctx, "manage_skills", category="runtime", action="初始化本地 Office 离线引擎", target="office_engine")
     try:
         status = office_service.ensure_office_downloaded()
@@ -1598,7 +1681,7 @@ def admin_office_install(actor_ctx: dict[str, Any] = Depends(current_actor_ctx))
 @agent_router.put("/api/admin/runtime/secret")
 def admin_update_runtime_secret(
     body: AdminRuntimeSecretUpdate,
-    actor_ctx: dict[str, Any] = Depends(current_actor_ctx),
+    actor_ctx: dict[str, Any] = Depends(_require_admin_actor),
 ):
     require_permission(actor_ctx, "manage_skills", category="runtime", action="配置模型密钥", target="llm_secrets")
     try:
@@ -1608,13 +1691,13 @@ def admin_update_runtime_secret(
 
 
 @agent_router.delete("/api/admin/runtime/secret")
-def admin_clear_runtime_secret(actor_ctx: dict[str, Any] = Depends(current_actor_ctx)):
+def admin_clear_runtime_secret(actor_ctx: dict[str, Any] = Depends(_require_admin_actor)):
     require_permission(actor_ctx, "manage_skills", category="runtime", action="清除运营后台模型密钥", target="llm_secrets")
     return ops_service.clear_runtime_secret(actor_ctx=actor_ctx)
 
 
 @agent_router.post("/api/admin/runtime/test")
-def admin_test_runtime(actor_ctx: dict[str, Any] = Depends(current_actor_ctx)):
+def admin_test_runtime(actor_ctx: dict[str, Any] = Depends(_require_admin_actor)):
     require_permission(actor_ctx, "manage_skills", category="runtime", action="执行模型连通性检测", target="ops_runtime")
     return ops_service.test_runtime_connectivity(actor_ctx)
 
@@ -1625,7 +1708,7 @@ def admin_audit_logs(
     result: str = "",
     query: str = "",
     limit: int = Query(default=120, ge=1, le=300),
-    actor_ctx: dict[str, Any] = Depends(current_actor_ctx),
+    actor_ctx: dict[str, Any] = Depends(_require_admin_actor),
 ):
     require_permission(actor_ctx, "view_audit_log", category="system", action="查询审计日志", target="ops_audit_logs")
     return {"items": ops_service.list_audit_logs(category=category, result=result, query=query, limit=limit)}
