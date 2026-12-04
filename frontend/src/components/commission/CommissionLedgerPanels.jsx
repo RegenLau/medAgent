@@ -1,5 +1,6 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
+  Alert,
   Button,
   Card,
   Col,
@@ -7,7 +8,9 @@ import {
   Drawer,
   Empty,
   Flex,
+  Form,
   Input,
+  Modal,
   Progress,
   Radio,
   Row,
@@ -25,10 +28,13 @@ import {
   EnvironmentOutlined,
   FileTextOutlined,
   LineChartOutlined,
+  MailOutlined,
   RightOutlined,
   RiseOutlined,
+  SafetyCertificateOutlined,
   SearchOutlined,
 } from "@ant-design/icons";
+import { api } from "../../api";
 import { SubPageHeader, useSubPageReset } from "../SubPageContext";
 import { MultiLineTrendChart, SectionTitle } from "./CommissionCharts";
 
@@ -68,9 +74,18 @@ function fmtSignedDiff(val, unit = "") {
 }
 
 /**
- * 卫健委数据台账 · Tab 1：供应商配送履约监测（页头双页签：可视化分析 / 企业与督办明细）
+ * 卫健委数据台账 · 配送企业监管（基于省招采子系统直连数据，支持月度/季度统计与医保/药监通报推送）
  */
-export function DeliveryLedgerPanel({ data, loading, activeTab = "analysis", onSwitchTab }) {
+export function DeliveryLedgerPanel({
+  data,
+  scope = "hubei",
+  period = "month",
+  onChangePeriod,
+  loading,
+  activeTab = "analysis",
+  onSwitchTab,
+  onToast,
+}) {
   const { token } = theme.useToken();
   const [detailSubView, setDetailSubView] = useState("companies");
   const [companySortMode, setCompanySortMode] = useState("default");
@@ -78,11 +93,65 @@ export function DeliveryLedgerPanel({ data, loading, activeTab = "analysis", onS
   const [orderQuery, setOrderQuery] = useState("");
   const [selectedCompany, setSelectedCompany] = useState(null);
   const [selectedAlertOrder, setSelectedAlertOrder] = useState(null);
+  const [dispatchModalOpen, setDispatchModalOpen] = useState(false);
+  const [dispatchSubmitting, setDispatchSubmitting] = useState(false);
+  const [dispatchData, setDispatchData] = useState({ default_recipients: [], items: [] });
+  const [dispatchForm] = Form.useForm();
 
   useSubPageReset(() => {
     setSelectedCompany(null);
     setSelectedAlertOrder(null);
   });
+
+  useEffect(() => {
+    let active = true;
+    api
+      .deliveryDispatches(scope)
+      .then((res) => {
+        if (active && res) setDispatchData(res);
+      })
+      .catch(() => {
+        // 忽略首次静默加载错误
+      });
+    return () => {
+      active = false;
+    };
+  }, [scope]);
+
+  const handleOpenDispatchModal = () => {
+    const firstRec = dispatchData.default_recipients?.[0] || {
+      dept: "湖北省医疗保障局（医药价格和招标采购处）",
+      email: "jgzcc@ybj.hubei.gov.cn",
+      default_format: "pdf",
+    };
+    const pLabel = period === "quarter" ? "2026-Q4" : data?.month || "2026-11";
+    dispatchForm.setFieldsValue({
+      period_label: pLabel,
+      recipient_dept: firstRec.dept,
+      recipient_email: firstRec.email,
+      format_type: firstRec.default_format || "pdf",
+      schedule_mode: period === "quarter" ? "quarterly_auto" : "manual",
+      report_title: `${data?.scope_name || "湖北省"} ${pLabel} 配送企业履约监管通报`,
+      note: "依据省医药招采子系统订单与入库验收数据核算，供医保、药监协同监管。",
+    });
+    setDispatchModalOpen(true);
+  };
+
+  const handleSubmitDispatch = async () => {
+    try {
+      const vals = await dispatchForm.validateFields();
+      setDispatchSubmitting(true);
+      await api.createDeliveryDispatch({ ...vals, scope });
+      const refreshed = await api.deliveryDispatches(scope);
+      if (refreshed) setDispatchData(refreshed);
+      onToast?.(`已推送通报至 ${vals.recipient_dept}（${vals.recipient_email}）`, "success");
+      setDispatchModalOpen(false);
+    } catch (err) {
+      if (err?.message) onToast?.(err.message, "error");
+    } finally {
+      setDispatchSubmitting(false);
+    }
+  };
 
   const kpi = data?.kpi || {};
   const byCompany = data?.by_company || [];
@@ -371,6 +440,41 @@ export function DeliveryLedgerPanel({ data, loading, activeTab = "analysis", onS
     <>
       <div style={{ display: selectedCompany ? "none" : undefined }}>
         <Space orientation="vertical" size={16} style={{ width: "100%" }}>
+          <Card size="small">
+            <Flex justify="space-between" align="center" wrap="wrap" gap={10}>
+              <Flex align="center" gap={8} wrap="wrap">
+                <Tag color="blue" icon={<SafetyCertificateOutlined />} style={{ marginInlineEnd: 0 }}>
+                  数据溯源：{data?.data_source_meta?.source_name || "湖北省医药招采子系统直连"}
+                </Tag>
+                <Text type="secondary" style={{ fontSize: 12 }}>
+                  按招采下单与入库验收时间自动核算，支持按单追溯核验
+                </Text>
+              </Flex>
+              <Flex align="center" gap={8} wrap="wrap">
+                <Radio.Group
+                  size="small"
+                  optionType="button"
+                  buttonStyle="solid"
+                  value={period}
+                  onChange={(e) => onChangePeriod?.(e.target.value)}
+                  options={[
+                    { value: "month", label: `月度（${data?.month || "2026-11"}）` },
+                    { value: "quarter", label: "季度汇总（近三月）" },
+                  ]}
+                />
+                <Button
+                  size="small"
+                  type="primary"
+                  ghost
+                  icon={<MailOutlined />}
+                  onClick={handleOpenDispatchModal}
+                >
+                  推送通报给医保 / 药监（{dispatchData.items?.length || 0}）
+                </Button>
+              </Flex>
+            </Flex>
+          </Card>
+
           {activeTab === "analysis" ? (
         <>
           <div className="wb-kpi-strip">
@@ -654,7 +758,7 @@ export function DeliveryLedgerPanel({ data, loading, activeTab = "analysis", onS
         <>
           <SubPageHeader
             breadcrumbs={[
-              { label: "供应商监测", onClick: () => setSelectedCompany(null) },
+              { label: "配送企业监管", onClick: () => setSelectedCompany(null) },
               { label: deliveryTabLabel, onClick: () => setSelectedCompany(null) },
               { label: `${selectedCompany.company_name} 履约明细` },
             ]}
@@ -751,8 +855,10 @@ export function DeliveryLedgerPanel({ data, loading, activeTab = "analysis", onS
       >
         {selectedAlertOrder && (
           <Descriptions size="small" column={2} bordered>
-            <Descriptions.Item label="采购单号">{selectedAlertOrder.order_no}</Descriptions.Item>
-            <Descriptions.Item label="下单日期">{selectedAlertOrder.order_date}</Descriptions.Item>
+            <Descriptions.Item label="招采订单号">{selectedAlertOrder.order_no}</Descriptions.Item>
+            <Descriptions.Item label="招采下单日期">{selectedAlertOrder.order_date}</Descriptions.Item>
+            <Descriptions.Item label="承诺送达日期">{selectedAlertOrder.expected_delivery_date || "—"}</Descriptions.Item>
+            <Descriptions.Item label="实际入库验收">{selectedAlertOrder.actual_delivery_date || "尚未入库"}</Descriptions.Item>
             <Descriptions.Item label="医疗机构" span={2}>
               {selectedAlertOrder.hospital}（{selectedAlertOrder.city_name} · {selectedAlertOrder.county_name}）
             </Descriptions.Item>
@@ -785,6 +891,115 @@ export function DeliveryLedgerPanel({ data, loading, activeTab = "analysis", onS
           </Descriptions>
         )}
       </Drawer>
+
+      <Modal
+        open={dispatchModalOpen}
+        width={680}
+        title="推送配送企业监管通报（省医保局 / 省药监局）"
+        okText="确认发送并留痕"
+        confirmLoading={dispatchSubmitting}
+        onOk={handleSubmitDispatch}
+        onCancel={() => setDispatchModalOpen(false)}
+      >
+        <Space orientation="vertical" size={14} style={{ width: "100%" }}>
+          <Alert
+            type="info"
+            showIcon
+            title="支持按季度自动发送或即时邮件推送 Word / PDF 通报"
+            description="数据依据湖北省医药招采子系统订单与入库记录核算；正式专网环境对接卫健委内网邮件服务直推指定协同部门邮箱。"
+          />
+          <Flex gap={6} wrap="wrap">
+            {(dispatchData.default_recipients || []).map((rec) => (
+              <Button
+                key={rec.email}
+                size="small"
+                onClick={() =>
+                  dispatchForm.setFieldsValue({
+                    recipient_dept: rec.dept,
+                    recipient_email: rec.email,
+                    format_type: rec.default_format || "pdf",
+                  })
+                }
+              >
+                填入：{rec.dept.split("（")[0]}
+              </Button>
+            ))}
+          </Flex>
+          <Form form={dispatchForm} layout="vertical" size="small">
+            <Row gutter={12}>
+              <Col span={12}>
+                <Form.Item name="recipient_dept" label="接收协同部门" rules={[{ required: true, message: "请填写接收部门" }]}>
+                  <Input placeholder="如：湖北省医疗保障局（医药价格和招标采购处）" />
+                </Form.Item>
+              </Col>
+              <Col span={12}>
+                <Form.Item name="recipient_email" label="接收政务邮箱" rules={[{ required: true, message: "请填写接收邮箱" }]}>
+                  <Input placeholder="如：jgzcc@ybj.hubei.gov.cn" />
+                </Form.Item>
+              </Col>
+            </Row>
+            <Row gutter={12}>
+              <Col span={8}>
+                <Form.Item name="period_label" label="通报周期" rules={[{ required: true }]}>
+                  <Input placeholder="2026-Q4" />
+                </Form.Item>
+              </Col>
+              <Col span={8}>
+                <Form.Item name="format_type" label="附件格式">
+                  <Select
+                    options={[
+                      { value: "pdf", label: "PDF 正式通报" },
+                      { value: "docx", label: "Word 可编辑版" },
+                    ]}
+                  />
+                </Form.Item>
+              </Col>
+              <Col span={8}>
+                <Form.Item name="schedule_mode" label="发送方式">
+                  <Select
+                    options={[
+                      { value: "manual", label: "立即发送一次" },
+                      { value: "quarterly_auto", label: "立即发送 + 每季自动推送" },
+                    ]}
+                  />
+                </Form.Item>
+              </Col>
+            </Row>
+            <Form.Item name="report_title" label="通报标题">
+              <Input />
+            </Form.Item>
+            <Form.Item name="note" label="附言说明">
+              <Input.TextArea rows={2} />
+            </Form.Item>
+          </Form>
+
+          {(dispatchData.items || []).length > 0 && (
+            <div>
+              <Text strong style={{ fontSize: 12.5, display: "block", marginBottom: 6 }}>
+                最近推送记录（{dispatchData.items.length} 条）
+              </Text>
+              <Table
+                size="small"
+                rowKey="id"
+                pagination={false}
+                scroll={{ y: 150 }}
+                dataSource={dispatchData.items}
+                columns={[
+                  { title: "周期", dataIndex: "period_label", width: 78 },
+                  { title: "接收部门", dataIndex: "recipient_dept", ellipsis: true },
+                  { title: "邮箱", dataIndex: "recipient_email", width: 170, ellipsis: true },
+                  {
+                    title: "状态",
+                    dataIndex: "status",
+                    width: 146,
+                    render: (v) => <Tag color="success" style={{ marginInlineEnd: 0, fontSize: 11 }}>{v}</Tag>,
+                  },
+                ]}
+              />
+            </div>
+          )}
+        </Space>
+      </Modal>
     </>
   );
 }

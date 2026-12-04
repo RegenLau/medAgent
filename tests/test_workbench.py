@@ -3578,6 +3578,406 @@ class PharmacyWorkbenchTests(unittest.TestCase):
             self.assertFalse(client.get("/api/bootstrap").json()["admin_authenticated"])
             self.assertEqual(client.get("/api/admin/overview").status_code, 401)
 
+    def test_63_miniapp_evidence_pickup_timeline_and_stage_simulation(self):
+        """验证小程序患者凭证上传、取药方式、5节点流程时间轴、右侧状态回传模拟与会话隔离。"""
+        import base64
+        from uuid import uuid4
+
+        from backend import agent_app, shortage_app
+
+        self.addCleanup(seed_data.seed_all, force_reset=True)
+        # 1x1 合法 PNG 像素字节
+        tiny_png = base64.b64decode(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+        )
+
+        with TestClient(agent_app.app) as a_client:
+            self.assertEqual(a_client.get("/api/miniapp/evidence/demo/rx").status_code, 404)
+            self.assertEqual(
+                a_client.post("/api/miniapp/shortages/PR-1/simulate-stage", json={"stage": "ready_notify"}).status_code,
+                404,
+            )
+
+        with TestClient(shortage_app.app) as patient_a, TestClient(shortage_app.app) as patient_b:
+            # 1. 演示凭证 SVG 可直接预览
+            for kind in ("rx", "diagnosis", "record"):
+                demo_res = patient_a.get(f"/api/miniapp/evidence/demo/{kind}")
+                self.assertEqual(demo_res.status_code, 200)
+                self.assertIn("image/svg+xml", demo_res.headers.get("content-type", ""))
+
+            # 2. 患者 A 上传凭证图片，患者 A 可访问、患者 B 被 403 拦截
+            up = patient_a.post(
+                "/api/miniapp/evidence",
+                files={"file": ("rx_photo.png", tiny_png, "image/png")},
+                data={"kind": "处方单"},
+            )
+            self.assertEqual(up.status_code, 201)
+            ev = up.json()["item"]
+            self.assertTrue(ev["id"].endswith(".png"))
+            self.assertEqual(ev["kind"], "处方单")
+            self.assertEqual(patient_a.get(ev["url"]).status_code, 200)
+            self.assertEqual(patient_b.get(ev["url"]).status_code, 403)
+
+            # 3. 患者 A 提交缺药登记（邮寄上门 + 凭证 + 取药地址）
+            phone = "13800138999"
+            created = patient_a.post(
+                "/api/miniapp/shortages",
+                json={
+                    "std_org_id": "tc_ms",
+                    "std_drug_id": "YP-1004",
+                    "patient_alias": "陈先生",
+                    "age_group": "儿童",
+                    "source_channel": "拍处方解析",
+                    "requested_qty": 2,
+                    "expected_date": "2026-12-06",
+                    "contact_phone": phone,
+                    "pickup_method": "邮寄上门",
+                    "delivery_address": "湖北省咸宁市通城县麦市镇健康路88号",
+                    "evidence_files": [ev],
+                    "client_request_id": str(uuid4()),
+                },
+            )
+            self.assertEqual(created.status_code, 201)
+            item = created.json()["item"]
+            req_id = item["id"]
+            self.assertEqual(item["pickup_method"], "邮寄上门")
+            self.assertEqual(item["delivery_address"], "湖北省咸宁市通城县麦市镇健康路88号")
+            self.assertEqual(len(item["evidence_files"]), 1)
+            self.assertEqual(item["workflow_stage"], "submitted")
+            self.assertEqual(len(item["workflow_timeline"]), 5)
+            # 隐私边界：患者回执绝不回显手机号或院内库存
+            self.assertNotIn(phone, created.text)
+            self.assertNotIn("current_stock", item)
+
+            # 4. 患者 B 越权模拟推进患者 A 的单据 -> 403/404 拦截
+            blocked = patient_b.post(
+                f"/api/miniapp/shortages/{req_id}/simulate-stage",
+                json={"stage": "lead_approved_transfer"},
+            )
+            self.assertIn(blocked.status_code, (403, 404))
+
+            # 5. 患者 A 使用右侧状态回传模拟按钮顺序推进全流程闭环
+            for stage, exp_status in (
+                ("lead_approved_transfer", "处理中"),
+                ("grassroots_in_stock", "处理中"),
+                ("ready_notify", "已满足"),
+            ):
+                sim = patient_a.post(
+                    f"/api/miniapp/shortages/{req_id}/simulate-stage",
+                    json={"stage": stage},
+                )
+                self.assertEqual(sim.status_code, 200)
+                updated = sim.json()["item"]
+                self.assertEqual(updated["workflow_stage"], stage)
+                self.assertEqual(updated["status"], exp_status)
+                self.assertEqual(len(updated["workflow_timeline"]), 5)
+                self.assertNotIn(phone, sim.text)
+
+            # 6. 验证另一分支（临采采购 + 审核不通过）
+            created_2 = patient_a.post(
+                "/api/miniapp/shortages",
+                json={
+                    "std_org_id": "tc_lead",
+                    "std_drug_id": "YP-1001",
+                    "patient_alias": "王阿姨",
+                    "source_channel": "搜索选药",
+                    "requested_qty": 1,
+                    "expected_date": "2026-12-06",
+                    "contact_phone": "13911112222",
+                    "pickup_method": "村卫生室取药",
+                    "delivery_address": "麦市镇中心村卫生室",
+                    "client_request_id": str(uuid4()),
+                },
+            )
+            self.assertEqual(created_2.status_code, 201)
+            req_id_2 = created_2.json()["item"]["id"]
+            sim_procure = patient_a.post(
+                f"/api/miniapp/shortages/{req_id_2}/simulate-stage",
+                json={"stage": "lead_approved_procure"},
+            )
+            self.assertEqual(sim_procure.status_code, 200)
+            self.assertEqual(sim_procure.json()["item"]["workflow_stage"], "lead_approved_procure")
+            self.assertEqual(sim_procure.json()["item"]["status"], "处理中")
+            self.assertIn("紧急采购", sim_procure.json()["item"]["resolution_note"])
+            sim_reject = patient_a.post(
+                f"/api/miniapp/shortages/{req_id_2}/simulate-stage",
+                json={"stage": "rejected", "custom_note": "处方超期需重新开具"},
+            )
+            self.assertEqual(sim_reject.status_code, 200)
+            self.assertEqual(sim_reject.json()["item"]["workflow_stage"], "rejected")
+            self.assertEqual(sim_reject.json()["item"]["status"], "未解决")
+
+    def test_64_catalog_syndrome_tags_and_provincial_audit_overview(self):
+        """验证目录清洗疾病/症候群标签串联、处方抽查省级汇总口径与中立规则差异表述。"""
+        from backend import agent_app
+
+        with TestClient(agent_app.app) as client:
+            client.post("/api/session", json={"scope": "hubei"}).raise_for_status()
+
+            gov = client.get("/api/catalog-governance?scope=hubei").json()
+            self.assertGreater(gov["summary"]["syndrome_tagged_count"], 0)
+            self.assertGreater(len(gov["syndrome_tag_breakdown"]), 0)
+            tagged_items = [it for it in gov["items"] if it.get("syndrome_tags")]
+            self.assertGreater(len(tagged_items), 0)
+            self.assertTrue(any(it.get("syndrome_code") == "respiratory_fever" for it in tagged_items))
+
+            aud = client.get("/api/prescription-audit?scope=hubei&month=2026-11").json()
+            sm = aud["summary"]
+            self.assertGreater(sm["qualified_rate_pct"], 0)
+            self.assertLessEqual(sm["qualified_rate_pct"], 100)
+            self.assertGreater(sm["discrepancy_count"], 0)
+            self.assertGreaterEqual(len(aud["by_city"]), 2)
+            self.assertGreater(len(aud["by_issue_category"]), 0)
+            self.assertGreater(len(aud["rule_discrepancies"]), 0)
+            # 确认规则差异对外口径保持中立
+            self.assertNotIn("基层审方缺陷", str(aud["rule_discrepancies"]))
+            self.assertIn("区域初审放行", aud["rule_discrepancies"][0]["discrepancy_type"])
+
+            disc_list = client.get(
+                "/api/prescription-audit/prescriptions?scope=hubei&month=2026-11&track=discrepancy"
+            ).json()
+            self.assertGreater(len(disc_list["items"]), 0)
+            self.assertTrue(all(it["is_rule_discrepancy"] for it in disc_list["items"]))
+
+    def test_65_audit_rules_batch_import_xlsx_docx_csv_and_scope_guard(self):
+        """验证省级审方规则文件批量导入（演示包、CSV、Word表格）的差异预览、确认入库与市州权限隔离。"""
+        import io
+        from docx import Document
+
+        from backend import agent_app
+
+        self.addCleanup(seed_data.seed_all, force_reset=True)
+        with TestClient(agent_app.app) as prov_client, TestClient(agent_app.app) as city_client:
+            prov_client.post("/api/session", json={"scope": "hubei"}).raise_for_status()
+            city_client.post("/api/session", json={"scope": "CITY_4212"}).raise_for_status()
+
+            # 1. 市州越权被 403 拦截
+            self.assertEqual(
+                city_client.post("/api/audit-rules/import/preview", data={"use_demo": "true"}).status_code,
+                403,
+            )
+            self.assertEqual(
+                city_client.post("/api/audit-rules/import/commit", json={"rows": []}).status_code,
+                403,
+            )
+
+            # 2. 模板 CSV 下载正常
+            tpl = prov_client.get("/api/audit-rules/import/sample?fmt=csv")
+            self.assertEqual(tpl.status_code, 200)
+            self.assertIn("规则名称", tpl.text)
+
+            # 3. 演示文件（第二批增补规则）差异预览 + 确认入库
+            before_count = prov_client.get("/api/prescription-audit?scope=hubei&month=2026-11").json()["summary"]["total_rules_count"]
+            prev = prov_client.post("/api/audit-rules/import/preview", data={"use_demo": "true"})
+            self.assertEqual(prev.status_code, 200)
+            prev_body = prev.json()
+            self.assertGreaterEqual(prev_body["new_count"], 2)
+            self.assertGreaterEqual(prev_body["update_count"], 1)
+
+            commit_rows = [it["rule"] for it in prev_body["items"] if it["action"] in ("new", "update")]
+            commit = prov_client.post(
+                "/api/audit-rules/import/commit",
+                json={"source_name": prev_body["source_name"], "rows": commit_rows},
+            )
+            self.assertEqual(commit.status_code, 201)
+            c_body = commit.json()
+            self.assertEqual(c_body["inserted_count"], prev_body["new_count"])
+            self.assertEqual(c_body["updated_count"], prev_body["update_count"])
+
+            after_count = prov_client.get("/api/prescription-audit?scope=hubei&month=2026-11").json()["summary"]["total_rules_count"]
+            self.assertEqual(after_count, before_count + c_body["inserted_count"])
+
+            # 4. 解析用户上传的真实 .docx 表格规则文件
+            doc = Document()
+            tbl = doc.add_table(rows=2, cols=6)
+            headers = ["规则编号", "药品通用名称", "规则名称", "规则类型", "弹框类型", "规则提示内容"]
+            vals = ["HB-DOCX-01", "奥司他韦", "奥司他韦肾功能剂量核查", "用法用量", "警示", "肌酐清除率低于30mL/min应减量给药"]
+            for i, h in enumerate(headers):
+                tbl.rows[0].cells[i].text = h
+            for i, v in enumerate(vals):
+                tbl.rows[1].cells[i].text = v
+            buf = io.BytesIO()
+            doc.save(buf)
+            buf.seek(0)
+            docx_prev = prov_client.post(
+                "/api/audit-rules/import/preview",
+                files={"file": ("batch3_rules.docx", buf.read(), "application/vnd.openxmlformats-officedocument.wordprocessingml.document")},
+            )
+            self.assertEqual(docx_prev.status_code, 200)
+            self.assertEqual(docx_prev.json()["new_count"], 1)
+            self.assertEqual(docx_prev.json()["items"][0]["rule"]["rule_code"], "HB-DOCX-01")
+
+    def test_66_hubei_17_city_syndrome_map_and_dynamic_threshold(self):
+        """验证湖北省17市州热力地图全覆盖、地区主动预警清单、县/乡镇下钻及阈值修改动态重算。"""
+        from backend import agent_app
+
+        self.addCleanup(seed_data.seed_all, force_reset=True)
+        with TestClient(agent_app.app) as client:
+            client.post("/api/session", json={"scope": "hubei"}).raise_for_status()
+            syn = client.get("/api/syndrome-warning?scope=hubei&month=2026-11").json()
+
+            pmap = syn["province_map_by_syndrome"]
+            alerts_map = syn["active_region_alerts_by_syndrome"]
+            self.assertEqual(len(pmap["respiratory_fever"]), 17)
+            city_names = {c["name"] for c in pmap["respiratory_fever"]}
+            for must_have in ("武汉市", "黄石市", "孝感市", "咸宁市", "恩施土家族苗族自治州", "神农架林区"):
+                self.assertIn(must_have, city_names)
+
+            resp_alerts = alerts_map["respiratory_fever"]
+            self.assertGreater(len(resp_alerts), 0)
+            self.assertTrue(any(a["city_name"] == "孝感市" and a["county_name"] == "应城市" for a in resp_alerts))
+            self.assertTrue(any(a["city_name"] == "黄石市" and a["county_name"] == "阳新县" for a in resp_alerts))
+
+            red_before = sum(1 for c in pmap["respiratory_fever"] if c["alert_level"] == "red")
+            self.assertGreater(red_before, 0)
+
+            # 调高红色/橙色同比阈值后，地图红色高预警市州数量应动态下降
+            patch_res = client.patch(
+                "/api/syndrome-rules/respiratory_fever",
+                json={"red_yoy_pct": 180.0, "amber_yoy_pct": 140.0, "red_mom_pct": 150.0, "amber_mom_pct": 120.0},
+            )
+            self.assertEqual(patch_res.status_code, 200)
+            syn_after = client.get("/api/syndrome-warning?scope=hubei&month=2026-11").json()
+            red_after = sum(1 for c in syn_after["province_map_by_syndrome"]["respiratory_fever"] if c["alert_level"] == "red")
+            self.assertLess(red_after, red_before)
+
+            # 重置规则后恢复原红色市州数
+            self.assertEqual(client.post("/api/syndrome-rules/reset").status_code, 200)
+            syn_reset = client.get("/api/syndrome-warning?scope=hubei&month=2026-11").json()
+            red_reset = sum(1 for c in syn_reset["province_map_by_syndrome"]["respiratory_fever"] if c["alert_level"] == "red")
+            self.assertEqual(red_reset, red_before)
+
+    def test_67_delivery_quarter_source_dispatch_and_macro_shortage_reserve(self):
+        """验证配送企业监管季度统计、省招采溯源、医保/药监通报推送，以及短缺药省市县宏观储备预警。"""
+        from backend import agent_app, shortage_app
+
+        self.addCleanup(seed_data.seed_all, force_reset=True)
+        with TestClient(agent_app.app) as client, TestClient(shortage_app.app) as s_client:
+            client.post("/api/session", json={"scope": "hubei"}).raise_for_status()
+            s_client.post("/api/session", json={"scope": "tc_lead"}).raise_for_status()
+
+            # 1. 服务隔离：缺药服务不暴露短缺药宏观储备与监管推送接口
+            self.assertEqual(s_client.get("/api/shortage-reserve-warning").status_code, 404)
+            self.assertEqual(s_client.get("/api/delivery-performance/dispatches").status_code, 404)
+
+            # 2. 配送企业监管：月度 vs 季度 & 湖北省医药招采子系统来源元数据
+            dlv_m = client.get("/api/delivery-performance?scope=hubei&month=2026-11&period=month").json()
+            dlv_q = client.get("/api/delivery-performance?scope=hubei&month=2026-11&period=quarter").json()
+            self.assertEqual(dlv_q["period"], "quarter")
+            self.assertIn("季度", dlv_q["period_label"])
+            self.assertIn("湖北省医药招采子系统", dlv_q["data_source_meta"]["source_name"])
+            self.assertGreater(dlv_q["kpi"]["order_count"], dlv_m["kpi"]["order_count"])
+
+            # 3. 监管通报推送至医保/药监并落库可查
+            dispatches_before = client.get("/api/delivery-performance/dispatches?scope=hubei").json()["items"]
+            self.assertGreaterEqual(len(dispatches_before), 1)
+            created_dp = client.post(
+                "/api/delivery-performance/dispatch",
+                json={
+                    "scope": "hubei",
+                    "period_label": "2026-Q4",
+                    "recipient_dept": "省医疗保障局医药价格和招标采购处",
+                    "recipient_email": "ybcg@hubei-ybj.gov.cn",
+                    "format_type": "pdf",
+                    "schedule_mode": "quarterly_auto",
+                    "report_title": "2026年第四季度湖北省配送企业监管分析报告",
+                    "note": "含约谈督办清单。",
+                },
+            )
+            self.assertEqual(created_dp.status_code, 201)
+            dp_id = created_dp.json()["item"]["id"]
+            dispatches_after = client.get("/api/delivery-performance/dispatches?scope=hubei").json()["items"]
+            self.assertTrue(any(d["id"] == dp_id for d in dispatches_after))
+
+            # 4. 短缺药宏观储备预警（省/市/县三层 + 三类重点目录 + 过滤县内可调剂项）
+            resv_county = client.get("/api/shortage-reserve-warning?scope=hubei&month=2026-11&level=county").json()
+            self.assertGreater(resv_county["summary"]["red_count"], 0)
+            self.assertGreater(resv_county["summary"]["intra_adjustable_count"], 0)
+            intra_rows = [r for r in resv_county["items"] if r["alert_level"] == "intra_adjustable"]
+            self.assertTrue(intra_rows and all(not r["provincial_alert"] for r in intra_rows))
+            red_rows = [r for r in resv_county["items"] if r["alert_level"] == "red"]
+            self.assertTrue(red_rows and all(r["provincial_alert"] for r in red_rows))
+
+            resv_city = client.get("/api/shortage-reserve-warning?scope=hubei&month=2026-11&level=city").json()
+            resv_prov = client.get("/api/shortage-reserve-warning?scope=hubei&month=2026-11&level=province").json()
+            self.assertEqual(resv_city["level"], "city")
+            self.assertEqual(resv_prov["level"], "province")
+            self.assertGreater(len(resv_city["items"]), 0)
+            self.assertGreater(len(resv_prov["items"]), 0)
+
+            resv_er = client.get(
+                "/api/shortage-reserve-warning?scope=hubei&month=2026-11&level=county&watch_category=急抢救关键药品"
+            ).json()
+            self.assertTrue(resv_er["items"] and all(r["watch_category"] == "急抢救关键药品" for r in resv_er["items"]))
+
+    def test_68_gov_brief_no_charts_and_batch_job_status_ack(self):
+        """验证政务通报精简版 Word 不嵌图表、专网离线跑批状态查询与异步报告任务已读确认。"""
+        import io
+        from docx import Document
+
+        from backend import agent_app
+
+        self.addCleanup(seed_data.seed_all, force_reset=True)
+        with TestClient(agent_app.app) as client:
+            client.post("/api/session", json={"scope": "hubei"}).raise_for_status()
+
+            # 1. 创建一条服务端对话记录并导出为政务通报精简版（gov_brief）
+            facts = analytics.build_monthly_facts("hubei", "2026-11")
+            turn_id = report_service.archive_answer(
+                {
+                    "scope": "hubei",
+                    "month": "2026-11",
+                    "question": "生成全省2026-11配送企业监管分析报告",
+                    "answer": "## 一、总体履约概况\n全省配送完成率达标，重点督办山区配送偏慢企业。\n\n## 二、督办建议\n建议向医保和药监部门同步推送季度通报。",
+                    "skills_used": ["delivery-performance-report"],
+                    "tools_used": ["query_delivery_performance"],
+                    "monograph_citations": [],
+                },
+                facts,
+            )
+
+            exp = client.post(
+                "/api/reports/topic-brief",
+                json={
+                    "turn_id": turn_id,
+                    "scope": "hubei",
+                    "month": "2026-11",
+                    "title": "2026年11月配送企业监管分析报告",
+                    "report_style": "gov_brief",
+                },
+            )
+            self.assertEqual(exp.status_code, 201)
+            meta = exp.json()
+            self.assertEqual(meta["report_style"], "gov_brief")
+            self.assertEqual(meta["chart_count"], 0)
+            self.assertIn("政务通报版", meta["title"])
+
+            # 2. 下载 Word 并确认内部 word/media/ 不含任何内嵌图表图片
+            dl = client.get(f"/api/reports/{meta['id']}/word?scope=hubei")
+            self.assertEqual(dl.status_code, 200)
+            with zipfile.ZipFile(io.BytesIO(dl.content)) as zf:
+                media_files = [n for n in zf.namelist() if n.startswith("word/media/")]
+                self.assertEqual(media_files, [])
+            parsed_doc = Document(io.BytesIO(dl.content))
+            full_text = "\n".join(p.text for p in parsed_doc.paragraphs)
+            self.assertIn("政务通报精简版", full_text)
+
+            # 3. 专网跑批状态中心：返回 T+1 预聚合、数据集团算力说明及未读就绪任务
+            batch = client.get("/api/reports/batch-status?scope=hubei").json()
+            self.assertIn("T+1", batch["offline_warehouse"]["mode"])
+            self.assertIn("湖北省数据集团", batch["offline_warehouse"]["deployment_note"])
+            self.assertGreaterEqual(batch["unread_ready_count"], 1)
+            job = next((j for j in batch["recent_jobs"] if j["id"] == meta["id"]), None)
+            self.assertIsNotNone(job)
+            self.assertEqual(job["report_style"], "gov_brief")
+            self.assertFalse(job["read_notified"])
+
+            # 4. 标为已读后未读角标下降
+            ack = client.post(f"/api/reports/{meta['id']}/ack?scope=hubei")
+            self.assertEqual(ack.status_code, 200)
+            batch_after = client.get("/api/reports/batch-status?scope=hubei").json()
+            self.assertLess(batch_after["unread_ready_count"], batch["unread_ready_count"])
+
 
 if __name__ == "__main__":
     unittest.main()

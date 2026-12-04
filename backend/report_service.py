@@ -525,8 +525,10 @@ def export_topic_brief(
     tools_used: list[str],
     monograph_citations: list[dict[str, Any]],
     turn_id: str = "",
+    report_style: str = "visual",
 ) -> dict[str, Any]:
-    """将「药事智能体 DSH」单次专题对话一键调用专属红头工具导出为可清稿 Word 专报。"""
+    """将「药事智能体 DSH」单次专题对话一键导出为可清稿 Word 专报（支持 visual 可视化版 / gov_brief 政务通报精简版）。"""
+    norm_style = "gov_brief" if str(report_style or "").strip().lower() == "gov_brief" else "visual"
     source_skill = ""
     source_skills: list[str] = []
     if turn_id:
@@ -570,20 +572,27 @@ def export_topic_brief(
     demand = facts["prescription_demand"]
     ms = facts.get("matching_summary", {})
     match_text = f"可撮合 {ms['match_count']} 组" if inv.get("snapshot_available") and ms.get("match_count") is not None else "本期缺少库存快照，无法计算可撮合数量"
-    report_charts = build_report_charts(
-        scope,
-        month,
-        skill=source_skill,
-        skills=source_skills,
-        tools_used=tools_used,
-        question=question,
-        facts=facts,
+    report_charts = (
+        []
+        if norm_style == "gov_brief"
+        else build_report_charts(
+            scope,
+            month,
+            skill=source_skill,
+            skills=source_skills,
+            tools_used=tools_used,
+            question=question,
+            facts=facts,
+        )
     )
+    base_title = title.strip() or f"{facts['scope_name']}药事数据分析报告"
+    final_title = f"{base_title}（政务通报版）" if norm_style == "gov_brief" and "政务" not in base_title else base_title
     draft = {
-        "title": title.strip() or f"{facts['scope_name']}药事数据分析报告",
+        "title": final_title,
         "question": question,
         "answer": answer,
         "tools_used": tools_used,
+        "report_style": norm_style,
         "report_charts": report_charts,
         "key_metrics": [
             {"label": "本期患者缺药登记", "value": f"{kpi['registered']} 笔（未满足 {kpi['pending']} 笔，儿童 {kpi['pediatric_requests']} 笔）", "source": "患者缺药闭环台账"},
@@ -603,8 +612,9 @@ def export_topic_brief(
             """
             INSERT INTO reports(
                 id, scope, template_type, month, title, created_at, status,
-                facts_json, draft_json, docx_path, model, tools_used_json, verified_numbers
-            ) VALUES (?,?,?,?,?,?,'ready',?,?,?,?,?,0)
+                facts_json, draft_json, docx_path, model, tools_used_json, verified_numbers,
+                report_style, read_notified
+            ) VALUES (?,?,?,?,?,?,'ready',?,?,?,?,?,0,?,0)
             """,
             (
                 job_id,
@@ -618,14 +628,64 @@ def export_topic_brief(
                 str(out_path),
                 str(get_effective_llm_settings()["model"]),
                 json.dumps(draft["tools_used"], ensure_ascii=False),
+                norm_style,
             ),
         )
     return {
         "id": job_id,
         "title": draft["title"],
         "status": "ready",
+        "report_style": norm_style,
+        "chart_count": len(report_charts),
         "download_url": f"/api/reports/{job_id}/word",
     }
+
+
+def get_batch_job_status(scope: str) -> dict[str, Any]:
+    """返回夜间离线预聚合引擎状态及当前权限范围内的后台异步报告任务提醒。"""
+    with get_conn() as conn:
+        pres_cnt = int(conn.execute("SELECT COUNT(*) FROM outp_pres_detail_clean").fetchone()[0])
+        mon_cnt = int(conn.execute("SELECT COUNT(*) FROM monitored_audit_prescriptions").fetchone()[0])
+        dlv_cnt = int(conn.execute("SELECT COUNT(*) FROM drug_delivery_orders").fetchone()[0])
+        recent_jobs = [
+            dict(r)
+            for r in conn.execute(
+                """
+                SELECT id, scope, template_type, month, title, created_at, status,
+                       COALESCE(report_style, 'visual') AS report_style,
+                       COALESCE(read_notified, 0) AS read_notified, error
+                FROM reports
+                WHERE scope = ? OR ? = 'hubei'
+                ORDER BY created_at DESC
+                LIMIT 12
+                """,
+                (scope, scope),
+            ).fetchall()
+        ]
+    running_cnt = sum(1 for j in recent_jobs if j["status"] in ("queued", "running"))
+    unread_ready = [j for j in recent_jobs if j["status"] == "ready" and not int(j.get("read_notified") or 0)]
+    return {
+        "offline_warehouse": {
+            "mode": "T+1 夜间离线预聚合（每日 02:00 自动跑批）",
+            "last_run_at": f"{datetime.now().strftime('%Y-%m-%d')} 02:00:18",
+            "status": "已就绪",
+            "indexed_prescriptions": pres_cnt + mon_cnt,
+            "indexed_delivery_orders": dlv_cnt,
+            "deployment_note": "卫生专网内网运行 · 算力与模型对接湖北省数据集团 · 大规模原始明细不直传大模型，仅查预聚合汇总指标。",
+        },
+        "running_count": running_cnt,
+        "unread_ready_count": len(unread_ready),
+        "recent_jobs": recent_jobs,
+    }
+
+
+def ack_report_notification(job_id: str, scope: str) -> bool:
+    with get_conn() as conn:
+        cur = conn.execute(
+            "UPDATE reports SET read_notified = 1 WHERE id = ? AND (scope = ? OR ? = 'hubei')",
+            (job_id, scope, scope),
+        )
+        return cur.rowcount > 0
 
 
 def list_reports(scope: str) -> list[dict[str, Any]]:

@@ -1979,6 +1979,188 @@ def get_prescription_demand_summary(scope: str, month: str = DEFAULT_MONTH) -> d
     }
 
 
+def _parse_json_list(raw: Any) -> list[Any]:
+    if isinstance(raw, list):
+        return raw
+    if not raw:
+        return []
+    try:
+        parsed = json.loads(str(raw))
+        return parsed if isinstance(parsed, list) else []
+    except Exception:
+        return []
+
+
+SHORTAGE_WORKFLOW_STAGES: tuple[str, ...] = (
+    "submitted",
+    "lead_approved_transfer",
+    "lead_approved_procure",
+    "grassroots_in_stock",
+    "ready_notify",
+    "rejected",
+)
+
+
+def _build_shortage_timeline(
+    *,
+    stage: str,
+    submitted_at: str,
+    dept_name: str,
+    lead_org_name: str,
+    pickup_method: str,
+    delivery_address: str,
+    drug_name: str,
+    custom_note: str = "",
+    action_time: str = "",
+) -> tuple[str, str, list[dict[str, Any]]]:
+    """按泳道图（互联网登记 -> 牵头单位审核/调拨或招采 -> 基层入库 -> 通知患者取药）生成确定性进度节点。"""
+    ts0 = submitted_at or "2026-11-28 09:00:00"
+    ts_act = action_time or ts0
+    lead = lead_org_name or "医共体中心药房牵头单位"
+    base = dept_name or "基层医疗机构"
+    target_place = (
+        f"邮寄至「{delivery_address}」"
+        if pickup_method == "邮寄上门" and delivery_address
+        else ("邮寄上门" if pickup_method == "邮寄上门" else (f"{delivery_address}（村卫生室）" if pickup_method == "村卫生室取药" and delivery_address else f"{base}（{pickup_method or '乡镇卫生院取药'}）"))
+    )
+
+    steps: list[dict[str, Any]] = [
+        {
+            "stage": "submitted",
+            "title": "患者发起缺药登记",
+            "actor": "一码管医疗 · 互联网端",
+            "time": ts0[:16],
+            "state": "done",
+            "detail": f"已登记「{drug_name}」，取药方式：{pickup_method or '乡镇卫生院取药'}，推送至{lead}审核。",
+        }
+    ]
+
+    if stage == "rejected":
+        note = custom_note.strip() or f"{lead}审核未通过：经核查所传凭证与适应症不符，请至门诊复核处方后重新登记。"
+        steps.append(
+            {
+                "stage": "rejected",
+                "title": "牵头单位审核未通过",
+                "actor": f"{lead} · 中心药房",
+                "time": ts_act[:16],
+                "state": "rejected",
+                "detail": note,
+            }
+        )
+        return "未解决", note, steps
+
+    if stage == "submitted":
+        steps.extend(
+            [
+                {"stage": "lead_review", "title": "牵头单位审核需求", "actor": f"{lead} · 中心药房", "time": "", "state": "current", "detail": "待中心药房牵头单位核验处方/病历依据及医共体库存。"},
+                {"stage": "dispatch", "title": "医共体调拨 / 招采补货", "actor": f"{lead} · 中心药房", "time": "", "state": "pending", "detail": "审核通过后判定医共体内是否可供，发起调拨或招采。"},
+                {"stage": "grassroots_in_stock", "title": "基层端调拨/采购入库", "actor": f"{base} · 基层端", "time": "", "state": "pending", "detail": "到货入库后同步更新村医与基层药房台账。"},
+                {"stage": "ready_notify", "title": "通知患者取药 / 邮寄送达", "actor": "状态同步 · 通知患者", "time": "", "state": "pending", "detail": f"到货后按所选方式（{target_place}）完成发药闭环。"},
+            ]
+        )
+        return "待核实", custom_note.strip(), steps
+
+    if stage == "lead_approved_transfer":
+        note = custom_note.strip() or f"{lead}审核通过：医共体内库存可供，已由中心药房调拨出库，正发往{base}。"
+        steps.extend(
+            [
+                {"stage": "lead_review", "title": "牵头单位审核通过", "actor": f"{lead} · 中心药房", "time": ts_act[:16], "state": "done", "detail": "处方/病历凭证核验通过，医共体中心药房库存可供。"},
+                {"stage": "lead_approved_transfer", "title": "医共体调拨出库", "actor": f"{lead} · 中心药房", "time": ts_act[:16], "state": "current", "detail": note},
+                {"stage": "grassroots_in_stock", "title": "基层端调拨入库", "actor": f"{base} · 基层端", "time": "", "state": "pending", "detail": "预计配送途中，入库后村医/基层端与患者端同步可见。"},
+                {"stage": "ready_notify", "title": "通知患者取药 / 邮寄送达", "actor": "状态同步 · 通知患者", "time": "", "state": "pending", "detail": f"入库后通知患者前往{target_place}。"},
+            ]
+        )
+        return "处理中", note, steps
+
+    if stage == "lead_approved_procure":
+        note = custom_note.strip() or f"{lead}审核通过：医共体内暂不可供，已提交省招采子系统紧急采购，配送企业接单备货中。"
+        steps.extend(
+            [
+                {"stage": "lead_review", "title": "牵头单位审核通过", "actor": f"{lead} · 中心药房", "time": ts_act[:16], "state": "done", "detail": "处方/病历凭证核验通过，医共体内暂不可供，转招采补货。"},
+                {"stage": "lead_approved_procure", "title": "招采子系统采购中", "actor": f"{lead} · 招采子系统", "time": ts_act[:16], "state": "current", "detail": note},
+                {"stage": "grassroots_in_stock", "title": "调拨/采购入库基层", "actor": f"{base} · 基层端", "time": "", "state": "pending", "detail": "配送企业送达牵头院后调拨入库基层。"},
+                {"stage": "ready_notify", "title": "通知患者取药 / 邮寄送达", "actor": "状态同步 · 通知患者", "time": "", "state": "pending", "detail": f"入库后通知患者前往{target_place}。"},
+            ]
+        )
+        return "处理中", note, steps
+
+    if stage == "grassroots_in_stock":
+        note = custom_note.strip() or f"药品已调拨入库至{base}，村医/基层端已同步接收，正在核对并准备通知取药。"
+        steps.extend(
+            [
+                {"stage": "lead_review", "title": "牵头单位审核通过", "actor": f"{lead} · 中心药房", "time": ts0[:16], "state": "done", "detail": "审核通过并完成医共体调配安排。"},
+                {"stage": "dispatch", "title": "中心药房调拨出库", "actor": f"{lead} · 中心药房", "time": ts0[:16], "state": "done", "detail": "已完成出库交接。"},
+                {"stage": "grassroots_in_stock", "title": "基层端已调拨入库", "actor": f"{base} · 基层端（村医同步）", "time": ts_act[:16], "state": "current", "detail": note},
+                {"stage": "ready_notify", "title": "通知患者取药 / 邮寄送达", "actor": "状态同步 · 通知患者", "time": "", "state": "pending", "detail": f"即将通知患者按「{target_place}」领取药品。"},
+            ]
+        )
+        return "处理中", note, steps
+
+    # ready_notify
+    if pickup_method == "邮寄上门":
+        default_note = f"药品已核对发药并交由快递寄出，目的地：{delivery_address or '登记地址'}，已同步短信/小程序进度提醒。"
+    else:
+        default_note = f"药品已到达{target_place}，请凭缺药登记回执与处方前往领取（基层端与患者端进度已同步）。"
+    note = custom_note.strip() or default_note
+    steps.extend(
+        [
+            {"stage": "lead_review", "title": "牵头单位审核通过", "actor": f"{lead} · 中心药房", "time": ts0[:16], "state": "done", "detail": "中心药房牵头单位审核通过。"},
+            {"stage": "dispatch", "title": "医共体调拨 / 招采出库", "actor": f"{lead} · 中心药房", "time": ts0[:16], "state": "done", "detail": "已完成调配出库。"},
+            {"stage": "grassroots_in_stock", "title": "基层端调拨入库", "actor": f"{base} · 基层端（村医同步）", "time": ts_act[:16], "state": "done", "detail": f"已入库至{base}，基层医生/村医已确认到货。"},
+            {"stage": "ready_notify", "title": "已通知患者取药 / 送达", "actor": "全链路闭环办结", "time": ts_act[:16], "state": "done", "detail": note},
+        ]
+    )
+    return "已满足", note, steps
+
+
+def _infer_stage_from_row(row: dict[str, Any]) -> str:
+    raw_stage = str(row.get("workflow_stage") or "").strip()
+    if raw_stage in SHORTAGE_WORKFLOW_STAGES:
+        # 若后台普通审批更新了 status，同步映射避免旧 stage 与新 status 不一致
+        status = str(row.get("status") or "")
+        if status == "已满足" and raw_stage != "ready_notify":
+            return "ready_notify"
+        if status == "未解决" and raw_stage != "rejected":
+            return "rejected"
+        if status == "处理中" and raw_stage == "submitted":
+            return "lead_approved_transfer"
+        return raw_stage
+    status = str(row.get("status") or "")
+    if status == "已满足":
+        return "ready_notify"
+    if status == "未解决":
+        return "rejected"
+    if status == "处理中":
+        return "lead_approved_transfer"
+    return "submitted"
+
+
+def _hydrate_shortage_row(row: dict[str, Any]) -> dict[str, Any]:
+    out = dict(row)
+    out["pickup_method"] = str(out.get("pickup_method") or "乡镇卫生院取药")
+    out["delivery_address"] = str(out.get("delivery_address") or "")
+    out["evidence_files"] = _parse_json_list(out.get("evidence_files_json"))
+    stage = _infer_stage_from_row(out)
+    out["workflow_stage"] = stage
+    saved_timeline = _parse_json_list(out.get("workflow_timeline_json"))
+    if saved_timeline and str(out.get("workflow_stage") or "") == str(row.get("workflow_stage") or ""):
+        out["workflow_timeline"] = saved_timeline
+    else:
+        _, _, built = _build_shortage_timeline(
+            stage=stage,
+            submitted_at=str(out.get("submitted_at") or out.get("created_at") or ""),
+            dept_name=str(out.get("dept_name") or ""),
+            lead_org_name=str(out.get("lead_org_name") or ""),
+            pickup_method=out["pickup_method"],
+            delivery_address=out["delivery_address"],
+            drug_name=str(out.get("common_name") or ""),
+            custom_note=str(out.get("resolution_note") or ""),
+            action_time=str(out.get("resolved_at") or out.get("submitted_at") or out.get("created_at") or ""),
+        )
+        out["workflow_timeline"] = built
+    return out
+
+
 def list_patient_shortages(
     scope: str,
     month: str = "",
@@ -2031,7 +2213,7 @@ def list_patient_shortages(
         params.append(status)
     sql += " ORDER BY COALESCE(NULLIF(r.submitted_at, ''), r.created_at) DESC, r.rowid DESC"
     with get_conn() as conn:
-        return [dict(r) for r in conn.execute(sql, params)]
+        return [_hydrate_shortage_row(dict(r)) for r in conn.execute(sql, params)]
 
 
 def create_patient_shortage(
@@ -2044,14 +2226,34 @@ def create_patient_shortage(
     requested_qty: int,
     expected_date: str,
     contact_phone: str,
+    pickup_method: str = "乡镇卫生院取药",
+    delivery_address: str = "",
+    evidence_files: list[dict[str, Any]] | None = None,
     owner_hash: str | None = None,
     client_request_id: str = "",
 ) -> dict[str, Any]:
-    """患者小程序 H5 提交缺药需求（立即落库，医院端与卫健委端实时 +1）。"""
+    """患者小程序 H5 提交缺药需求（立即落库，支持上传审核依据与取药方式）。"""
     phone = contact_phone.strip()
     if not re.fullmatch(r"1[3-9][0-9]{9}", phone):
         raise ValueError("请填写可回电的 11 位手机号。")
     normalized_age_group = age_group if age_group in ("儿童", "成人", "老年") else ""
+    normalized_pickup = pickup_method if pickup_method in ("村卫生室取药", "乡镇卫生院取药", "邮寄上门") else "乡镇卫生院取药"
+    clean_address = str(delivery_address or "").strip()[:120]
+    clean_evidence: list[dict[str, str]] = []
+    for ev in (evidence_files or [])[:3]:
+        if not isinstance(ev, dict):
+            continue
+        url = str(ev.get("url") or "").strip()
+        if not url or not (url.startswith("/api/miniapp/evidence/") or url.startswith("/icons/") or url.startswith("/drugs/")):
+            continue
+        clean_evidence.append(
+            {
+                "id": str(ev.get("id") or uuid4().hex[:10])[:40],
+                "kind": str(ev.get("kind") or "处方单")[:20],
+                "name": str(ev.get("name") or "审核凭证.png")[:80],
+                "url": url[:240],
+            }
+        )
     req_key = uuid5(NAMESPACE_URL, f"pharmacy-dsh:{owner_hash}:{std_org_id}:{client_request_id}") if owner_hash and client_request_id else uuid4()
     req_id = f"PR-LIVE-{req_key.hex.upper()}"
     with get_conn() as conn:
@@ -2068,7 +2270,13 @@ def create_patient_shortage(
             ):
                 raise ValueError("该次提交已登记，请在办理进度中核对原单。")
             return next(r for r in list_patient_shortages(std_org_id, owner_hash=owner_hash) if r["id"] == req_id)
-        if not conn.execute("SELECT 1 FROM orgs WHERE std_org_id=?", (std_org_id,)).fetchone():
+        org_row = conn.execute(
+            """SELECT o.*, COALESCE(l.dept_name, o.dept_name) AS lead_org_name
+               FROM orgs o LEFT JOIN orgs l ON l.ygt_id=o.ygt_id AND l.is_ld_org='1'
+               WHERE o.std_org_id=?""",
+            (std_org_id,),
+        ).fetchone()
+        if not org_row:
             raise ValueError("请选择一家登记医院。")
         drug = conn.execute(f"SELECT * FROM {ACTIVE_DRUG_CATALOG} WHERE std_drug_id=?", (std_drug_id,)).fetchone()
         if not drug:
@@ -2078,13 +2286,23 @@ def create_patient_shortage(
         created_at = f"{SNAPSHOT_DATE} {now.strftime('%H:%M:%S')}"
         submitted_at = now.strftime("%Y-%m-%d %H:%M:%S")
         req_no = f"QH20261128{uuid4().hex[:12].upper()}"
+        _, _, init_timeline = _build_shortage_timeline(
+            stage="submitted",
+            submitted_at=submitted_at,
+            dept_name=org_row["dept_name"],
+            lead_org_name=org_row["lead_org_name"],
+            pickup_method=normalized_pickup,
+            delivery_address=clean_address,
+            drug_name=drug["common_name"],
+        )
         conn.execute(
             """
             INSERT INTO patient_shortage_requests(
                 id, request_no, std_org_id, std_drug_id, patient_alias, age_group,
                 source_channel, requested_qty, requested_unit, expected_date, created_at,
-                submitted_at, verify_type, status, resolution_note, pharmacist_reviewed
-            ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0)
+                submitted_at, verify_type, status, resolution_note, pharmacist_reviewed,
+                pickup_method, delivery_address, evidence_files_json, workflow_stage, workflow_timeline_json
+            ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0,?,?,?,?,?)
             """,
             (
                 req_id,
@@ -2102,12 +2320,81 @@ def create_patient_shortage(
                 "待核实",
                 "待核实",
                 "",
+                normalized_pickup,
+                clean_address,
+                json.dumps(clean_evidence, ensure_ascii=False),
+                "submitted",
+                json.dumps(init_timeline, ensure_ascii=False),
             ),
         )
         if owner_hash:
             conn.execute("INSERT INTO patient_receipts VALUES (?,?)", (req_id, owner_hash))
         conn.execute("INSERT INTO patient_shortage_contacts(request_id, phone) VALUES (?,?)", (req_id, phone))
     rows = list_patient_shortages(std_org_id)
+    return next(r for r in rows if r["id"] == req_id)
+
+
+def simulate_patient_shortage_stage(
+    req_id: str,
+    *,
+    owner_hash: str,
+    stage: str,
+    custom_note: str = "",
+) -> dict[str, Any]:
+    """小程序右侧演示控制：模拟中心药房牵头单位/基层端接口回传状态（仅允许更新当前浏览器自己的登记单）。"""
+    if stage not in SHORTAGE_WORKFLOW_STAGES:
+        raise ValueError("不支持的流转状态节点。")
+    now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    with get_conn() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute(
+            """
+            SELECT r.*, o.dept_name, COALESCE(l.dept_name, o.dept_name) AS lead_org_name, d.common_name
+            FROM patient_shortage_requests r
+            JOIN patient_receipts pr ON pr.request_id = r.id
+            JOIN orgs o ON o.std_org_id = r.std_org_id
+            LEFT JOIN orgs l ON l.ygt_id = o.ygt_id AND l.is_ld_org = '1'
+            JOIN drug_master d ON d.std_drug_id = r.std_drug_id
+            WHERE r.id = ? AND pr.owner_hash = ?
+            """,
+            (req_id, owner_hash),
+        ).fetchone()
+        if not row:
+            raise ValueError("未找到属于当前演示会话的缺药登记单。")
+        next_status, note_text, timeline = _build_shortage_timeline(
+            stage=stage,
+            submitted_at=str(row["submitted_at"] or row["created_at"] or now_str),
+            dept_name=str(row["dept_name"] or ""),
+            lead_org_name=str(row["lead_org_name"] or ""),
+            pickup_method=str(row["pickup_method"] or "乡镇卫生院取药"),
+            delivery_address=str(row["delivery_address"] or ""),
+            drug_name=str(row["common_name"] or ""),
+            custom_note=custom_note,
+            action_time=now_str,
+        )
+        verify_type = "待核实" if stage == "submitted" else ("院内未配备" if stage == "lead_approved_procure" else "临时断货")
+        reviewed = 0 if stage == "submitted" else 1
+        resolved_at = now_str if next_status in ("已满足", "未解决") else ""
+        conn.execute(
+            """
+            UPDATE patient_shortage_requests
+            SET verify_type = ?, status = ?, resolution_note = ?, pharmacist_reviewed = ?,
+                resolved_at = ?, workflow_stage = ?, workflow_timeline_json = ?
+            WHERE id = ?
+            """,
+            (
+                verify_type,
+                next_status,
+                note_text,
+                reviewed,
+                resolved_at,
+                stage,
+                json.dumps(timeline, ensure_ascii=False),
+                req_id,
+            ),
+        )
+        org_id = str(row["std_org_id"])
+    rows = list_patient_shortages(org_id, owner_hash=owner_hash)
     return next(r for r in rows if r["id"] == req_id)
 
 
@@ -2717,9 +3004,11 @@ def get_delivery_performance(
     scope: str,
     month: str = DEFAULT_MONTH,
     company: str = "",
+    period: str = "month",
 ) -> dict[str, Any]:
-    """卫健委监管：计算权限范围内的企业配送完成率、配送时效、市州/区县横向对比与近三月纵向走势。"""
+    """卫健委监管：计算权限范围内的配送企业完成率、配送时效、市州/区县横向对比与近三月/季度走势。"""
     m = month if month in MONTHS else DEFAULT_MONTH
+    norm_period = "quarter" if str(period or "").strip().lower() == "quarter" else "month"
     scope_name, orgs = resolve_scope_orgs(scope)
     _, cutoff = month_bounds(m)
     org_ids = [o["std_org_id"] for o in orgs]
@@ -2744,8 +3033,9 @@ def get_delivery_performance(
     if company_kw:
         all_rows = [r for r in all_rows if company_kw in r["company_name_ps"]]
 
-    cur_rows = [r for r in all_rows if r["order_month"] == m]
-    prev_rows = [r for r in all_rows if prev_month and r["order_month"] == prev_month]
+    cur_rows = list(all_rows) if norm_period == "quarter" else [r for r in all_rows if r["order_month"] == m]
+    prev_rows = [] if norm_period == "quarter" else [r for r in all_rows if prev_month and r["order_month"] == prev_month]
+    period_label = f"2026年季度汇总（{trend_months[0]}至{trend_months[-1]}）" if norm_period == "quarter" and trend_months else m
 
     def _agg(rows_subset: list[dict[str, Any]]) -> dict[str, Any]:
         order_cnt = len(rows_subset)
@@ -2859,6 +3149,8 @@ def get_delivery_performance(
             "id": r["id"],
             "order_no": r["order_no"],
             "order_date": r["order_date"],
+            "expected_delivery_date": r.get("expected_delivery_date") or "",
+            "actual_delivery_date": r.get("actual_delivery_date") or "",
             "std_org_id": r["std_org_id"],
             "hospital": org_map.get(r["std_org_id"], {}).get("dept_name", r["std_org_id"]),
             "city_name": r["city_name"],
@@ -2884,9 +3176,15 @@ def get_delivery_performance(
         "scope": scope,
         "scope_name": scope_name,
         "month": m,
+        "period": norm_period,
+        "period_label": period_label,
         "prev_month": prev_month,
         "as_of": cutoff,
         "region_level": region_level,
+        "data_source_meta": {
+            "source_name": "湖北省医药招采子系统（订单与入库验收直连口径）",
+            "audit_note": "配送完成率与平均响应时效均依据招采下单时间与医疗机构实际入库验收时间自动核算，支持按单追溯核验。",
+        },
         "kpi": cur_kpi,
         "by_company": by_company,
         "by_region": by_region,
@@ -3274,12 +3572,28 @@ def get_catalog_governance(scope: str, issue_filter: str = "") -> dict[str, Any]
         for o in orgs
     }
 
+    from .seed_data import DRUG_SYNDROME_TAGS_MAP
+
+    syndrome_tag_counts: dict[str, dict[str, Any]] = {}
     enriched: list[dict[str, Any]] = []
     for r in rows:
         try:
             tags = json.loads(r.get("annotated_tags_json") or "[]")
         except json.JSONDecodeError:
             tags = []
+        syn_code, syn_tags = DRUG_SYNDROME_TAGS_MAP.get(r["std_drug_id"], ("", []))
+        for st in syn_tags:
+            if st not in tags:
+                tags.append(st)
+        if syn_code:
+            syn_label = next((t for t in syn_tags if "症候群" in t), syn_tags[-1] if syn_tags else "")
+            if syn_label:
+                entry = syndrome_tag_counts.setdefault(
+                    syn_code,
+                    {"syndrome_code": syn_code, "label": syn_label, "record_count": 0, "drugs": set()},
+                )
+                entry["record_count"] += 1
+                entry["drugs"].add(r["std_drug_id"])
         is_issue = r["issue_type"] != "正常映射"
         is_cleaned = r["governance_status"] == "已清洗标注"
         issue_counts[r["issue_type"]] += 1
@@ -3311,6 +3625,8 @@ def get_catalog_governance(scope: str, issue_filter: str = "") -> dict[str, Any]
                 "category_l1": r["category_l1"],
                 "is_essential_drug": bool(r["is_essential_drug"]),
                 "essential_batch": r["essential_batch"] or "",
+                "syndrome_code": syn_code,
+                "syndrome_tags": list(syn_tags),
                 "issue_type": r["issue_type"],
                 "governance_status": r["governance_status"],
                 "annotated_tags": tags,
@@ -3323,6 +3639,16 @@ def get_catalog_governance(scope: str, issue_filter: str = "") -> dict[str, Any]
     issue_total = sum(1 for x in enriched if x["issue_type"] != "正常映射")
     cleaned_total = sum(1 for x in enriched if x["governance_status"] == "已清洗标注")
     pending_total = total - cleaned_total
+    syndrome_tagged_count = sum(1 for x in enriched if x["syndrome_code"])
+    syndrome_tag_breakdown = [
+        {
+            "syndrome_code": v["syndrome_code"],
+            "label": v["label"],
+            "record_count": v["record_count"],
+            "drug_count": len(v["drugs"]),
+        }
+        for v in sorted(syndrome_tag_counts.values(), key=lambda x: -x["record_count"])
+    ]
 
     by_org = []
     for ob in by_org_acc.values():
@@ -3341,7 +3667,7 @@ def get_catalog_governance(scope: str, issue_filter: str = "") -> dict[str, Any]
     return {
         "scope": scope,
         "scope_name": scope_name,
-        "knowledge_base": "AI数智人药师标准药品知识库（37字段说明书 + 国家医保/基药/DDI标签）",
+        "knowledge_base": "AI数智人药师标准药品知识库（37字段说明书 + 疾病/症候群监测标签 + 医保/基药/DDI）",
         "summary": {
             "total_records": total,
             "issue_records": issue_total,
@@ -3351,8 +3677,10 @@ def get_catalog_governance(scope: str, issue_filter: str = "") -> dict[str, Any]
             "essential_annotated": sum(1 for x in enriched if x["is_essential_drug"]),
             "cold_chain_annotated": sum(1 for x in enriched if "2-8℃冷链" in x["annotated_tags"]),
             "pediatric_annotated": sum(1 for x in enriched if "儿童适用" in x["annotated_tags"]),
+            "syndrome_tagged_count": syndrome_tagged_count,
             "by_issue_type": dict(issue_counts),
         },
+        "syndrome_tag_breakdown": syndrome_tag_breakdown,
         "by_org": by_org,
         "items": filtered_items,
     }
@@ -4040,6 +4368,16 @@ def _evaluate_prescription_dual_track(
         ],
         "severity": severity,
         "problem_summary": problem_summary,
+        "issue_category": (
+            "医保编码规范" if fake_code
+            else (matched_rules[0]["category"] if matched_rules
+                  else ("适应症" if "适应症" in problem_summary
+                        else ("相互作用" if "相互作用" in problem_summary
+                              else ("重复用药" if "重复" in problem_summary
+                                    else ("药品用量" if any(k in problem_summary for k in ("剂量", "用量", "缓释", "掰", "超量"))
+                                          else ("特殊人群" if any(k in problem_summary for k in ("儿童", "老年", "孕妇", "慎用")) else "合理用药规范"))))))
+        ) if is_flagged else "合理",
+        "is_rule_discrepancy": bool(is_flagged and "自动放行" in reg_result),
         "grassroots_gap": gap_type,
         "gap_reason": gap_reason,
         "monograph_basis": monograph_basis,
@@ -4094,7 +4432,36 @@ def get_prescription_audit_sample(
     flagged: list[dict[str, Any]] = []
     monograph_issues = 0
     fake_code_issues = 0
-    grassroots_gap_counter: dict[tuple[str, str], dict[str, Any]] = {}
+    flagged_count_all = 0
+    discrepancy_count_all = 0
+    issue_cat_counter: dict[str, int] = defaultdict(int)
+    city_acc: dict[str, dict[str, Any]] = {}
+    discrepancy_counter: dict[tuple[str, str], dict[str, Any]] = {}
+
+    def _org_city_meta(oid: str) -> tuple[str, str]:
+        area = str(org_map.get(oid, {}).get("area_code") or "")
+        if area.startswith("4212"):
+            return ("CITY_4212", "咸宁市")
+        if area.startswith("4228"):
+            return ("CITY_4228", "恩施州")
+        return (f"CITY_{area[:4]}", str(org_map.get(oid, {}).get("area_name") or "试点区域"))
+
+    for o in orgs:
+        cid, cname = _org_city_meta(o["std_org_id"])
+        city_acc.setdefault(
+            cid,
+            {
+                "city_id": cid,
+                "city_name": cname,
+                "sampled": 0,
+                "flagged": 0,
+                "discrepancies": 0,
+                "intercepted": 0,
+                "issue_cats": defaultdict(int),
+                "org_ids": [],
+            },
+        )
+        city_acc[cid]["org_ids"].append(o["std_org_id"])
 
     for p in pres_rows:
         item, matched_rules, mono_hit, fake_code, gap_type, gap_reason, monograph_basis = _evaluate_prescription_dual_track(
@@ -4102,6 +4469,10 @@ def get_prescription_audit_sample(
         )
         for r in matched_rules:
             rule_hits[r["id"]] += 1
+
+        cid, cname = _org_city_meta(p["std_org_id"])
+        c_bucket = city_acc[cid]
+        c_bucket["sampled"] += 1
 
         if mono_hit:
             monograph_issues += 1
@@ -4111,25 +4482,80 @@ def get_prescription_audit_sample(
         if not item["is_flagged"]:
             continue
 
-        if gap_type:
-            gkey = (p["std_org_id"], gap_type)
-            if gkey not in grassroots_gap_counter:
-                grassroots_gap_counter[gkey] = {
+        flagged_count_all += 1
+        c_bucket["flagged"] += 1
+        cat_label = item.get("issue_category") or "合理用药规范"
+        issue_cat_counter[cat_label] += 1
+        c_bucket["issue_cats"][cat_label] += 1
+        if "系统拦截" in str(item.get("phar_status") or ""):
+            c_bucket["intercepted"] += 1
+
+        if item.get("is_rule_discrepancy"):
+            discrepancy_count_all += 1
+            c_bucket["discrepancies"] += 1
+            neutral_type = f"区域初审放行 · 省标复核检出（{cat_label}）"
+            neutral_detail = (
+                gap_reason.replace("基层审方", "区域审方")
+                if gap_reason
+                else f"开方时区域审方中心自动通过，经省级规则与说明书双轨复核检出{cat_label}口径差异。"
+            )
+            dkey = (p["std_org_id"], neutral_type)
+            if dkey not in discrepancy_counter:
+                discrepancy_counter[dkey] = {
+                    "city_id": cid,
+                    "city_name": cname,
                     "std_org_id": p["std_org_id"],
                     "hospital": p["hospital"],
+                    "ygt_name": p.get("ygt_name") or "",
                     "hosp_level": p["hosp_level"],
-                    "gap_type": gap_type,
+                    "discrepancy_type": neutral_type,
+                    "issue_category": cat_label,
                     "sample_drug": f"{p['common_name']} {p['spec']}",
                     "count": 0,
-                    "detail": gap_reason,
+                    "detail": neutral_detail,
                     "monograph_basis": monograph_basis,
                 }
-            grassroots_gap_counter[gkey]["count"] += 1
+            discrepancy_counter[dkey]["count"] += 1
 
         if len(flagged) < 500:
             flagged.append(item)
 
-    grassroots_gaps = sorted(grassroots_gap_counter.values(), key=lambda x: (-x["count"], x["hospital"]))
+    rule_discrepancies = sorted(discrepancy_counter.values(), key=lambda x: (-x["count"], x["city_name"], x["hospital"]))
+    total_sampled = len(pres_rows)
+    qualified_total = max(0, total_sampled - flagged_count_all)
+    qualified_rate_pct = round(qualified_total / total_sampled * 100, 1) if total_sampled else 100.0
+    discrepancy_rate_pct = round(discrepancy_count_all / flagged_count_all * 100, 1) if flagged_count_all else 0.0
+
+    by_issue_category = [
+        {
+            "category": cat,
+            "count": cnt,
+            "share_pct": round(cnt / flagged_count_all * 100, 1) if flagged_count_all else 0.0,
+        }
+        for cat, cnt in sorted(issue_cat_counter.items(), key=lambda kv: (-kv[1], kv[0]))
+    ]
+
+    by_city = []
+    for cb in city_acc.values():
+        s_cnt = cb["sampled"]
+        f_cnt = cb["flagged"]
+        q_rate = round((s_cnt - f_cnt) / s_cnt * 100, 1) if s_cnt else 100.0
+        top_cats = [k for k, _ in sorted(cb["issue_cats"].items(), key=lambda kv: -kv[1])[:2]]
+        by_city.append(
+            {
+                "city_id": cb["city_id"],
+                "city_name": cb["city_name"],
+                "sampled_prescriptions": s_cnt,
+                "flagged_count": f_cnt,
+                "qualified_rate_pct": q_rate,
+                "discrepancy_count": cb["discrepancies"],
+                "intercepted_count": cb["intercepted"],
+                "top_issues": top_cats,
+                "focus_monitor": q_rate < 96.0 or cb["discrepancies"] >= 5,
+            }
+        )
+    by_city.sort(key=lambda x: (x["qualified_rate_pct"], -x["discrepancy_count"], x["city_name"]))
+
     provincial_rule_summary = [
         {
             **r,
@@ -4155,14 +4581,19 @@ def get_prescription_audit_sample(
         "rule_types": list(OFFICIAL_RULE_TYPES),
         "popup_types": list(OFFICIAL_POPUP_TYPES),
         "summary": {
-            "sampled_prescriptions": len(pres_rows),
-            "flagged_total": len(flagged),
+            "sampled_prescriptions": total_sampled,
+            "qualified_prescriptions": qualified_total,
+            "qualified_rate_pct": qualified_rate_pct,
+            "flagged_total": flagged_count_all,
             "monograph_issue_count": monograph_issues,
             "fake_code_count": fake_code_issues,
             "intercept_case_count": intercept_cases,
             "pharmacist_intervened_count": pharmacist_intervened_cases,
-            "grassroots_gap_types": 0,
-            "grassroots_gap_cases": 0,
+            "discrepancy_count": discrepancy_count_all,
+            "discrepancy_rate_pct": discrepancy_rate_pct,
+            "discrepancy_types_count": len(rule_discrepancies),
+            "grassroots_gap_types": len(rule_discrepancies),
+            "grassroots_gap_cases": discrepancy_count_all,
             "provincial_rule_hits": total_prov_hits,
             "enabled_rules_count": len(active_rules),
             "total_rules_count": len(all_rules),
@@ -4173,10 +4604,13 @@ def get_prescription_audit_sample(
             "intercept_rule_count": len(intercept_rules),
         },
         "hospitals": [
-            {"std_org_id": o["std_org_id"], "hospital": o["dept_name"], "hosp_level": o["hosp_level"]}
+            {"std_org_id": o["std_org_id"], "hospital": o["dept_name"], "hosp_level": o["hosp_level"], "area_name": o.get("area_name", "")}
             for o in orgs
         ],
-        "grassroots_rule_gaps": [],
+        "by_city": by_city,
+        "by_issue_category": by_issue_category,
+        "rule_discrepancies": rule_discrepancies,
+        "grassroots_rule_gaps": rule_discrepancies,
         "provincial_rules": provincial_rule_summary,
         "flagged_prescriptions": flagged,
     }
@@ -4230,6 +4664,8 @@ def list_audit_prescriptions(
         if track_mode == "monograph" and not item["track_monograph"]:
             continue
         if track_mode == "provincial" and not item["track_provincial"]:
+            continue
+        if track_mode == "discrepancy" and not item.get("is_rule_discrepancy"):
             continue
         if track_mode == "normal" and item["is_flagged"]:
             continue
@@ -5104,6 +5540,16 @@ def get_syndrome_warning(scope: str, month: str = DEFAULT_MONTH) -> dict[str, An
     )
     all_sentinel_drugs = {d for r in monitoring_rules if r["enabled"] for d in r["sentinel_drugs"]}
 
+    from .province_macro_service import SYNDROME_DISEASE_CLUES, build_hubei_syndrome_map_data
+
+    province_map_by_syndrome, active_region_alerts_by_syndrome = build_hubei_syndrome_map_data(
+        month=m,
+        rule_map=rule_map,
+        by_region_by_syndrome=by_region_by_syndrome,
+        syn_by_org=syn_by_org,
+        alert_evaluator=_syndrome_alert_level,
+    )
+
     return {
         "scope": scope,
         "scope_name": scope_name,
@@ -5135,6 +5581,9 @@ def get_syndrome_warning(scope: str, month: str = DEFAULT_MONTH) -> dict[str, An
         "top_driver_drugs": top_driver_drugs,
         "by_region": by_region,
         "by_region_by_syndrome": by_region_by_syndrome,
+        "province_map_by_syndrome": province_map_by_syndrome,
+        "active_region_alerts_by_syndrome": active_region_alerts_by_syndrome,
+        "disease_clue_map": SYNDROME_DISEASE_CLUES,
         "monthly_trend": monthly_trend,
     }
 

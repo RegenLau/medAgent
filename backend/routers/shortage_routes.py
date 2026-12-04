@@ -5,14 +5,17 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+import re
 from typing import Any, Literal
-from uuid import UUID
+from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
+from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field, SecretStr
 
 from .. import analytics, ops_service
-from ..config import DEFAULT_MONTH, PROVINCE_SCOPE
+from ..config import DATA_DIR, DEFAULT_MONTH, PROVINCE_SCOPE
 from ..db import get_conn
 from ..service_common import (
     current_actor_ctx,
@@ -26,6 +29,13 @@ core_data_router = APIRouter()
 shortage_router = APIRouter()
 
 
+class EvidenceFileItem(BaseModel):
+    id: str = Field(default="", max_length=40)
+    kind: Literal["处方单", "医生诊断", "病历资料"] = "处方单"
+    name: str = Field(default="审核凭证.png", max_length=80)
+    url: str = Field(..., min_length=1, max_length=240)
+
+
 class PatientShortageCreate(BaseModel):
     std_org_id: str
     std_drug_id: str
@@ -35,7 +45,22 @@ class PatientShortageCreate(BaseModel):
     requested_qty: int = Field(default=1, ge=1, le=20)
     expected_date: str = "2026-11-30"
     contact_phone: SecretStr
+    pickup_method: Literal["村卫生室取药", "乡镇卫生院取药", "邮寄上门"] = "乡镇卫生院取药"
+    delivery_address: str = Field(default="", max_length=120)
+    evidence_files: list[EvidenceFileItem] = Field(default_factory=list, max_length=3)
     client_request_id: UUID | None = None
+
+
+class SimulateShortageStageRequest(BaseModel):
+    stage: Literal[
+        "submitted",
+        "lead_approved_transfer",
+        "lead_approved_procure",
+        "grassroots_in_stock",
+        "ready_notify",
+        "rejected",
+    ]
+    custom_note: str = Field(default="", max_length=240)
 
 
 class MiniappPharmacistAsk(BaseModel):
@@ -684,6 +709,7 @@ def _patient_receipt(row: dict) -> dict:
         "request_no",
         "std_org_id",
         "dept_name",
+        "lead_org_name",
         "std_drug_id",
         "common_name",
         "trade_name",
@@ -696,8 +722,95 @@ def _patient_receipt(row: dict) -> dict:
         "submitted_at",
         "status",
         "resolution_note",
+        "pickup_method",
+        "delivery_address",
+        "evidence_files",
+        "workflow_stage",
+        "workflow_timeline",
     )
-    return {key: row.get(key, "") for key in fields}
+    out = {key: row.get(key, "") for key in fields}
+    if not isinstance(out.get("evidence_files"), list):
+        out["evidence_files"] = []
+    if not isinstance(out.get("workflow_timeline"), list):
+        out["workflow_timeline"] = []
+    return out
+
+
+_EVIDENCE_EXT_MIME = {
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".webp": "image/webp",
+}
+
+
+def _evidence_dir() -> Path:
+    d = DATA_DIR / "miniapp_evidence"
+    d.mkdir(parents=True, exist_ok=True, mode=0o700)
+    return d
+
+
+@shortage_router.get("/api/miniapp/evidence/demo/{sample_kind}")
+def miniapp_demo_evidence_svg(sample_kind: Literal["rx", "diagnosis", "record"]):
+    meta = {
+        "rx": ("湖北省医疗机构门诊处方笺（演示凭证）", "临床诊断：急性上呼吸道感染 / 发热", "Rp: 1. 布洛芬混悬液 100mL:2g ×1瓶  2. 磷酸奥司他韦颗粒 ×1盒", "开具医师：张** · 审核药师复核依据"),
+        "diagnosis": ("门诊疾病诊断证明书（演示凭证）", "初步诊断：2型糖尿病 · 社区慢病长期续方", "诊疗意见：建议规律使用二甲双胍片 0.5g bid，随访空腹血糖", "主治医师：王** · 医疗机构诊断专用章"),
+        "record": ("门急诊电子病历摘要（演示凭证）", "主诉：反复咳嗽喘息 5 天，夜间加重", "现病史及处方计划：拟加用孟鲁司特钠咀嚼片 4mg qn，需医共体调配", "接诊科室：儿科/全科门诊 · 演示脱敏样本"),
+    }[sample_kind]
+    svg = f"""<svg xmlns="http://www.w3.org/2000/svg" width="520" height="320" viewBox="0 0 520 320">
+      <rect width="520" height="320" rx="16" fill="#f8fafc" stroke="#cbd5e1" stroke-width="2"/>
+      <rect x="0" y="0" width="520" height="54" rx="16" fill="#1d4ed8"/>
+      <text x="24" y="34" fill="#ffffff" font-size="17" font-weight="600" font-family="PingFang SC, sans-serif">{meta[0]}</text>
+      <rect x="24" y="76" width="472" height="56" rx="10" fill="#ffffff" stroke="#e2e8f0"/>
+      <text x="40" y="109" fill="#0f172a" font-size="14" font-weight="600" font-family="PingFang SC, sans-serif">{meta[1]}</text>
+      <rect x="24" y="148" width="472" height="84" rx="10" fill="#ffffff" stroke="#e2e8f0"/>
+      <text x="40" y="182" fill="#1e293b" font-size="13.5" font-family="PingFang SC, sans-serif">{meta[2]}</text>
+      <text x="40" y="212" fill="#64748b" font-size="12" font-family="PingFang SC, sans-serif">患者已脱敏 · 仅供中心药房审核缺药需求依据核验</text>
+      <text x="24" y="284" fill="#475569" font-size="12.5" font-family="PingFang SC, sans-serif">{meta[3]}</text>
+      <circle cx="448" cy="264" r="28" fill="none" stroke="#dc2626" stroke-width="2" stroke-dasharray="4 3" opacity="0.65"/>
+      <text x="448" y="269" text-anchor="middle" fill="#dc2626" font-size="11" font-weight="600" opacity="0.8">审方凭证</text>
+    </svg>"""
+    return Response(content=svg.encode("utf-8"), media_type="image/svg+xml")
+
+
+@shortage_router.post("/api/miniapp/evidence", status_code=201)
+async def upload_miniapp_evidence(
+    file: UploadFile = File(...),
+    kind: Literal["处方单", "医生诊断", "病历资料"] = Form(default="处方单"),
+    owner: str = Depends(patient_owner),
+):
+    raw_name = Path(file.filename or "evidence.png").name
+    ext = Path(raw_name).suffix.lower()
+    if ext not in _EVIDENCE_EXT_MIME:
+        raise HTTPException(422, "仅支持上传 PNG / JPG / WEBP 图片作为审核依据。")
+    content = await file.read()
+    if not content:
+        raise HTTPException(422, "上传文件为空。")
+    if len(content) > 5 * 1024 * 1024:
+        raise HTTPException(413, "单张审核凭证图片不能超过 5MB。")
+    file_id = f"{owner[:12]}_{uuid4().hex[:12]}{ext}"
+    target = _evidence_dir() / file_id
+    target.write_bytes(content)
+    return {
+        "item": {
+            "id": file_id,
+            "kind": kind,
+            "name": raw_name[:80],
+            "url": f"/api/miniapp/evidence/{file_id}",
+        }
+    }
+
+
+@shortage_router.get("/api/miniapp/evidence/{file_id}")
+def get_miniapp_evidence(file_id: str, owner: str = Depends(patient_owner)):
+    if not re.fullmatch(r"[a-f0-9]{12}_[a-f0-9]{12}\.(png|jpg|jpeg|webp)", file_id):
+        raise HTTPException(404, "凭证图片不存在。")
+    if not file_id.startswith(f"{owner[:12]}_"):
+        raise HTTPException(403, "仅可查看本会话上传的审核凭证。")
+    target = _evidence_dir() / file_id
+    if not target.is_file():
+        raise HTTPException(404, "凭证图片不存在。")
+    return FileResponse(target, media_type=_EVIDENCE_EXT_MIME.get(target.suffix.lower(), "application/octet-stream"))
 
 
 @shortage_router.get("/api/miniapp/shortages")
@@ -720,13 +833,34 @@ def submit_patient_shortage(body: PatientShortageCreate, owner: str = Depends(pa
             source_channel=body.source_channel,
             requested_qty=body.requested_qty,
             expected_date=body.expected_date,
-            owner_hash=owner,
             contact_phone=body.contact_phone.get_secret_value(),
+            pickup_method=body.pickup_method,
+            delivery_address=body.delivery_address,
+            evidence_files=[e.model_dump() for e in body.evidence_files],
+            owner_hash=owner,
             client_request_id=str(body.client_request_id) if body.client_request_id else "",
         )
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from None
     return {"item": _patient_receipt(created)}
+
+
+@shortage_router.post("/api/miniapp/shortages/{req_id}/simulate-stage")
+def simulate_miniapp_shortage_stage(
+    req_id: str,
+    body: SimulateShortageStageRequest,
+    owner: str = Depends(patient_owner),
+):
+    try:
+        updated = analytics.simulate_patient_shortage_stage(
+            req_id,
+            owner_hash=owner,
+            stage=body.stage,
+            custom_note=body.custom_note,
+        )
+    except ValueError as exc:
+        raise HTTPException(404, str(exc)) from None
+    return {"item": _patient_receipt(updated)}
 
 
 @shortage_router.get("/api/shortages/{req_id}/contact")

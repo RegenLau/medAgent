@@ -4345,3 +4345,293 @@
   font-size: 20px;
   font-weight: 700;
 }
+
+/* ==========================================================================
+   缺药登记：取药方式、审核依据上传、5 节点全链路进度条与右侧状态回传模拟
+   ========================================================================== */
+
+.ma-form-row.is-stack {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  padding: 12px 0;
+}
+
+.ma-pickup-group {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.ma-pickup-chip {
+  height: 32px;
+  padding: 0 6px;
+  border-radius: 8px;
+  border: 1px solid #e2e6f0;
+  background: #f7f8fc;
+  color: #4b5563;
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: all 0.15s ease;
+}
+
+.ma-pickup-chip.is-active {
+  border-color: #5a52f7;
+  background: rgba(90, 82, 247, 0.1);
+  color: #4f46e5;
+  font-weight: 600;
+}
+
+.ma-evidence-card {
+  padding: 14px 15px;
+}
+
+.ma-evidence-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.ma-evidence-thumb {
+  position: relative;
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid #e5e8f0;
+  background: #f8fafc;
+  aspect-ratio: 4 / 3;
+}
+
+.ma-evidence-img-btn {
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  display: block;
+  position: relative;
+}
+
+.ma-evidence-img-btn img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.ma-evidence-kind {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  padding: 2px 4px;
+  font-size: 10px;
+  color: #ffffff;
+  background: rgba(15, 23, 42, 0.65);
+  text-align: center;
+}
+
+.ma-evidence-del {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  border: 0;
+  background: rgba(15, 23, 42, 0.72);
+  color: #ffffff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.ma-evidence-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.ma-evidence-upload-btn,
+.ma-evidence-preset-btn {
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 8px;
+  font-size: 12px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+}
+
+.ma-evidence-upload-btn {
+  border: 1px dashed #5a52f7;
+  background: rgba(90, 82, 247, 0.06);
+  color: #4f46e5;
+  font-weight: 500;
+}
+
+.ma-evidence-preset-btn {
+  border: 1px solid #e2e6f0;
+  background: #ffffff;
+  color: #475569;
+}
+
+.ma-progress-meta-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed #edf0f7;
+}
+
+.ma-progress-chip {
+  font-size: 11.5px;
+  color: #475569;
+  background: #f4f6fb;
+  padding: 2px 8px;
+  border-radius: 6px;
+}
+
+.ma-progress-evidence-btn {
+  border: 1px solid #dbe4ff;
+  background: #f0f5ff;
+  color: #2563eb;
+  font-size: 11px;
+  border-radius: 999px;
+  padding: 2px 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+}
+
+.ma-timeline {
+  margin-top: 10px;
+  padding: 10px 10px 4px;
+  border-radius: 10px;
+  background: #f8f9fc;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ma-timeline-item {
+  position: relative;
+  display: flex;
+  gap: 8px;
+  padding-bottom: 6px;
+}
+
+.ma-timeline-item:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  left: 4.5px;
+  top: 13px;
+  bottom: -6px;
+  width: 1.5px;
+  background: #e2e8f0;
+}
+
+.ma-timeline-item.is-done:not(:last-child)::after {
+  background: #93c5fd;
+}
+
+.ma-timeline-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 999px;
+  margin-top: 4px;
+  flex-shrink: 0;
+  background: #cbd5e1;
+  position: relative;
+  z-index: 1;
+}
+
+.ma-timeline-item.is-done .ma-timeline-dot {
+  background: #16a34a;
+}
+
+.ma-timeline-item.is-current .ma-timeline-dot {
+  background: #4f46e5;
+  box-shadow: 0 0 0 3px rgba(79, 70, 229, 0.18);
+}
+
+.ma-timeline-item.is-rejected .ma-timeline-dot {
+  background: #dc2626;
+  box-shadow: 0 0 0 3px rgba(220, 38, 38, 0.16);
+}
+
+.ma-timeline-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.ma-timeline-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.ma-timeline-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: #1e293b;
+}
+
+.ma-timeline-item.is-pending .ma-timeline-title {
+  color: #94a3b8;
+  font-weight: 500;
+}
+
+.ma-timeline-item.is-rejected .ma-timeline-title {
+  color: #dc2626;
+}
+
+.ma-timeline-time {
+  font-size: 10.5px;
+  color: #94a3b8;
+  flex-shrink: 0;
+}
+
+.ma-timeline-actor {
+  font-size: 10.5px;
+  color: #64748b;
+  margin-top: 1px;
+}
+
+.ma-timeline-detail {
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: #334155;
+  margin-top: 2px;
+}
+
+.ma-sim-btn-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 6px;
+}
+
+.ma-screen.is-elderly .ma-pickup-chip {
+  height: 38px;
+  font-size: 13.5px;
+}
+
+.ma-screen.is-elderly .ma-timeline-title {
+  font-size: 15px;
+}
+
+.ma-screen.is-elderly .ma-timeline-detail {
+  font-size: 14px;
+}

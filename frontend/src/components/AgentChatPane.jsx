@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Alert, Button, Dropdown, Flex, Image, Modal, Popover, Space, Spin, Tag, Tooltip, Typography, theme } from "antd";
+import { Alert, Button, Dropdown, Flex, Image, Modal, Popover, Segmented, Space, Spin, Tag, Tooltip, Typography, theme } from "antd";
 import {
   ArrowDownOutlined,
   ArrowUpOutlined,
@@ -471,11 +471,12 @@ function StreamingMarkdown({
  *    支持一键下载无红头的普通 Word 版报告（.docx），Sender 始终固定在视口最底部。
  */
 const COMMISSION_WORK_SCENES = [
-  { id: "gov-audit", label: "目录与处方抽查" },
+  { id: "catalog", label: "目录清洗" },
+  { id: "audit", label: "处方抽查" },
   { id: "syndrome", label: "五大症候群预警" },
   { id: "essential", label: "基本药物分析" },
-  { id: "delivery-audit", label: "供应商监测" },
-  { id: "stock-warn", label: "库存预警" },
+  { id: "delivery-audit", label: "配送企业监管" },
+  { id: "stock-warn", label: "短缺药储备预警" },
 ];
 
 const HOSPITAL_WORK_SCENES = [
@@ -486,15 +487,15 @@ const HOSPITAL_WORK_SCENES = [
 ];
 
 const SKILL_PLACEHOLDERS = {
-  "catalog-governance-check": "直接发送核查医疗机构药品目录清洗标注进展，或指定异常类型（如：聚焦医保码缺失与待复核项）",
-  "prescription-audit-check": "直接发送开展说明书+省级自定义规则双轨处方抽查，探查基层审方中心规则缺陷",
-  "syndrome-warning-report": "直接发送生成本期五大症候群预警报告，聚焦退烧药、抗病毒药、止泻药异动并用基层诊断辅助核验",
-  "delivery-performance-report": "直接发送生成本期固定模板供应商监测分析报告，或指定市州/配送企业（如：重点分析恩施州与武陵山医药）",
+  "catalog-governance-check": "直接发送核查医疗机构药品目录清洗标注及疾病/症候群打标进展，或指定异常类型",
+  "prescription-audit-check": "直接发送汇总省级处方抽查合格率、不合理大类，并核查区域初审放行与省标复核的规则差异",
+  "syndrome-warning-report": "直接发送生成本期五大症候群地区预警报告，聚焦湖北省红/橙异常市州及退烧药、抗病毒药、止泻药异动",
+  "delivery-performance-report": "直接发送生成基于湖北省医药招采子系统的配送企业监管报告，或指定市州/配送企业",
   "essential-drug-report": "直接发送生成本期基本药物配备使用情况分析报告，核查各级别医疗机构达标与非基药替代",
   "usage-anomaly-report": "直接发送生成本期固定模板用量异动报告，或指定说明书药理大类（如：聚焦呼吸系统与儿科用药）",
-  "adhoc-topic-report": "用自然语言描述专题需求，自动组合目录治理、审方、症候群、供应商、基药与库存数据成稿",
+  "adhoc-topic-report": "用自然语言描述专题需求，自动组合目录清洗、处方抽查、症候群预警、配送企业监管、基药与储备数据成稿",
   "shortage-substitution": "输入缺药医院与药品，如：鹤峰布洛芬混悬液的说明书备选与禁忌",
-  "restock-dispatch": "直接发送生成本期重点药品库存预警与余缺调剂单，重点排查 14 天断货高危与冷链临期",
+  "restock-dispatch": "直接发送生成本期短缺药宏观储备预警单，聚焦易短缺、急抢救与季节性重点药品的省—市—县储备",
   "monthly-redhead-report": "可直接发送生成本期供需月报，或补充重点关注方向（如：突出儿科与冷链品规）",
 };
 
@@ -539,6 +540,7 @@ export default function AgentChatPane({
   const [isDragOver, setIsDragOver] = useState(false);
   const [exportingTurnId, setExportingTurnId] = useState(null);
   const [exportingPdfTurnId, setExportingPdfTurnId] = useState(null);
+  const [reportStyle, setReportStyle] = useState("visual");
   const [previewState, setPreviewState] = useState({
     open: false,
     loading: false,
@@ -730,18 +732,35 @@ export default function AgentChatPane({
           ? "全省"
           : currentScopeLabel.replace(/（.*?）/g, "").replace(/(卫健委|卫健局).*$/, "");
 
-      if (selectedSceneId === "gov-audit") {
+      if (selectedSceneId === "catalog") {
         return [
           {
-            text: `核查${shortRegion}医院药品目录清洗标注进展`,
+            text: `核查${shortRegion}医院药品目录清洗标注与疾病/症候群打标进展`,
             skillId: "catalog-governance-check",
           },
           {
-            text: `抽查${shortRegion} ${month} 医共体处方并探查审方问题`,
+            text: `汇总${shortRegion}医保码缺失、异名混标等目录清洗典型对照`,
+            skillId: "catalog-governance-check",
+          },
+          {
+            text: `统计已打标五大症候群的目录品规分布及下游预警衔接情况`,
+            skillId: "catalog-governance-check",
+          },
+        ];
+      }
+
+      if (selectedSceneId === "audit") {
+        return [
+          {
+            text: `汇总${shortRegion} ${month} 省级处方抽查合格率、不合理大类及分市州排名`,
             skillId: "prescription-audit-check",
           },
           {
-            text: `按省级自定义规则库抽查 ${month} 高风险处方`,
+            text: `核查 ${month} 区域初审放行 · 省标复核检出（规则差异）督办清单`,
+            skillId: "prescription-audit-check",
+          },
+          {
+            text: `按省级自定义审方规则库抽查 ${month} 高风险处方`,
             skillId: "prescription-audit-check",
           },
         ];
@@ -750,11 +769,11 @@ export default function AgentChatPane({
       if (selectedSceneId === "syndrome") {
         return [
           {
-            text: `生成${shortRegion} ${month} 五大症候群预警报告`,
+            text: `生成${shortRegion} ${month} 五大症候群地区预警报告`,
             skillId: "syndrome-warning-report",
           },
           {
-            text: `分析 ${month} 退烧药、抗病毒药与止泻药异动及基层诊断偏离`,
+            text: `分析 ${month} 湖北省红/橙异常市州及退烧药、抗病毒药、止泻药异动`,
             skillId: "syndrome-warning-report",
           },
           {
@@ -767,15 +786,15 @@ export default function AgentChatPane({
       if (selectedSceneId === "delivery-audit") {
         return [
           {
-            text: `生成${shortRegion} ${month} 供应商监测分析报告`,
+            text: `基于省招采数据生成${shortRegion} ${month} 配送企业监管分析报告`,
             skillId: "delivery-performance-report",
           },
           {
-            text: `对比 ${month} 各区域供应商完成率与配送时效`,
+            text: `对比 ${month} 各区域配送企业完成率与配送时效`,
             skillId: "delivery-performance-report",
           },
           {
-            text: `筛查 ${month} 超期缺配单据及重点督办供应商`,
+            text: `筛查 ${month} 超期缺配单据及重点督办配送企业`,
             skillId: "delivery-performance-report",
           },
         ];
@@ -801,15 +820,15 @@ export default function AgentChatPane({
       if (selectedSceneId === "stock-warn") {
         return [
           {
-            text: `生成${shortRegion} ${month} 重点药品库存预警单`,
+            text: `生成${shortRegion} ${month} 易短缺与急抢救药品宏观储备预警单`,
             skillId: "restock-dispatch",
           },
           {
-            text: `排查未来 14 天断货高危与冷链临期品规`,
+            text: `排查省—市—县短缺药宏观储备告急区域与跨市县调剂建议`,
             skillId: "restock-dispatch",
           },
           {
-            text: `梳理 ${month} 重点预警药品与跨院余缺调剂方案`,
+            text: `梳理 ${month} 季节性重点药品储备可撑天数与保供方案`,
             skillId: "restock-dispatch",
           },
         ];
@@ -818,15 +837,15 @@ export default function AgentChatPane({
       // 数智药政智能体默认首屏 3 条精简短问句（一行一条，直击核心药政场景）
       return [
         {
-          text: `生成${shortRegion} ${month} 五大症候群预警报告`,
+          text: `生成${shortRegion} ${month} 五大症候群地区预警报告`,
           skillId: "syndrome-warning-report",
         },
         {
-          text: `生成${shortRegion} ${month} 供应商监测分析报告`,
+          text: `生成${shortRegion} ${month} 配送企业监管分析报告`,
           skillId: "delivery-performance-report",
         },
         {
-          text: `抽查${shortRegion} ${month} 医共体处方并探查审方问题`,
+          text: `汇总${shortRegion} ${month} 省级处方抽查合格率及规则差异督办清单`,
           skillId: "prescription-audit-check",
         },
       ];
@@ -1114,27 +1133,27 @@ export default function AgentChatPane({
     });
   };
 
-  const handleExport = async (turn) => {
+  const handleExport = async (turn, overrideStyle = null) => {
     if (!turn?.result || !onExportTurnBrief) return;
     setExportingTurnId(turn.id);
     try {
-      await onExportTurnBrief(turn);
+      await onExportTurnBrief(turn, overrideStyle || reportStyle);
     } finally {
       setExportingTurnId(null);
     }
   };
 
-  const handleExportPdf = async (turn) => {
+  const handleExportPdf = async (turn, overrideStyle = null) => {
     if (!turn?.result || !onExportTurnPdf) return;
     setExportingPdfTurnId(turn.id);
     try {
-      await onExportTurnPdf(turn);
+      await onExportTurnPdf(turn, overrideStyle || reportStyle);
     } finally {
       setExportingPdfTurnId(null);
     }
   };
 
-  const handleOpenPreview = async (turn) => {
+  const handleOpenPreview = async (turn, overrideStyle = null) => {
     if (!turn?.result || !onPreviewTurnDoc) return;
     setPreviewState({
       open: true,
@@ -1147,7 +1166,7 @@ export default function AgentChatPane({
       error: "",
     });
     try {
-      const data = await onPreviewTurnDoc(turn);
+      const data = await onPreviewTurnDoc(turn, overrideStyle || reportStyle);
       if (!data) {
         setPreviewState((prev) => ({ ...prev, loading: false, error: "未能获取报告预览数据。" }));
         return;
@@ -1663,7 +1682,7 @@ export default function AgentChatPane({
             color: token.colorTextQuaternary,
           }}
         >
-          内容由 AI 基于只读药学快照与药品说明书生成，临床用药与报告结论请核实重要信息
+          卫生专网内网运行 · 算力与模型对接湖北省数据集团 · 当前演示采用脱敏数据，临床与公文结论请核实
         </div>
       </div>
     );
@@ -1872,7 +1891,7 @@ export default function AgentChatPane({
         </Space>
       ),
       footer: readyForExtras ? (
-        <Flex align="center" gap={6} wrap="wrap" className="wb-fade-in" style={{ marginTop: 4 }}>
+        <Flex align="center" justify="space-between" gap={8} wrap="wrap" className="wb-fade-in" style={{ marginTop: 4 }}>
           <Actions
             variant="borderless"
             items={[
@@ -1912,6 +1931,15 @@ export default function AgentChatPane({
                 label: turn.showHandoff ? "收起人工交接单" : "转人工复核交接单",
                 onItemClick: () => onToggleTurnHandoff?.(turn.id),
               },
+            ]}
+          />
+          <Segmented
+            size="small"
+            value={reportStyle}
+            onChange={setReportStyle}
+            options={[
+              { label: "可视化研判版", value: "visual" },
+              { label: "政务通报版(无图)", value: "gov_brief" },
             ]}
           />
         </Flex>

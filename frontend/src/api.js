@@ -208,6 +208,33 @@ export const api = {
   patientProgress: (orgId) => request(`/api/miniapp/shortages?org_id=${encodeURIComponent(orgId)}`),
   submitShortage: (payload) =>
     request("/api/miniapp/shortages", { method: "POST", body: JSON.stringify(payload) }),
+  simulateShortageStage: (reqId, stage, customNote = "") =>
+    request(`/api/miniapp/shortages/${encodeURIComponent(reqId)}/simulate-stage`, {
+      method: "POST",
+      body: JSON.stringify({ stage, custom_note: customNote }),
+    }),
+  uploadMiniappEvidence: async (file, kind = "处方单") => {
+    const form = new FormData();
+    form.append("file", file);
+    form.append("kind", kind);
+    const res = await fetch("/api/miniapp/evidence", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "x-dsh-session": sessionTicket },
+      body: form,
+    });
+    const text = await res.text();
+    let data = null;
+    try {
+      data = text ? JSON.parse(text) : null;
+    } catch {
+      data = { detail: text };
+    }
+    if (!res.ok) {
+      throw new Error(extractErrorMessage(data, `审核依据上传失败（HTTP ${res.status}）`));
+    }
+    return data?.item;
+  },
   shortages: (scope, month = "", status = "") =>
     request(
       `/api/shortages?scope=${encodeURIComponent(scope)}&month=${encodeURIComponent(month)}&status=${encodeURIComponent(status)}`
@@ -232,9 +259,17 @@ export const api = {
 
   overview: (scope, month) =>
     request(`/api/overview?scope=${encodeURIComponent(scope)}&month=${encodeURIComponent(month)}`),
-  deliveryPerformance: (scope, month, company = "") =>
+  deliveryPerformance: (scope, month, company = "", period = "month") =>
     request(
-      `/api/delivery-performance?scope=${encodeURIComponent(scope)}&month=${encodeURIComponent(month)}&company=${encodeURIComponent(company)}`
+      `/api/delivery-performance?scope=${encodeURIComponent(scope)}&month=${encodeURIComponent(month)}&company=${encodeURIComponent(company)}&period=${encodeURIComponent(period)}`
+    ),
+  deliveryDispatches: (scope) =>
+    request(`/api/delivery-performance/dispatches?scope=${encodeURIComponent(scope)}`),
+  createDeliveryDispatch: (payload) =>
+    request("/api/delivery-performance/dispatch", { method: "POST", body: JSON.stringify(payload) }),
+  shortageReserveWarning: (scope, month, { watchCategory = "", level = "county" } = {}) =>
+    request(
+      `/api/shortage-reserve-warning?scope=${encodeURIComponent(scope)}&month=${encodeURIComponent(month)}&watch_category=${encodeURIComponent(watchCategory)}&level=${encodeURIComponent(level)}`
     ),
   usageAnomaly: (scope, month, category = "") =>
     request(
@@ -281,6 +316,30 @@ export const api = {
     request(`/api/audit-rules/${encodeURIComponent(ruleId)}`, {
       method: "DELETE",
     }),
+  previewAuditRulesImport: async ({ file = null, useDemoSample = false } = {}) => {
+    const form = new FormData();
+    if (file) form.append("file", file);
+    if (useDemoSample) form.append("use_demo_sample", "true");
+    const res = await fetch("/api/audit-rules/import/preview", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "x-dsh-session": sessionTicket },
+      body: form,
+    });
+    const text = await res.text();
+    let data = null;
+    try {
+      data = text ? JSON.parse(text) : null;
+    } catch {
+      data = { detail: text };
+    }
+    if (!res.ok) {
+      throw new Error(extractErrorMessage(data, `规则文件解析失败（HTTP ${res.status}）`));
+    }
+    return data;
+  },
+  commitAuditRulesImport: (payload) =>
+    request("/api/audit-rules/import/commit", { method: "POST", body: JSON.stringify(payload) }),
   syndromeWarning: (scope, month) =>
     request(`/api/syndrome-warning?scope=${encodeURIComponent(scope)}&month=${encodeURIComponent(month)}`),
   syndromeDrugDetail: (stdDrugId, scope, month) =>
@@ -335,6 +394,12 @@ export const api = {
   },
 
   reports: (scope) => request(`/api/reports?scope=${encodeURIComponent(scope)}`),
+  reportsBatchStatus: (scope) =>
+    request(`/api/reports/batch-status?scope=${encodeURIComponent(scope)}`),
+  ackReportNotification: (jobId, scope) =>
+    request(`/api/reports/${encodeURIComponent(jobId)}/ack?scope=${encodeURIComponent(scope)}`, {
+      method: "POST",
+    }),
   createMonthlyReport: (payload) =>
     request("/api/reports", { method: "POST", body: JSON.stringify(payload) }),
   reportDetail: (jobId, scope, ticket = sessionTicket) =>

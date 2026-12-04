@@ -692,7 +692,8 @@ def _render_topic_brief(
                 rows.append([m.get("label", ""), m.get("value", ""), m.get("source", "药事智能体实时工具计算")])
             _add_data_table(doc, rows, [4.6, 5.4, 5.6], center_from=1)
 
-        if embedded == 0 and not report_charts:
+        is_gov_brief = draft.get("report_style") == "gov_brief"
+        if not is_gov_brief and embedded == 0 and not report_charts:
             c1 = render_monthly_trend_chart(facts, tmp_dir / "trend.png")
             c3 = render_risk_restock_chart(facts, tmp_dir / "restock.png")
             _add_figure(doc, c1, "图 1　近三月门急诊用药与缺药登记趋势对照")
@@ -736,8 +737,10 @@ def _render_plain_report(
     as_of = facts.get("as_of", "2026-11-28")
     scope_name = facts.get("scope_name", "")
     question = draft.get("question") or "药事供需与合理用药分析"
+    is_gov_brief = draft.get("report_style") == "gov_brief"
 
-    _add_doc_title(doc, doc_title, f"统计范围：{scope_name}　｜　数据截止：{as_of}")
+    subtitle = f"统计范围：{scope_name}　｜　数据截止：{as_of}" + ("　｜　政务通报精简版" if is_gov_brief else "")
+    _add_doc_title(doc, doc_title, subtitle)
 
     # 细灰分隔线（非红头双线）
     p_div = doc.add_paragraph()
@@ -774,7 +777,7 @@ def _render_plain_report(
             tmp_dir=tmp_dir,
             promote_h2=has_structured_sections,
         )
-        if embedded == 0 and not report_charts:
+        if not is_gov_brief and embedded == 0 and not report_charts:
             c1 = render_monthly_trend_chart(facts, tmp_dir / "trend.png")
             c3 = render_risk_restock_chart(facts, tmp_dir / "restock.png")
             _add_figure(doc, c1, "图 1　近三月门急诊用药与缺药登记趋势对照")

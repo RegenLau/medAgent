@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { Button, Card, Col, Flex, Row, Space, Statistic, Tooltip, Typography, theme } from "antd";
+import { Button, Card, Col, Flex, Row, Select, Space, Statistic, Tag, Tooltip, Typography, theme } from "antd";
 import {
   BankOutlined,
   BarcodeOutlined,
@@ -12,10 +12,12 @@ import {
   MedicineBoxOutlined,
   MinusOutlined,
   MoonOutlined,
+  PictureOutlined,
   PlusOutlined,
   RightOutlined,
   SearchOutlined,
   SunOutlined,
+  UploadOutlined,
   ZoomInOutlined,
 } from "@ant-design/icons";
 import { api } from "../api";
@@ -28,6 +30,25 @@ import "./miniapp.css";
 const { Text, Title } = Typography;
 
 const MAX_DRUGS = 5;
+const MAX_EVIDENCE = 3;
+const PICKUP_METHODS = [
+  { value: "村卫生室取药", label: "村卫生室取药" },
+  { value: "乡镇卫生院取药", label: "乡镇卫生院取药" },
+  { value: "邮寄上门", label: "邮寄上门" },
+];
+const DEMO_EVIDENCE_PRESETS = [
+  { kind: "处方单", name: "门诊处方笺（演示）.svg", url: "/api/miniapp/evidence/demo/rx" },
+  { kind: "医生诊断", name: "疾病诊断证明（演示）.svg", url: "/api/miniapp/evidence/demo/diagnosis" },
+  { kind: "病历资料", name: "门急诊病历摘要（演示）.svg", url: "/api/miniapp/evidence/demo/record" },
+];
+const SIMULATE_STAGE_ACTIONS = [
+  { stage: "submitted", label: "1. 待牵头单位审核", tag: "待核实" },
+  { stage: "lead_approved_transfer", label: "2A. 审核通过 · 医共体调拨出库", tag: "医共体可供" },
+  { stage: "lead_approved_procure", label: "2B. 审核通过 · 招采子系统采购", tag: "转招采补货" },
+  { stage: "grassroots_in_stock", label: "3. 基层端已调拨入库", tag: "村医同步可见" },
+  { stage: "ready_notify", label: "4. 已通知取药 / 邮寄送达", tag: "闭环办结" },
+  { stage: "rejected", label: "审核不通过（结束）", tag: "驳回", danger: true },
+];
 const CONTACT_CACHE_KEY = "dsh-miniapp-contact-map";
 const PHONE_SHELL_WIDTH = 414;
 const PHONE_SHELL_HEIGHT = 868;
@@ -257,6 +278,14 @@ export default function MiniappView({
   const [contactPhone, setContactPhone] = useState("");
   const [contactByReqNo, setContactByReqNo] = useState(readContactCache);
   const [expectedDate, setExpectedDate] = useState("");
+  const [pickupMethod, setPickupMethod] = useState("乡镇卫生院取药");
+  const [deliveryAddress, setDeliveryAddress] = useState("");
+  const [evidenceFiles, setEvidenceFiles] = useState([]);
+  const [uploadingEvidence, setUploadingEvidence] = useState(false);
+  const [previewEvidence, setPreviewEvidence] = useState(null);
+  const [simTargetReqId, setSimTargetReqId] = useState("");
+  const [simulatingStage, setSimulatingStage] = useState("");
+  const evidenceInputRef = useRef(null);
   const [submitting, setSubmitting] = useState(false);
   const submittingRef = useRef(false);
   const confirmedDrugs = useRef([]);
@@ -298,6 +327,10 @@ export default function MiniappView({
   const myRequests = receiptReady ? progress.items : [];
   const receiptBatches = useMemo(() => groupReceiptsByBatch(myRequests), [myRequests]);
   const pendingCount = myRequests.filter((r) => ["待核实", "处理中"].includes(r.status)).length;
+  const activeSimRequest = useMemo(
+    () => myRequests.find((r) => r.id === simTargetReqId) || myRequests[0] || null,
+    [myRequests, simTargetReqId]
+  );
 
   const currentOrgObj = useMemo(
     () => orgs.find((o) => o.std_org_id === selectedOrg) || orgs[0] || null,
@@ -564,10 +597,120 @@ export default function MiniappView({
       }
       return next;
     });
+    setEvidenceFiles((prev) => {
+      if (prev.length >= MAX_EVIDENCE || prev.some((e) => e.url === "/api/miniapp/evidence/demo/rx")) {
+        return prev;
+      }
+      return [
+        ...prev,
+        {
+          id: `rx-${Date.now()}`,
+          kind: "处方单",
+          name: "拍处方识别原图（演示）.svg",
+          url: "/api/miniapp/evidence/demo/rx",
+        },
+      ];
+    });
     setRxSheetOpen(false);
     setDrugSheetOpen(false);
     setPhoneView("register");
-    showInnerToast(`已从处方带入 ${items.length} 个药品`);
+    showInnerToast(`已从处方带入 ${items.length} 个药品并附带处方凭证`);
+  };
+
+  const handleAddDemoEvidence = (preset) => {
+    setEvidenceFiles((prev) => {
+      if (prev.length >= MAX_EVIDENCE) {
+        showInnerToast(`最多上传 ${MAX_EVIDENCE} 张审核依据`);
+        return prev;
+      }
+      if (prev.some((e) => e.url === preset.url)) {
+        showInnerToast(`已添加${preset.kind}`);
+        return prev;
+      }
+      return [...prev, { id: `demo-${Date.now()}-${prev.length}`, ...preset }];
+    });
+  };
+
+  const handleEvidenceFileChange = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    if (evidenceFiles.length >= MAX_EVIDENCE) {
+      showInnerToast(`最多上传 ${MAX_EVIDENCE} 张审核依据`);
+      return;
+    }
+    setUploadingEvidence(true);
+    try {
+      const uploaded = await api.uploadMiniappEvidence(file, "处方单");
+      if (uploaded) {
+        setEvidenceFiles((prev) => [...prev.slice(0, MAX_EVIDENCE - 1), uploaded]);
+        showInnerToast("审核依据已上传");
+      }
+    } catch (err) {
+      showInnerToast(err.message || "图片上传失败");
+    } finally {
+      setUploadingEvidence(false);
+    }
+  };
+
+  const handleSimulateStage = async (stage) => {
+    if (!activeSimRequest) {
+      showInnerToast("请先提交一笔缺药登记，再模拟状态回传");
+      return;
+    }
+    setSimulatingStage(stage);
+    try {
+      const res = await api.simulateShortageStage(activeSimRequest.id, stage);
+      if (res?.item) {
+        setProgress((prev) => {
+          if (!prev || prev.org !== selectedOrg) return prev;
+          return {
+            ...prev,
+            items: prev.items.map((it) => (it.id === res.item.id ? res.item : it)),
+          };
+        });
+        setPhoneView("progress");
+        const act = SIMULATE_STAGE_ACTIONS.find((a) => a.stage === stage);
+        onToast?.(`已模拟回传：${res.item.common_name} → ${act?.label || stage}`, "success");
+        onDataChanged?.();
+      }
+    } catch (err) {
+      onToast?.(err.message || "状态模拟回传失败", "error");
+    } finally {
+      setSimulatingStage("");
+    }
+  };
+
+  const handleQuickDemoSubmit = async () => {
+    if (submittingRef.current || !selectedOrg) return;
+    const targetDrug = allDrugs.find((d) => d.std_drug_id === "YP-1001") || allDrugs[0];
+    if (!targetDrug) return;
+    setSubmitting(true);
+    submittingRef.current = true;
+    try {
+      const { item } = await api.submitShortage({
+        std_org_id: selectedOrg,
+        std_drug_id: targetDrug.std_drug_id,
+        patient_alias: "张**",
+        source_channel: "拍处方解析",
+        requested_qty: 1,
+        expected_date: "2026-11-30",
+        contact_phone: "13800138000",
+        pickup_method: "村卫生室取药",
+        delivery_address: "城北村卫生室",
+        evidence_files: [DEMO_EVIDENCE_PRESETS[0]],
+        client_request_id: crypto.randomUUID(),
+      });
+      setSimTargetReqId(item.id);
+      setPhoneView("progress");
+      onToast?.(`已生成演示缺药单 ${item.request_no}，可点击下方状态按钮切换流转进度。`, "success");
+      onDataChanged?.();
+    } catch (err) {
+      onToast?.(err.message || "快速提交失败", "error");
+    } finally {
+      submittingRef.current = false;
+      if (mountedRef.current) setSubmitting(false);
+    }
   };
 
   const handleJumpToShortageWithDrug = (drug, extra = {}) => {
@@ -647,6 +790,7 @@ export default function MiniappView({
       patientAlias.trim() &&
       isValidContact(contactPhone) &&
       expectedDate &&
+      (pickupMethod !== "邮寄上门" || deliveryAddress.trim()) &&
       selectedDrugs.length > 0 &&
       receiptReady
   );
@@ -674,6 +818,10 @@ export default function MiniappView({
       showInnerToast("请选择期望领药日期");
       return;
     }
+    if (pickupMethod === "邮寄上门" && !deliveryAddress.trim()) {
+      showInnerToast("请填写邮寄收货地址");
+      return;
+    }
     if (selectedDrugs.length === 0) {
       showInnerToast("请先添加缺药药品");
       setAddMethodSheetOpen(true);
@@ -699,6 +847,9 @@ export default function MiniappView({
           requested_qty: Number(entry.qty || 1),
           expected_date: expectedDate,
           contact_phone: contactPhone.trim(),
+          pickup_method: pickupMethod,
+          delivery_address: deliveryAddress.trim(),
+          evidence_files: evidenceFiles.map(({ id, kind, name, url }) => ({ id, kind, name, url })),
         };
         const { item } = await api.submitShortage({ ...payload, client_request_id: entry.requestId });
         confirmedDrugs.current.push(formatDrugTitle(item));
@@ -706,14 +857,16 @@ export default function MiniappView({
         setSelectedDrugs((prev) => prev.filter((selected) => selected.requestId !== entry.requestId));
       }
       confirmedDrugs.current = [];
+      if (createdItems[0]?.id) setSimTargetReqId(createdItems[0].id);
+      setEvidenceFiles([]);
       setPhoneView("progress");
       const first = createdItems[0];
       if (createdItems.length === 1) {
-        onToast?.(`缺药单 ${first.request_no} 已提交至${first.dept_name}，药师端已实时更新。`, "success");
-        showInnerToast("提交成功，可在办理进度查看回复");
+        onToast?.(`缺药单 ${first.request_no} 已提交至${first.dept_name}，可在右侧模拟中心药房状态回传。`, "success");
+        showInnerToast("提交成功，可在办理进度查看实时流转");
       } else {
         onToast?.(
-          `已向${first.dept_name}提交 ${createdItems.length} 笔缺药登记（首单 ${first.request_no}），药师端已实时更新。`,
+          `已向${first.dept_name}提交 ${createdItems.length} 笔缺药登记（首单 ${first.request_no}），可在右侧模拟状态回传。`,
           "success"
         );
         showInnerToast(`已提交 ${createdItems.length} 个药品缺药登记`);
@@ -1065,6 +1218,52 @@ export default function MiniappView({
                                   />
                                 </div>
                               </div>
+
+                              <div className="ma-form-row is-stack">
+                                <span className="ma-field-label">
+                                  取药方式<span className="ma-required">*</span>
+                                </span>
+                                <div className="ma-pickup-group" role="radiogroup" aria-label="取药方式">
+                                  {PICKUP_METHODS.map((opt) => (
+                                    <button
+                                      key={opt.value}
+                                      type="button"
+                                      role="radio"
+                                      aria-checked={pickupMethod === opt.value}
+                                      className={`ma-pickup-chip ${pickupMethod === opt.value ? "is-active" : ""}`}
+                                      onClick={() => setPickupMethod(opt.value)}
+                                    >
+                                      {opt.label}
+                                    </button>
+                                  ))}
+                                </div>
+                              </div>
+
+                              {pickupMethod !== "乡镇卫生院取药" && (
+                                <div className="ma-form-row">
+                                  <label htmlFor="ma-delivery-addr" className="ma-field-label">
+                                    {pickupMethod === "邮寄上门" ? (
+                                      <>
+                                        收货地址<span className="ma-required">*</span>
+                                      </>
+                                    ) : (
+                                      "取药村室"
+                                    )}
+                                  </label>
+                                  <input
+                                    id="ma-delivery-addr"
+                                    className="ma-clean-input"
+                                    value={deliveryAddress}
+                                    onChange={(e) => setDeliveryAddress(e.target.value)}
+                                    maxLength={120}
+                                    placeholder={
+                                      pickupMethod === "邮寄上门"
+                                        ? "请填写详细收货地址"
+                                        : "选填，如城北村卫生室"
+                                    }
+                                  />
+                                </div>
+                              )}
                             </div>
 
                             <div className="ma-card ma-demand-card">
@@ -1196,6 +1395,73 @@ export default function MiniappView({
                                 </button>
                               )}
                             </div>
+
+                            <div className="ma-card ma-evidence-card">
+                              <div className="ma-demand-header">
+                                <span className="ma-demand-title">
+                                  上传审核依据
+                                  <span className="ma-demand-limit">（处方 / 诊断 / 病历，最多 {MAX_EVIDENCE} 张）</span>
+                                </span>
+                              </div>
+                              <input
+                                ref={evidenceInputRef}
+                                type="file"
+                                accept="image/png,image/jpeg,image/webp"
+                                style={{ display: "none" }}
+                                onChange={handleEvidenceFileChange}
+                              />
+                              {evidenceFiles.length > 0 && (
+                                <div className="ma-evidence-grid">
+                                  {evidenceFiles.map((ev) => (
+                                    <div key={ev.id} className="ma-evidence-thumb">
+                                      <button
+                                        type="button"
+                                        className="ma-evidence-img-btn"
+                                        onClick={() => setPreviewEvidence(ev)}
+                                        aria-label={`预览${ev.kind}`}
+                                      >
+                                        <img src={ev.url} alt={ev.kind} />
+                                        <span className="ma-evidence-kind">{ev.kind}</span>
+                                      </button>
+                                      <button
+                                        type="button"
+                                        className="ma-evidence-del"
+                                        aria-label={`移除${ev.kind}`}
+                                        onClick={() =>
+                                          setEvidenceFiles((prev) => prev.filter((item) => item.id !== ev.id))
+                                        }
+                                      >
+                                        <CloseOutlined style={{ fontSize: 10 }} />
+                                      </button>
+                                    </div>
+                                  ))}
+                                </div>
+                              )}
+                              {evidenceFiles.length < MAX_EVIDENCE && (
+                                <div className="ma-evidence-actions">
+                                  <button
+                                    type="button"
+                                    className="ma-evidence-upload-btn"
+                                    disabled={uploadingEvidence}
+                                    onClick={() => evidenceInputRef.current?.click()}
+                                  >
+                                    <UploadOutlined />
+                                    <span>{uploadingEvidence ? "上传中..." : "上传图片"}</span>
+                                  </button>
+                                  {DEMO_EVIDENCE_PRESETS.map((preset) => (
+                                    <button
+                                      key={preset.kind}
+                                      type="button"
+                                      className="ma-evidence-preset-btn"
+                                      onClick={() => handleAddDemoEvidence(preset)}
+                                    >
+                                      <PictureOutlined />
+                                      <span>+{preset.kind}</span>
+                                    </button>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
                           </div>
 
                           <div className="ma-footer">
@@ -1289,6 +1555,48 @@ export default function MiniappView({
                                             </div>
                                           </div>
 
+                                          <div className="ma-progress-meta-row">
+                                            <span className="ma-progress-chip">
+                                              取药：{req.pickup_method || "乡镇卫生院取药"}
+                                              {req.delivery_address ? ` · ${req.delivery_address}` : ""}
+                                            </span>
+                                            {Array.isArray(req.evidence_files) && req.evidence_files.length > 0 && (
+                                              <button
+                                                type="button"
+                                                className="ma-progress-evidence-btn"
+                                                onClick={() => setPreviewEvidence(req.evidence_files[0])}
+                                              >
+                                                <FileTextOutlined />
+                                                <span>已附依据（{req.evidence_files.length}）</span>
+                                              </button>
+                                            )}
+                                          </div>
+
+                                          {Array.isArray(req.workflow_timeline) && req.workflow_timeline.length > 0 && (
+                                            <div className="ma-timeline">
+                                              {req.workflow_timeline.map((step, sIdx) => (
+                                                <div
+                                                  key={`${req.id}-${step.stage}-${sIdx}`}
+                                                  className={`ma-timeline-item is-${step.state || "pending"}`}
+                                                >
+                                                  <span className="ma-timeline-dot" aria-hidden="true" />
+                                                  <div className="ma-timeline-body">
+                                                    <div className="ma-timeline-head">
+                                                      <span className="ma-timeline-title">{step.title}</span>
+                                                      {step.time && (
+                                                        <span className="ma-timeline-time tabular-nums">{step.time.slice(5)}</span>
+                                                      )}
+                                                    </div>
+                                                    <div className="ma-timeline-actor">{step.actor}</div>
+                                                    {step.state !== "pending" && step.detail && (
+                                                      <div className="ma-timeline-detail">{step.detail}</div>
+                                                    )}
+                                                  </div>
+                                                </div>
+                                              ))}
+                                            </div>
+                                          )}
+
                                           {req.resolution_note && (
                                             <div className="ma-reply-box">
                                               <div className="ma-reply-head">
@@ -1313,7 +1621,7 @@ export default function MiniappView({
                                                     strokeLinecap="round"
                                                   />
                                                 </svg>
-                                                <span>药师回复</span>
+                                                <span>中心药房 / 基层端回传说明</span>
                                               </div>
                                               <div className="ma-reply-content">
                                                 {req.resolution_note}
@@ -1893,6 +2201,47 @@ export default function MiniappView({
                       </div>
                     </div>
                   )}
+
+                  {previewEvidence && (
+                    <div
+                      className="ma-zoom-backdrop"
+                      role="dialog"
+                      aria-modal="true"
+                      aria-label="审核依据大图"
+                      onClick={() => setPreviewEvidence(null)}
+                    >
+                      <div className="ma-zoom-modal" onClick={(e) => e.stopPropagation()}>
+                        <div className="ma-zoom-head">
+                          <span className="ma-zoom-title">{previewEvidence.kind || "审核依据"}</span>
+                          <button
+                            type="button"
+                            className="ma-sheet-close"
+                            aria-label="关闭凭证预览"
+                            onClick={() => setPreviewEvidence(null)}
+                          >
+                            <CloseOutlined style={{ fontSize: 13 }} />
+                          </button>
+                        </div>
+                        <div className="ma-zoom-body">
+                          <div className="ma-zoom-img-box">
+                            <img src={previewEvidence.url} alt={previewEvidence.name || "审核依据"} />
+                          </div>
+                          <div style={{ fontSize: 12, color: "#64748b", textAlign: "center", marginTop: 8 }}>
+                            {previewEvidence.name}
+                          </div>
+                        </div>
+                        <div className="ma-zoom-foot">
+                          <button
+                            type="button"
+                            className="ma-zoom-confirm-btn"
+                            onClick={() => setPreviewEvidence(null)}
+                          >
+                            关闭预览
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  )}
                 </div>
               </div>
             </div>
@@ -1992,6 +2341,59 @@ export default function MiniappView({
                       {serviceMode === "shortage" ? "打开数智药政智能体 ↗" : "进入卫健委智能体端"}
                     </Button>
                   </Space>
+                )}
+              </Card>
+
+              <Card
+                size="small"
+                title="中心药房 / 基层端状态回传模拟"
+                extra={<Tag color="blue" style={{ marginInlineEnd: 0 }}>免切后台 · 接口联动演示</Tag>}
+              >
+                {myRequests.length === 0 ? (
+                  <Flex vertical gap={10}>
+                    <Text type="secondary" style={{ fontSize: 12.5 }}>
+                      先在左侧提交缺药登记，或一键生成演示单据，再点击下方节点模拟中心药房牵头单位与基层端实时回传状态。
+                    </Text>
+                    <Button type="primary" size="small" loading={submitting} onClick={handleQuickDemoSubmit}>
+                      一键生成演示缺药单并进入进度页
+                    </Button>
+                  </Flex>
+                ) : (
+                  <Flex vertical gap={10}>
+                    <Flex align="center" gap={8}>
+                      <Text type="secondary" style={{ fontSize: 12, flexShrink: 0 }}>目标单据</Text>
+                      <Select
+                        size="small"
+                        style={{ flex: 1, minWidth: 0 }}
+                        value={activeSimRequest?.id}
+                        onChange={(v) => setSimTargetReqId(v)}
+                        options={myRequests.map((r) => ({
+                          value: r.id,
+                          label: `${r.request_no} · ${r.common_name}（${r.status}）`,
+                        }))}
+                      />
+                    </Flex>
+                    <div className="ma-sim-btn-grid">
+                      {SIMULATE_STAGE_ACTIONS.map((act) => {
+                        const isActive = activeSimRequest?.workflow_stage === act.stage;
+                        return (
+                          <Button
+                            key={act.stage}
+                            size="small"
+                            danger={Boolean(act.danger)}
+                            type={isActive ? "primary" : "default"}
+                            loading={simulatingStage === act.stage}
+                            disabled={Boolean(simulatingStage) && simulatingStage !== act.stage}
+                            onClick={() => handleSimulateStage(act.stage)}
+                            style={{ textAlign: "left", justifyContent: "space-between", display: "flex", alignItems: "center" }}
+                          >
+                            <span style={{ overflow: "hidden", textOverflow: "ellipsis" }}>{act.label}</span>
+                            <span style={{ fontSize: 11, opacity: isActive ? 0.9 : 0.65 }}>{act.tag}</span>
+                          </Button>
+                        );
+                      })}
+                    </div>
+                  </Flex>
                 )}
               </Card>
 

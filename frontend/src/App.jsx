@@ -570,11 +570,12 @@ function WorkbenchShell({ route, setRoute, isDark, onToggleTheme }) {
     return threadId;
   };
 
-  const ensureTurnDoc = async (turn) => {
+  const ensureTurnDoc = async (turn, reportStyle = "visual") => {
     const res = turn?.result;
     if (!res) return null;
+    const style = reportStyle === "gov_brief" ? "gov_brief" : "visual";
     const docScope = res.scope || visibleScope;
-    if (turn.exportedDoc?.id) {
+    if (turn.exportedDoc?.id && (turn.exportedDoc.report_style || "visual") === style) {
       return { doc: turn.exportedDoc, scope: docScope };
     }
     const out = await api.exportTopicBrief({
@@ -582,6 +583,7 @@ function WorkbenchShell({ route, setRoute, isDark, onToggleTheme }) {
       scope: docScope,
       month: res.month || month,
       title: `${(res.month || month).replace("-", "年")}月药事数据分析报告`,
+      report_style: style,
     });
     if (activeThreadId) {
       updateTurnInThread(activeThreadId, turn.id, (tr) => ({
@@ -592,17 +594,23 @@ function WorkbenchShell({ route, setRoute, isDark, onToggleTheme }) {
     return { doc: out, scope: docScope };
   };
 
-  const handleExportTurnBrief = async (turn) => {
+  const handleExportTurnBrief = async (turn, reportStyle = "visual") => {
     const res = turn?.result;
     if (!res) return;
     try {
-      const hadDoc = Boolean(turn.exportedDoc?.id);
-      const ensured = await ensureTurnDoc(turn);
+      const style = reportStyle === "gov_brief" ? "gov_brief" : "visual";
+      const hadSameDoc = Boolean(turn.exportedDoc?.id && (turn.exportedDoc.report_style || "visual") === style);
+      const ensured = await ensureTurnDoc(turn, style);
       if (!ensured) return;
       const dl = ensured.doc.download_url || `/api/reports/${ensured.doc.id}/word`;
       const sep = dl.includes("?") ? "&" : "?";
-      if (!hadDoc) {
-        showToast("Word 分析报告已生成并附在当前消息内，正在下载...", "success");
+      if (!hadSameDoc) {
+        showToast(
+          style === "gov_brief"
+            ? "政务通报精简版 Word 已生成（不含冗余图表），正在下载..."
+            : "Word 分析报告已生成并附在当前消息内，正在下载...",
+          "success"
+        );
       }
       await downloadReport(`${dl}${sep}scope=${encodeURIComponent(ensured.scope)}`, ensured.doc.title, ".docx");
     } catch (e) {
@@ -610,11 +618,11 @@ function WorkbenchShell({ route, setRoute, isDark, onToggleTheme }) {
     }
   };
 
-  const handleExportTurnPdf = async (turn) => {
+  const handleExportTurnPdf = async (turn, reportStyle = "visual") => {
     const res = turn?.result;
     if (!res) return;
     try {
-      const ensured = await ensureTurnDoc(turn);
+      const ensured = await ensureTurnDoc(turn, reportStyle);
       if (!ensured) return;
       const pdfUrl = `/api/reports/${encodeURIComponent(ensured.doc.id)}/pdf?scope=${encodeURIComponent(ensured.scope)}`;
       showToast("正在调用本地 Office 引擎生成 PDF...", "info");
@@ -625,8 +633,8 @@ function WorkbenchShell({ route, setRoute, isDark, onToggleTheme }) {
     }
   };
 
-  const handlePreviewTurnDoc = async (turn) => {
-    const ensured = await ensureTurnDoc(turn);
+  const handlePreviewTurnDoc = async (turn, reportStyle = "visual") => {
+    const ensured = await ensureTurnDoc(turn, reportStyle);
     if (!ensured) return null;
     const preview = await api.reportPreview(ensured.doc.id, ensured.scope);
     return {

@@ -97,7 +97,7 @@ MCP_TOOL_CATALOG: tuple[dict[str, str], ...] = (
         "id": "query_prescription_audit_sample",
         "label": "双轨处方抽查与审方探查",
         "access": "只读 · 说明书 + 省规则库",
-        "description": "按药品说明书和湖北省自定义规则库双轨抽查医共体处方，定位基层审方中心规则缺陷。",
+        "description": "按药品说明书和湖北省自定义规则库双轨抽查医共体处方，汇总全省合格率及区域初审放行与省标复核的规则差异。",
     },
     {
         "id": "query_provincial_audit_rules",
@@ -113,7 +113,7 @@ MCP_TOOL_CATALOG: tuple[dict[str, str], ...] = (
     },
     {
         "id": "query_delivery_performance",
-        "label": "核查供应商配送履约与时效",
+        "label": "核查配送企业履约与招采时效",
         "access": "只读 · 按省市县权限隔离",
         "description": "统计医疗机构采购计划与配送企业完成率、配送时效、市州横向对比及近三月纵向走势。",
     },
@@ -412,8 +412,8 @@ BUILTIN_SKILLS_META: tuple[dict[str, Any], ...] = (
         "skill_id": "prescription-audit-check",
         "name": "处方双轨抽查与审方探查",
         "category": "report",
-        "description": "结合药品说明书与湖北省自定义审核规则库，开展医共体处方双轨抽查并定位基层审方中心规则缺陷。",
-        "prompt_template": "结合药品说明书与湖北省自定义审核规则库，抽查本期医共体处方问题并探查基层审方中心规则缺陷。",
+        "description": "结合药品说明书与湖北省自定义审核规则库，开展省级处方抽查汇总并核查区域初审放行与省标复核的规则差异。",
+        "prompt_template": "结合药品说明书与湖北省自定义审核规则库，汇总本期省级处方抽查合格率、不合理大类及区域初审放行与省标复核的规则差异。",
         "allowed_portals": ["commission"],
         "allowed_tools": [
             "query_prescription_audit_sample",
@@ -441,10 +441,10 @@ BUILTIN_SKILLS_META: tuple[dict[str, Any], ...] = (
     },
     {
         "skill_id": "delivery-performance-report",
-        "name": "供应商监测分析报告",
+        "name": "配送企业监管分析报告",
         "category": "report",
-        "description": "固定 5 节卫健委通报模板：分析供应商配送完成率、配送时效、市州横向对比、近三月纵向变化及超期督办清单。",
-        "prompt_template": "按固定报告模板编制本期供应商监测分析报告，列出配送企业横向排名、区域对比、近三月走势及重点超期督办单据。",
+        "description": "固定 5 节卫健委通报模板：基于省招采子系统数据，分析配送企业完成率、配送时效、市州横向对比、近三月/季度走势及超期督办清单，支持向医保与药监推送。",
+        "prompt_template": "按固定报告模板编制本期配送企业监管分析报告，列出配送企业横向排名、区域对比、近三月走势及重点超期督办单据。",
         "allowed_portals": ["commission"],
         "allowed_tools": [
             "query_delivery_performance",
@@ -471,8 +471,8 @@ BUILTIN_SKILLS_META: tuple[dict[str, Any], ...] = (
         "skill_id": "adhoc-topic-report",
         "name": "自定主题报告",
         "category": "chat",
-        "description": "按自然语言描述的需求，自主组合目录治理、双轨审方、五大症候群、供应商监测、基本药物与库存预警等只读工具，输出专题报告。",
-        "prompt_template": "结合本期五大症候群预警、供应商配送履约、基本药物配备使用及重点药品库存风险，按自然语言需求编制综合药政专题报告。",
+        "description": "按自然语言描述的需求，自主组合目录清洗、处方双轨抽查、五大症候群预警、配送企业监管、基本药物与短缺药储备预警等只读工具，输出专题报告。",
+        "prompt_template": "结合本期五大症候群预警、配送企业履约监管、基本药物配备使用及易短缺重点药品储备风险，按自然语言需求编制综合药政专题报告。",
         "allowed_portals": ["commission", "hospital"],
         "allowed_tools": [
             "query_catalog_governance",

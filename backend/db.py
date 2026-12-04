@@ -68,7 +68,8 @@ CREATE TABLE IF NOT EXISTS drug_master (
     amend_date TEXT NOT NULL,
     image_url TEXT DEFAULT '',
     is_essential_drug INTEGER NOT NULL DEFAULT 0,
-    essential_batch TEXT DEFAULT ''
+    essential_batch TEXT DEFAULT '',
+    shortage_watch_category TEXT NOT NULL DEFAULT ''
 );
 
 -- 3. AI 数智人药师完整 37 字段说明书表 (/medicines/quick-config)
@@ -151,7 +152,12 @@ CREATE TABLE IF NOT EXISTS patient_shortage_requests (
     linked_dispatch_id TEXT DEFAULT '',
     alternative_drug_id TEXT DEFAULT '',
     pharmacist_reviewed INTEGER NOT NULL DEFAULT 0,
-    resolved_at TEXT DEFAULT ''
+    resolved_at TEXT DEFAULT '',
+    pickup_method TEXT NOT NULL DEFAULT '乡镇卫生院取药',
+    delivery_address TEXT NOT NULL DEFAULT '',
+    evidence_files_json TEXT NOT NULL DEFAULT '[]',
+    workflow_stage TEXT NOT NULL DEFAULT 'submitted',
+    workflow_timeline_json TEXT NOT NULL DEFAULT '[]'
 );
 
 -- 患者演示浏览器与登记回执关联。只保存随机凭据摘要。
@@ -275,7 +281,9 @@ CREATE TABLE IF NOT EXISTS reports (
     error TEXT DEFAULT '',
     model TEXT DEFAULT '',
     tools_used_json TEXT DEFAULT '[]',
-    verified_numbers INTEGER NOT NULL DEFAULT 0
+    verified_numbers INTEGER NOT NULL DEFAULT 0,
+    report_style TEXT NOT NULL DEFAULT 'visual',
+    read_notified INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS monthly_report_focus (
@@ -480,6 +488,22 @@ CREATE TABLE IF NOT EXISTS provincial_audit_rules (
     updated_by TEXT NOT NULL DEFAULT '省卫健委药政处'
 );
 
+-- 25. 配送企业监管：季度/月度通报邮件推送留痕表（推送医保、药监等协同部门）
+CREATE TABLE IF NOT EXISTS delivery_report_dispatches (
+    id TEXT PRIMARY KEY,
+    scope TEXT NOT NULL,
+    period_label TEXT NOT NULL,
+    recipient_dept TEXT NOT NULL,
+    recipient_email TEXT NOT NULL,
+    format_type TEXT NOT NULL DEFAULT 'pdf',
+    schedule_mode TEXT NOT NULL DEFAULT 'manual',
+    report_title TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT '已推送（演练留痕）',
+    dispatched_at TEXT NOT NULL,
+    dispatched_by TEXT NOT NULL DEFAULT '省卫健委药政处',
+    note TEXT NOT NULL DEFAULT ''
+);
+
 -- 22b. 重点监控合理用药专题抽查处方样本表（独立于门急诊基础统计基线，专供双轨处方抽查与第一批 43 种规则实时命中演示）
 CREATE TABLE IF NOT EXISTS monitored_audit_prescriptions (
     id TEXT PRIMARY KEY,
@@ -538,6 +562,22 @@ CREATE TABLE IF NOT EXISTS syndrome_monitoring_rules (
     updated_by TEXT NOT NULL DEFAULT '省卫健委药政处'
 );
 
+-- 25. 配送企业监管：季度/月度通报邮件推送留痕表（推送医保、药监等协同部门）
+CREATE TABLE IF NOT EXISTS delivery_report_dispatches (
+    id TEXT PRIMARY KEY,
+    scope TEXT NOT NULL,
+    period_label TEXT NOT NULL,
+    recipient_dept TEXT NOT NULL,
+    recipient_email TEXT NOT NULL,
+    format_type TEXT NOT NULL DEFAULT 'pdf',
+    schedule_mode TEXT NOT NULL DEFAULT 'manual',
+    report_title TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT '已推送（演练留痕）',
+    dispatched_at TEXT NOT NULL,
+    dispatched_by TEXT NOT NULL DEFAULT '省卫健委药政处',
+    note TEXT NOT NULL DEFAULT ''
+);
+
 CREATE INDEX IF NOT EXISTS idx_inv_org_drug ON his_hos_drug_inventory(std_org_id, std_drug_id);
 CREATE INDEX IF NOT EXISTS idx_req_org_created ON patient_shortage_requests(std_org_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_pres_org_date ON outp_pres_detail_clean(std_org_id, pres_date);
@@ -582,10 +622,28 @@ def init_schema() -> None:
             conn.execute("ALTER TABLE drug_master ADD COLUMN is_essential_drug INTEGER NOT NULL DEFAULT 0")
         if "essential_batch" not in cols:
             conn.execute("ALTER TABLE drug_master ADD COLUMN essential_batch TEXT DEFAULT ''")
+        if "shortage_watch_category" not in cols:
+            conn.execute("ALTER TABLE drug_master ADD COLUMN shortage_watch_category TEXT NOT NULL DEFAULT ''")
 
         req_cols = {r[1] for r in conn.execute("PRAGMA table_info(patient_shortage_requests)").fetchall()}
         if "submitted_at" not in req_cols:
             conn.execute("ALTER TABLE patient_shortage_requests ADD COLUMN submitted_at TEXT NOT NULL DEFAULT ''")
+        if "pickup_method" not in req_cols:
+            conn.execute("ALTER TABLE patient_shortage_requests ADD COLUMN pickup_method TEXT NOT NULL DEFAULT '乡镇卫生院取药'")
+        if "delivery_address" not in req_cols:
+            conn.execute("ALTER TABLE patient_shortage_requests ADD COLUMN delivery_address TEXT NOT NULL DEFAULT ''")
+        if "evidence_files_json" not in req_cols:
+            conn.execute("ALTER TABLE patient_shortage_requests ADD COLUMN evidence_files_json TEXT NOT NULL DEFAULT '[]'")
+        if "workflow_stage" not in req_cols:
+            conn.execute("ALTER TABLE patient_shortage_requests ADD COLUMN workflow_stage TEXT NOT NULL DEFAULT 'submitted'")
+        if "workflow_timeline_json" not in req_cols:
+            conn.execute("ALTER TABLE patient_shortage_requests ADD COLUMN workflow_timeline_json TEXT NOT NULL DEFAULT '[]'")
+
+        rep_cols = {r[1] for r in conn.execute("PRAGMA table_info(reports)").fetchall()}
+        if "report_style" not in rep_cols:
+            conn.execute("ALTER TABLE reports ADD COLUMN report_style TEXT NOT NULL DEFAULT 'visual'")
+        if "read_notified" not in rep_cols:
+            conn.execute("ALTER TABLE reports ADD COLUMN read_notified INTEGER NOT NULL DEFAULT 0")
 
         rule_cols = {r[1] for r in conn.execute("PRAGMA table_info(provincial_audit_rules)").fetchall()}
         if "popup_type" not in rule_cols:

@@ -19,6 +19,45 @@ from .hubei_audit_rules_batch1 import iter_batch1_rule_records
 from .ops_service import seed_ops_data
 from .seed_monographs import DDI_RULES, DRUG_CATALOG, DRUG_IMAGE_URLS, ESSENTIAL_DRUG_MAP
 
+# 省级短缺药宏观储备预警三类重点监测目录映射（易短缺 / 急抢救 / 季节性重点）
+SHORTAGE_WATCH_CATEGORY_MAP: dict[str, str] = {
+    "YP-1001": "季节性重点药品",   # 布洛芬混悬液（秋冬季退热高发）
+    "YP-1002": "季节性重点药品",   # 对乙酰氨基酚口服混悬液（退热备选）
+    "YP-1020": "季节性重点药品",   # 磷酸奥司他韦颗粒（抗流感核心药）
+    "YP-1021": "季节性重点药品",   # 蒙脱石散（秋冬季腹泻止泻）
+    "YP-1003": "易短缺药品目录",   # 孟鲁司特钠咀嚼片（儿童哮喘/过敏易短缺）
+    "YP-1010": "易短缺药品目录",   # 精蛋白锌重组人胰岛素混合注射液（冷链保供重点）
+    "YP-1016": "易短缺药品目录",   # 苯溴马隆片（易短缺基础慢病药）
+    "YP-1017": "易短缺药品目录",   # 华法林钠片（临床必需低价易短缺抗凝药）
+    "YP-1004": "急抢救关键药品",   # 阿奇霉素干混悬剂（重症支原体抗感染）
+    "YP-1005": "急抢救关键药品",   # 头孢克洛颗粒（急性细菌感染）
+    "YP-1006": "急抢救关键药品",   # 吸入用布地奈德混悬液（急性喘息/喉炎雾化急救）
+    "YP-1022": "急抢救关键药品",   # 口服补液盐散(Ⅲ)（急性腹泻脱水急救）
+}
+
+# AI 说明书知识库自动打标：药品 -> 疾病与五大症候群监测标签（串联目录清洗与五大症候群预警）
+DRUG_SYNDROME_TAGS_MAP: dict[str, tuple[str, list[str]]] = {
+    "YP-1001": ("respiratory_fever", ["解热镇痛", "发热呼吸道症候群"]),
+    "YP-1002": ("respiratory_fever", ["解热镇痛", "发热呼吸道症候群"]),
+    "YP-1020": ("respiratory_fever", ["抗病毒·流感", "发热呼吸道症候群"]),
+    "YP-1004": ("respiratory_fever", ["抗感染·呼吸", "发热呼吸道症候群"]),
+    "YP-1005": ("respiratory_fever", ["抗感染·呼吸", "发热呼吸道症候群"]),
+    "YP-1006": ("respiratory_fever", ["呼吸系统用药", "发热呼吸道症候群"]),
+    "YP-1007": ("respiratory_fever", ["呼吸系统用药", "发热呼吸道症候群"]),
+    "YP-1008": ("respiratory_fever", ["呼吸系统用药", "发热呼吸道症候群"]),
+    "YP-1009": ("respiratory_fever", ["解热镇痛", "发热呼吸道症候群"]),
+    "YP-1003": ("fever_rash", ["抗过敏/喘息", "发热伴出疹症候群"]),
+    "YP-1021": ("diarrhea", ["止泻用药", "腹泻症候群"]),
+    "YP-1022": ("diarrhea", ["补液防脱水", "腹泻症候群"]),
+    "YP-1017": ("fever_hemorrhage", ["出血风险监测", "发热伴出血症候群"]),
+    "YP-1010": ("", ["慢病·糖尿病用药"]),
+    "YP-1011": ("", ["慢病·糖尿病用药"]),
+    "YP-1012": ("", ["慢病·糖尿病用药"]),
+    "YP-1013": ("", ["慢病·糖尿病用药"]),
+    "YP-1014": ("", ["慢病·高血压用药"]),
+    "YP-1015": ("", ["慢病·高血压用药"]),
+}
+
 ORGS_SEED: list[dict[str, str]] = [
     {
         "std_org_id": "hf_lead",
@@ -717,13 +756,22 @@ def seed_all(*, force_reset: bool = False) -> dict[str, int]:
                         (is_ess, batch_lbl, drug_id),
                     )
                     essential_changed = True
+            for drug_id, watch_cat in SHORTAGE_WATCH_CATEGORY_MAP.items():
+                conn.execute(
+                    "UPDATE drug_master SET shortage_watch_category = ? WHERE std_drug_id = ? AND COALESCE(shortage_watch_category, '') <> ?",
+                    (watch_cat, drug_id, watch_cat),
+                )
             if missing_drugs:
                 _backfill_new_drugs(conn, missing_drugs, existing_orgs)
             _sync_symptomatic_diag_and_rules(conn)
             if not new_orgs:
                 _seed_delivery_orders(conn, force_reset=False)
+                _seed_delivery_dispatches(conn, force_reset=False)
                 _seed_usage_yoy_baseline(conn, force_reset=bool(missing_drugs))
-                _seed_catalog_governance(conn, force_reset=bool(missing_drugs) or essential_changed)
+                has_syn_tags = conn.execute(
+                    "SELECT 1 FROM catalog_governance_records WHERE annotated_tags_json LIKE '%症候群%' LIMIT 1"
+                ).fetchone()
+                _seed_catalog_governance(conn, force_reset=bool(missing_drugs) or essential_changed or not has_syn_tags)
                 _seed_provincial_audit_rules(conn, force_reset=False)
                 _seed_monitored_audit_samples(conn, force_reset=False)
                 _seed_syndrome_warning(conn, force_reset=bool(missing_drugs))
@@ -733,6 +781,7 @@ def seed_all(*, force_reset: bool = False) -> dict[str, int]:
 
         if force_reset:
             for tbl in (
+                "delivery_report_dispatches",
                 "syndrome_monitoring_rules",
                 "syndrome_warning_snapshots",
                 "provincial_audit_rules",
@@ -1189,7 +1238,13 @@ def seed_all(*, force_reset: bool = False) -> dict[str, int]:
                 "UPDATE drug_master SET is_essential_drug = ?, essential_batch = ? WHERE std_drug_id = ?",
                 (is_ess, batch_lbl, drug_id),
             )
+        for drug_id, watch_cat in SHORTAGE_WATCH_CATEGORY_MAP.items():
+            conn.execute(
+                "UPDATE drug_master SET shortage_watch_category = ? WHERE std_drug_id = ?",
+                (watch_cat, drug_id),
+            )
         _seed_delivery_orders(conn, force_reset=True)
+        _seed_delivery_dispatches(conn, force_reset=True)
         _seed_usage_yoy_baseline(conn, force_reset=True)
         _seed_catalog_governance(conn, force_reset=True)
         _seed_provincial_audit_rules(conn, force_reset=True)
@@ -1496,6 +1551,13 @@ def _seed_catalog_governance(conn, *, force_reset: bool = False) -> None:
     for idx, r in enumerate(dir_rows, start=1):
         key = (r["std_org_id"], r["std_drug_id"])
         tags = [r["category_l1"]]
+        _, syndrome_tags = DRUG_SYNDROME_TAGS_MAP.get(r["std_drug_id"], ("", []))
+        for st in syndrome_tags:
+            if st not in tags:
+                tags.append(st)
+        watch_cat = SHORTAGE_WATCH_CATEGORY_MAP.get(r["std_drug_id"], "")
+        if watch_cat and watch_cat not in tags:
+            tags.append(watch_cat)
         if r["is_essential_drug"]:
             tags.append(r["essential_batch"] or "国家基药")
         if r["storage_mode"] == "cold_chain":
@@ -1980,15 +2042,15 @@ def _seed_monitored_audit_samples(conn, *, force_reset: bool = False) -> None:
     sample_cases: list[tuple] = [
         # --- 2026-11 违规重点监控案例（11 例，命中 10 条第一批官方规则）---
         ("MPRES-2611-01", "tc_lead", "2026-11-26", "住院", "神经内科", "男", "老年", "急性脑梗死", "I63.900", "YP-2001", 32.0, "禁用", "超疗程（急性脑梗死静滴依达拉奉连续第16天，超出≤14天拦截红线）", "疗程", "系统拦截-医生作废重写", "0"),
-        ("MPRES-2611-02", "hf_lead", "2026-11-25", "住院", "神经内科", "女", "老年", "急性脑梗死", "I63.900", "YP-2001", 10.0, "慎用", "溶媒选择不当（医嘱以5%葡萄糖注射液稀释依达拉奉，易致主药浓度降低）", "溶媒选择", "药师干预后医生修改", "0"),
+        ("MPRES-2611-02", "hf_lead", "2026-11-25", "住院", "神经内科", "女", "老年", "急性脑梗死", "I63.900", "YP-2001", 10.0, "慎用", "溶媒选择不当（医嘱以5%葡萄糖注射液稀释依达拉奉，易致主药浓度降低）", "溶媒选择", "系统自动通过", "0"),
         ("MPRES-2611-03", "tc_lead", "2026-11-24", "住院", "呼吸与危重症科", "男", "成人", "社区获得性肺炎（β-内酰胺类过敏史）", "J15.900", "YP-2003", 6.0, "禁用", "禁忌证拦截（患者既往头孢/青霉素严重过敏史，禁止使用头孢哌酮舒巴坦）", "禁忌证", "系统拦截-医生作废重写", "0"),
         ("MPRES-2611-04", "hf_lead", "2026-11-23", "门诊", "急诊科", "女", "儿童", "急性细菌性支气管炎", "J20.900", "YP-2004", 1.0, "不推荐", "禁忌证/特殊人群（14岁未成年患儿开具左氧氟沙星，属18岁以下警示禁忌）", "禁忌证", "药师干预后医生修改", "0"),
         ("MPRES-2611-05", "hf_rm", "2026-11-22", "门诊", "全科门诊", "女", "成人", "妊娠期急性尿路感染", "O23.400", "YP-2004", 1.0, "禁用", "禁忌证拦截（妊娠期妇女绝对禁用左氧氟沙星等喹诺酮类抗菌药）", "禁忌证", "系统拦截-医生作废重写", "0"),
         ("MPRES-2611-06", "tc_lead", "2026-11-21", "门诊", "心血管内科", "男", "老年", "冠心病PCI术后（联用氯吡格雷）", "I25.103", "YP-2005", 2.0, "慎用", "药物相互作用（奥美拉唑与氯吡格雷合用降低抗血小板活性代谢产物）", "相互作用", "药师干预后医生修改", "0"),
-        ("MPRES-2611-07", "tc_js", "2026-11-20", "门诊", "全科门诊", "男", "成人", "普通上呼吸道感染（无消化道指征预防用PPI）", "J06.900", "YP-2005", 2.0, "慎用", "超适应症（无消化性溃疡、出血或高危抗栓指征预防性开具奥美拉唑）", "适应症", "药师干预后医生修改", "0"),
-        ("MPRES-2611-08", "hf_lead", "2026-11-19", "门诊", "呼吸内科", "女", "成人", "支气管哮喘急性发作（合用克拉霉素）", "J45.900", "YP-2002", 5.0, "慎用", "药物相互作用（吸入用布地奈德与强效CYP3A4抑制剂克拉霉素合用未评估）", "相互作用", "药师干预后医生修改", "0"),
+        ("MPRES-2611-07", "tc_js", "2026-11-20", "门诊", "全科门诊", "男", "成人", "普通上呼吸道感染（无消化道指征预防用PPI）", "J06.900", "YP-2005", 2.0, "慎用", "超适应症（无消化性溃疡、出血或高危抗栓指征预防性开具奥美拉唑）", "适应症", "系统自动通过", "0"),
+        ("MPRES-2611-08", "hf_lead", "2026-11-19", "门诊", "呼吸内科", "女", "成人", "支气管哮喘急性发作（合用克拉霉素）", "J45.900", "YP-2002", 5.0, "慎用", "药物相互作用（吸入用布地奈德与强效CYP3A4抑制剂克拉霉素合用未评估）", "相互作用", "系统自动通过", "0"),
         ("MPRES-2611-09", "hf_rm", "2026-11-18", "门诊", "儿科", "男", "儿童", "婴幼儿头晕待查", "R42.x00", "YP-2006", 2.0, "禁用", "禁忌证拦截（银杏叶提取物注射液禁用于新生儿及婴幼儿）", "禁忌证", "系统拦截-医生作废重写", "0"),
-        ("MPRES-2611-10", "tc_lead", "2026-11-16", "住院", "普外科", "男", "老年", "术后营养支持（血清白蛋白36.5g/L）", "Z48.800", "YP-2007", 2.0, "慎用", "超适应症（血清白蛋白>30g/L且无休克/大量腹水指征，不宜常规用人血白蛋白）", "适应症", "药师干预后医生修改", "0"),
+        ("MPRES-2611-10", "tc_lead", "2026-11-16", "住院", "普外科", "男", "老年", "术后营养支持（血清白蛋白36.5g/L）", "Z48.800", "YP-2007", 2.0, "慎用", "超适应症（血清白蛋白>30g/L且无休克/大量腹水指征，不宜常规用人血白蛋白）", "适应症", "系统自动通过", "0"),
         ("MPRES-2611-11", "hf_lead", "2026-11-15", "门诊", "疼痛门诊", "男", "成人", "慢性腰腿痛", "M54.500", "YP-2008", 12.0, "不推荐", "特殊药品处方量超限（第二类精神药品地佐辛门诊单张开具12日常用量且未注明理由）", "特殊药品处方量", "药师干预后医生修改", "1"),
         # --- 2026-11 规范合理重点监控样本（5 例）---
         ("MPRES-2611-12", "tc_lead", "2026-11-27", "住院", "神经内科", "男", "老年", "急性脑梗死（发病24h内，0.9%NS稀释，第5天）", "I63.900", "YP-2001", 10.0, "合理", "", "", "系统自动通过", "0"),
@@ -1999,12 +2061,12 @@ def _seed_monitored_audit_samples(conn, *, force_reset: bool = False) -> None:
         # --- 2026-10 重点监控抽查样本（6 例）---
         ("MPRES-2610-01", "tc_lead", "2026-10-22", "住院", "神经内科", "男", "老年", "急性脑梗死", "I63.900", "YP-2001", 30.0, "禁用", "超疗程（急性脑梗死静滴依达拉奉连续第15天，超出≤14天拦截红线）", "疗程", "系统拦截-医生作废重写", "0"),
         ("MPRES-2610-02", "hf_lead", "2026-10-19", "门诊", "心血管内科", "女", "老年", "冠心病支架术后（联用氯吡格雷）", "I25.103", "YP-2005", 2.0, "慎用", "药物相互作用（奥美拉唑与氯吡格雷合用降低抗血小板作用）", "相互作用", "药师干预后医生修改", "0"),
-        ("MPRES-2610-03", "tc_lead", "2026-10-16", "住院", "呼吸内科", "男", "成人", "胆囊炎合并肺部感染（联用阿米卡星）", "K81.000", "YP-2003", 4.0, "慎用", "药物相互作用（头孢哌酮舒巴坦与氨基糖苷类合用增加肾毒性风险）", "相互作用", "药师干预后医生修改", "0"),
+        ("MPRES-2610-03", "tc_lead", "2026-10-16", "住院", "呼吸内科", "男", "成人", "胆囊炎合并肺部感染（联用阿米卡星）", "K81.000", "YP-2003", 4.0, "慎用", "药物相互作用（头孢哌酮舒巴坦与氨基糖苷类合用增加肾毒性风险）", "相互作用", "系统自动通过", "0"),
         ("MPRES-2610-04", "hf_lead", "2026-10-12", "住院", "普外科", "女", "成人", "术后一般补液（血清白蛋白35.2g/L）", "Z48.800", "YP-2007", 1.0, "慎用", "超适应症（非显著低白蛋白血症常规输注人血白蛋白）", "适应症", "药师干预后医生修改", "0"),
         ("MPRES-2610-05", "tc_ms", "2026-10-09", "门诊", "全科门诊", "男", "成人", "细菌性社区获得性肺炎", "J15.900", "YP-2004", 1.0, "合理", "", "", "系统自动通过", "0"),
         ("MPRES-2610-06", "hf_zm", "2026-10-06", "门诊", "全科门诊", "女", "成人", "胃食管反流病", "K21.900", "YP-2005", 1.0, "合理", "", "", "系统自动通过", "0"),
         # --- 2026-09 重点监控抽查样本（4 例）---
-        ("MPRES-2609-01", "tc_lead", "2026-09-21", "住院", "神经内科", "女", "老年", "急性脑梗死", "I63.900", "YP-2001", 10.0, "慎用", "溶媒选择不当（5%葡萄糖注射液稀释依达拉奉）", "溶媒选择", "药师干预后医生修改", "0"),
+        ("MPRES-2609-01", "tc_lead", "2026-09-21", "住院", "神经内科", "女", "老年", "急性脑梗死", "I63.900", "YP-2001", 10.0, "慎用", "溶媒选择不当（5%葡萄糖注射液稀释依达拉奉）", "溶媒选择", "系统自动通过", "0"),
         ("MPRES-2609-02", "hf_lead", "2026-09-17", "门诊", "疼痛门诊", "男", "成人", "术后切口痛", "R52.000", "YP-2008", 10.0, "不推荐", "特殊药品处方量超限（第二类精神药品地佐辛门诊超7日常用量）", "特殊药品处方量", "药师干预后医生修改", "1"),
         ("MPRES-2609-03", "tc_lead", "2026-09-12", "住院", "消化内科", "男", "成人", "十二指肠溃疡伴出血", "K26.400", "YP-2005", 2.0, "合理", "", "", "系统自动通过", "0"),
         ("MPRES-2609-04", "hf_lead", "2026-09-08", "住院", "呼吸内科", "女", "成人", "医院获得性肺炎", "J18.900", "YP-2003", 4.0, "合理", "", "", "系统自动通过", "0"),
@@ -2073,6 +2135,14 @@ def _seed_monitored_audit_samples(conn, *, force_reset: bool = False) -> None:
         ON CONFLICT(id) DO NOTHING
         """,
         rows_to_insert,
+    )
+    # 兼容存量演示库：将用于展示「区域初审放行 · 省标复核检出（规则差异）」的代表处方同步为系统自动通过
+    conn.execute(
+        """
+        UPDATE monitored_audit_prescriptions
+        SET phar_status = '系统自动通过'
+        WHERE id IN ('MPRES-2611-02', 'MPRES-2611-07', 'MPRES-2611-08', 'MPRES-2611-10', 'MPRES-2610-03', 'MPRES-2609-01')
+        """
     )
 
 
@@ -2305,6 +2375,53 @@ DEFAULT_SYNDROME_MONITORING_RULES: list[dict[str, object]] = [
         "sort_order": 50,
     },
 ]
+
+
+def _seed_delivery_dispatches(conn, *, force_reset: bool = False) -> None:
+    """初始化配送企业监管季度通报推送留痕（演示推送省医保局与省药监局）。"""
+    if force_reset:
+        conn.execute("DELETE FROM delivery_report_dispatches")
+    elif conn.execute("SELECT 1 FROM delivery_report_dispatches LIMIT 1").fetchone():
+        return
+    rows = [
+        (
+            "DISP-2026Q3-01",
+            "hubei",
+            "2026-Q3",
+            "湖北省医疗保障局（医药价格和招标采购处）",
+            "jgzcc@ybj.hubei.gov.cn",
+            "pdf",
+            "quarterly_auto",
+            "湖北省 2026 年第三季度配送企业履约监管通报",
+            "已推送（季度自动）",
+            "2026-10-08 09:00:00",
+            "省卫健委药政处（定时推送）",
+            "依据省招采子系统 2026-Q3 订单与验收数据生成，已同步抄送协同监管。",
+        ),
+        (
+            "DISP-2026Q3-02",
+            "hubei",
+            "2026-Q3",
+            "湖北省药品监督管理局（药品经营监管处）",
+            "ypjy@mpa.hubei.gov.cn",
+            "docx",
+            "quarterly_auto",
+            "湖北省 2026 年第三季度配送企业履约监管通报",
+            "已推送（季度自动）",
+            "2026-10-08 09:02:00",
+            "省卫健委药政处（定时推送）",
+            "附重点关注配送企业超期与冷链履约督办清单。",
+        ),
+    ]
+    conn.executemany(
+        """
+        INSERT OR IGNORE INTO delivery_report_dispatches(
+            id, scope, period_label, recipient_dept, recipient_email, format_type,
+            schedule_mode, report_title, status, dispatched_at, dispatched_by, note
+        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)
+        """,
+        rows,
+    )
 
 
 def _seed_syndrome_monitoring_rules(conn, *, force_reset: bool = False) -> None:

@@ -19,7 +19,16 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field, SecretStr
 from sse_starlette.sse import EventSourceResponse
 
-from .. import analytics, charts, dsh_agent, office_service, ops_service, report_service
+from .. import (
+    analytics,
+    charts,
+    dsh_agent,
+    office_service,
+    ops_service,
+    province_macro_service,
+    report_service,
+    rule_import_service,
+)
 from ..config import DEFAULT_MONTH, MONTHS, PROVINCE_SCOPE, VALID_REASONING_EFFORTS, verify_admin_credentials
 from ..db import get_conn
 from ..seed_data import seed_all
@@ -152,6 +161,23 @@ class TopicExportRequest(BaseModel):
     answer: str = Field(default="", max_length=8000)
     tools_used: list[str] = Field(default_factory=list)
     monograph_citations: list[dict[str, Any]] = Field(default_factory=list)
+    report_style: Literal["visual", "gov_brief"] = "visual"
+
+
+class DeliveryDispatchCreate(BaseModel):
+    scope: str | None = None
+    period_label: str = Field(default="2026-Q4", max_length=32)
+    recipient_dept: str = Field(min_length=2, max_length=80)
+    recipient_email: str = Field(min_length=5, max_length=120)
+    format_type: Literal["pdf", "docx"] = "pdf"
+    schedule_mode: Literal["manual", "quarterly_auto"] = "manual"
+    report_title: str = Field(default="", max_length=120)
+    note: str = Field(default="", max_length=240)
+
+
+class AuditRulesImportCommit(BaseModel):
+    source_name: str = Field(default="审方规则文件导入", max_length=120)
+    rows: list[dict[str, Any]] = Field(default_factory=list)
 
 
 def _resolve_chat_runner():
@@ -200,13 +226,75 @@ def delivery_performance(
     scope: str | None = None,
     month: str = DEFAULT_MONTH,
     company: str = "",
+    period: Literal["month", "quarter"] = "month",
     actor: str = Depends(overview_actor),
 ):
-    """查询权限范围内企业配送完成率、配送时效、市州/区县横纵向对比与超期缺配清单。"""
+    """查询权限范围内配送企业完成率、配送时效、市州/区县横纵向对比与超期缺配清单（支持月度/季度）。"""
     target_scope = staff_scope(actor, scope)
     if month not in MONTHS:
         raise HTTPException(422, f"不支持的月份：{month}")
-    return analytics.get_delivery_performance(target_scope, month=month, company=company)
+    return analytics.get_delivery_performance(target_scope, month=month, company=company, period=period)
+
+
+@agent_router.get("/api/delivery-performance/dispatches")
+def list_delivery_dispatches(
+    scope: str | None = None,
+    actor: str = Depends(overview_actor),
+):
+    """查询配送企业监管通报邮件推送记录与默认协同接收单位。"""
+    target_scope = staff_scope(actor, scope)
+    return province_macro_service.list_delivery_dispatches(target_scope)
+
+
+@agent_router.post("/api/delivery-performance/dispatch", status_code=201)
+def create_delivery_dispatch(
+    body: DeliveryDispatchCreate,
+    actor_ctx: dict[str, Any] = Depends(current_actor_ctx),
+):
+    """向医保、药监等协同监管部门发送配送企业季度/月度监管通报（或开启自动推送配置）。"""
+    target_scope = staff_scope(overview_actor(actor_ctx), body.scope)
+    require_permission(
+        actor_ctx,
+        "generate_report",
+        category="report",
+        action="推送配送企业监管通报",
+        target=body.recipient_dept,
+    )
+    try:
+        item = province_macro_service.create_delivery_dispatch(
+            scope=target_scope,
+            period_label=body.period_label,
+            recipient_dept=body.recipient_dept,
+            recipient_email=body.recipient_email,
+            format_type=body.format_type,
+            schedule_mode=body.schedule_mode,
+            report_title=body.report_title,
+            note=body.note,
+            actor_ctx=actor_ctx,
+        )
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
+    return {"item": item}
+
+
+@agent_router.get("/api/shortage-reserve-warning")
+def shortage_reserve_warning(
+    scope: str | None = None,
+    month: str = DEFAULT_MONTH,
+    watch_category: str = "",
+    level: Literal["province", "city", "county"] = "county",
+    actor: str = Depends(overview_actor),
+):
+    """易短缺、急抢救与季节性重点药品的省—市州—区县宏观大盘储备预警。"""
+    target_scope = staff_scope(actor, scope)
+    if month not in MONTHS:
+        raise HTTPException(422, f"不支持的月份：{month}")
+    return province_macro_service.get_shortage_reserve_warning(
+        target_scope,
+        month=month,
+        watch_category=watch_category,
+        level=level,
+    )
 
 
 class ProvincialRuleCreate(BaseModel):
@@ -337,6 +425,74 @@ def list_audit_rules(
             popup_type=popup_type,
         ),
     }
+
+
+@agent_router.get("/api/audit-rules/import/sample")
+def download_audit_rules_import_sample(actor: str = Depends(overview_actor)):
+    """下载湖北省第二批自定义审方规则导入示例 CSV（含新增与修订条目）。"""
+    _ = actor
+    data = rule_import_service.build_sample_csv_bytes()
+    return Response(
+        content=data,
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="hubei_audit_rules_batch2_sample.csv"'},
+    )
+
+
+@agent_router.post("/api/audit-rules/import/preview")
+async def preview_audit_rules_import(
+    file: UploadFile | None = File(default=None),
+    use_demo_sample: bool = Form(default=False),
+    actor_ctx: dict[str, Any] = Depends(current_actor_ctx),
+):
+    """解析上传的 Excel/Word/CSV 审方规则文件（或载入第二批演示样例），自动比对新增与更新差异。"""
+    require_permission(
+        actor_ctx,
+        "use_agent",
+        category="rule",
+        action="解析预览审方规则文件",
+        target=file.filename if file else "demo_batch2",
+    )
+    if actor_ctx.get("scope") != PROVINCE_SCOPE and actor_ctx.get("portal_type") != "admin":
+        raise HTTPException(403, "仅省级卫健委药政处视角可批量导入省级审方规则库。")
+    try:
+        if use_demo_sample or file is None:
+            return rule_import_service.preview_audit_rules_import(
+                rule_import_service.BATCH2_DEMO_ROWS,
+                source_name="湖北省自定义审方规则（第二批演示样例）.xlsx",
+            )
+        raw = await file.read()
+        if len(raw) > 10 * 1024 * 1024:
+            raise HTTPException(413, "规则文件不能超过 10MB。")
+        parsed = rule_import_service.parse_rules_upload(file.filename or "rules.xlsx", raw)
+        return rule_import_service.preview_audit_rules_import(parsed, source_name=file.filename or "上传规则文件")
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
+
+
+@agent_router.post("/api/audit-rules/import/commit", status_code=201)
+def commit_audit_rules_import(
+    body: AuditRulesImportCommit,
+    actor_ctx: dict[str, Any] = Depends(current_actor_ctx),
+):
+    """确认批量写入审方规则文件的新增与更新项，立即生效并参与处方抽查重算。"""
+    require_permission(
+        actor_ctx,
+        "use_agent",
+        category="rule",
+        action="批量导入审方规则文件",
+        target=body.source_name,
+    )
+    if actor_ctx.get("scope") != PROVINCE_SCOPE and actor_ctx.get("portal_type") != "admin":
+        raise HTTPException(403, "仅省级卫健委药政处视角可批量导入省级审方规则库。")
+    if not body.rows:
+        raise HTTPException(422, "没有可导入的规则条目。")
+    result = rule_import_service.commit_audit_rules_import(
+        body.rows,
+        source_name=body.source_name,
+        actor_ctx=actor_ctx,
+    )
+    return result
 
 
 @agent_router.post("/api/audit-rules", status_code=201)
@@ -1033,6 +1189,20 @@ def list_reports(scope: str | None = None, actor: str = Depends(overview_actor))
     return {"items": report_service.list_reports(target_scope)}
 
 
+@agent_router.get("/api/reports/batch-status")
+def get_reports_batch_status(scope: str | None = None, actor: str = Depends(overview_actor)):
+    """返回夜间离线预聚合引擎状态及当前权限范围内的后台报告异步任务与未读完成提醒。"""
+    target_scope = staff_scope(actor, scope)
+    return report_service.get_batch_job_status(target_scope)
+
+
+@agent_router.post("/api/reports/{job_id}/ack")
+def ack_report_notification(job_id: str, scope: str | None = None, actor: str = Depends(overview_actor)):
+    target_scope = staff_scope(actor, scope)
+    ok = report_service.ack_report_notification(job_id, target_scope)
+    return {"ok": ok, "id": job_id}
+
+
 @agent_router.post("/api/reports", status_code=202)
 def create_monthly_report(
     body: MonthlyReportCreate,
@@ -1105,6 +1275,7 @@ def create_topic_brief(body: TopicExportRequest, actor_ctx: dict[str, Any] = Dep
                 answer=body.answer,
                 tools_used=body.tools_used,
                 monograph_citations=body.monograph_citations,
+                report_style=body.report_style,
             )
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from None

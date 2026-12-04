@@ -58,7 +58,7 @@ TOOL_LABELS = {
     "query_prescription_audit_sample": "双轨抽查处方（说明书+省自定义规则库）",
     "query_provincial_audit_rules": "检索湖北省自定义审方规则库（第一批 43 种药品）",
     "query_syndrome_warning": "监测公卫五大症候群药品异动预警",
-    "query_delivery_performance": "核查供应商配送完成率、时效与市州对比",
+    "query_delivery_performance": "核查配送企业履约完成率、招采时效与市州对比",
     "query_essential_drug_analysis": "分析国家基本药物配备率与使用占比",
     "query_usage_anomaly": "监测说明书药理分类用量同比与环比异动",
     "query_supply_shortage": "查询患者缺药登记与处置台账",

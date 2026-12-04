@@ -555,25 +555,28 @@ function AgentShell({ isDark, onToggleTheme }) {
     return threadId;
   };
 
-  const ensureTurnDoc = async (turn) => {
+  const ensureTurnDoc = async (turn, reportStyle = "visual") => {
     const res = turn?.result;
     if (!res) return null;
+    const style = reportStyle === "gov_brief" ? "gov_brief" : "visual";
     const docScope = res.scope || visibleScope;
-    if (turn.exportedDoc?.id) return { doc: turn.exportedDoc, scope: docScope };
+    if (turn.exportedDoc?.id && (turn.exportedDoc.report_style || "visual") === style) {
+      return { doc: turn.exportedDoc, scope: docScope };
+    }
     const skillUsed = res.skills_used || turn.skillsUsed || [];
     const monthLabel = (res.month || month).replace("-", "年");
     const defaultTitle = skillUsed.includes("catalog-governance-check")
-      ? `${monthLabel}月医疗机构药品目录数据治理报告`
+      ? `${monthLabel}月医疗机构药品目录清洗标注报告`
       : skillUsed.includes("prescription-audit-check")
-        ? `${monthLabel}月医共体处方双轨抽查与审方探查报告`
+        ? `${monthLabel}月省级处方抽查汇总与规则趋同督办报告`
         : skillUsed.includes("syndrome-warning-report")
-          ? `${monthLabel}月五大症候群药品异动预警报告`
+          ? `${monthLabel}月五大症候群地区预警报告`
           : skillUsed.includes("delivery-performance-report")
-            ? `${monthLabel}月供应商监测分析报告`
+            ? `${monthLabel}月配送企业监管分析报告`
             : skillUsed.includes("essential-drug-report")
               ? `${monthLabel}月基本药物配备使用情况分析报告`
               : skillUsed.includes("restock-dispatch")
-                ? `${monthLabel}月重点药品库存预警与调剂建议单`
+                ? `${monthLabel}月短缺药宏观储备预警与保供建议单`
                 : skillUsed.includes("usage-anomaly-report")
                   ? `${monthLabel}月药品用量同环比异动监测报告`
                   : skillUsed.includes("monthly-redhead-report")
@@ -584,6 +587,7 @@ function AgentShell({ isDark, onToggleTheme }) {
       scope: docScope,
       month: res.month || month,
       title: defaultTitle,
+      report_style: style,
     });
     if (activeThreadId) {
       updateTurnInThread(activeThreadId, turn.id, (tr) => ({ ...tr, exportedDoc: out }));
@@ -591,25 +595,33 @@ function AgentShell({ isDark, onToggleTheme }) {
     return { doc: out, scope: docScope };
   };
 
-  const handleExportTurnBrief = async (turn) => {
+  const handleExportTurnBrief = async (turn, reportStyle = "visual") => {
     if (!turn?.result) return;
     try {
-      const hadDoc = Boolean(turn.exportedDoc?.id);
-      const ensured = await ensureTurnDoc(turn);
+      const style = reportStyle === "gov_brief" ? "gov_brief" : "visual";
+      const hadSameDoc = Boolean(turn.exportedDoc?.id && (turn.exportedDoc.report_style || "visual") === style);
+      const ensured = await ensureTurnDoc(turn, style);
       if (!ensured) return;
       const dl = ensured.doc.download_url || `/api/reports/${ensured.doc.id}/word`;
       const sep = dl.includes("?") ? "&" : "?";
-      if (!hadDoc) showToast("Word 分析报告已生成并附在当前消息内，正在下载...", "success");
+      if (!hadSameDoc) {
+        showToast(
+          style === "gov_brief"
+            ? "政务通报精简版 Word 已生成（不含冗余图表），正在下载..."
+            : "可视化研判版 Word 已生成并附在当前消息内，正在下载...",
+          "success"
+        );
+      }
       await downloadReport(`${dl}${sep}scope=${encodeURIComponent(ensured.scope)}`, ensured.doc.title, ".docx");
     } catch (e) {
       showToast(e.message, "error");
     }
   };
 
-  const handleExportTurnPdf = async (turn) => {
+  const handleExportTurnPdf = async (turn, reportStyle = "visual") => {
     if (!turn?.result) return;
     try {
-      const ensured = await ensureTurnDoc(turn);
+      const ensured = await ensureTurnDoc(turn, reportStyle);
       if (!ensured) return;
       const pdfUrl = `/api/reports/${encodeURIComponent(ensured.doc.id)}/pdf?scope=${encodeURIComponent(ensured.scope)}`;
       showToast("正在调用本地 Office 引擎生成 PDF...", "info");
@@ -620,8 +632,8 @@ function AgentShell({ isDark, onToggleTheme }) {
     }
   };
 
-  const handlePreviewTurnDoc = async (turn) => {
-    const ensured = await ensureTurnDoc(turn);
+  const handlePreviewTurnDoc = async (turn, reportStyle = "visual") => {
+    const ensured = await ensureTurnDoc(turn, reportStyle);
     if (!ensured) return null;
     const preview = await api.reportPreview(ensured.doc.id, ensured.scope);
     return {
